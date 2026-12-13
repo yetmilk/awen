@@ -1,4 +1,4 @@
-# 发版骨架（还没在真仓库里跑过）：推一个 v<版本> 标签（例如 v2026.12.13.5）就打包并发 GitHub Release。
+# 发版：推一个 v<版本> 标签（例如 v2026.12.13.5）就打包并发 GitHub Release。
 # 下载页和以后的自动更新按“固定文件名”找最新版：
 #   Awen-win-x64.exe、Awen-mac-arm64.dmg、Awen-mac-arm64.zip（Mac 自动更新用）、Awen-android.apk，外加 latest-*.json。
 # 需要在仓库里配置：
@@ -19,7 +19,7 @@ permissions:
 jobs:
   desktop:
     if: github.repository == 'yetmilk/awen'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -13,6 +13,7 @@
   const SCRIPTS = {
     '/artifact/artifact.js': 'AwenArtifact',
     '/board.js': 'AwenBoard',
+    '/scrollkeep.js': 'AwenScroll',
     '/quick.js': 'awenQuick',
     '/supread.js': 'awenSupRead',
     '/netstate.js': 'netBad',

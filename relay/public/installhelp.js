@@ -9,13 +9,15 @@
 //   切换 Mac / Windows 的点击由本文件自己处理（data-ih-os），不依赖 app.js。
 // Mac 版 App 在“应用程序”里的名字是 Errand（打包配置的 productName），所以示意图和命令里用 Errand。
 
+const MAC_APP_NAME = 'Errand'; // 打包配置的 productName（系统里的真实名字，改名前不能动）
+
 const INSTALL_HELP = {
-  macApp: 'Errand',
+  macApp: MAC_APP_NAME,
   mac: {
     label: 'Mac',
     intro: '安装包没有 Apple 的签名，第一次打开 macOS 会拦一下。照着点 3 下，只有第一次要这样。',
     steps: [
-      { title: '打开下载的 dmg，把 Awen 拖进“应用程序”', note: 'Awen 电脑端在 Mac 上显示的名字是“Errand”，下面提示里的 Errand 就是它。', fig: 'macDmg' },
+      { title: '打开下载的 dmg，把 Awen 拖进“应用程序”', note: `Awen 电脑端在 Mac 上显示的名字是“${MAC_APP_NAME}”，下面提示里的 ${MAC_APP_NAME} 就是它。`, fig: 'macDmg' },
       { title: '双击打开，弹出“未打开”提示时，点“完成”', note: '不要点“移到废纸篓”。', fig: 'macBlocked' },
       { title: '打开“系统设置 → 隐私与安全性”，往下翻到“安全性”，点“仍要打开”', note: '再输一次开机密码（或按指纹），之后就能正常打开了。', fig: 'macSettings' },
     ],

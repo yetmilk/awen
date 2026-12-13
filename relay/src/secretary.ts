@@ -9,6 +9,7 @@ import type { PendingInfo, SessionEvent, SessionEventBody, SessionMeta, SupTrigg
 import { confirmLabel, type InboxItem } from './lead';
 import { clip, dedupeHead, fence, fmtTime, memorySection, shortTitle, supBody, workerStatus } from './supervisor';
 import { watchActive, watchLabel } from './watch';
+import { BOARD_GROUP_LABEL, boardGroup, hhmm, stateText } from './taskstate';
 import { RESULT, resultLine } from './taskresult';
 import { followHint, followTarget } from './followup';
 import { UNDERSTAND_SECTION } from './secunderstand';
@@ -93,12 +94,19 @@ export class NoteStore {
 // ---------- 事项的一行 / 详情 ----------
 
 /** 事项的一句话状态（秘书看的）：要你确认 / 等你回答 / 自动推进暂停 / 负责 AI 写的现状 */
-export function taskStateText(t: TaskInfo): string {
+export function taskStateText(t: TaskInfo, tz?: string): string {
   if (t.status === 'closed') return '已关闭';
   if (taskParked(t)) return '用户说先放着（不急，别催）';
   if (t.confirm) return '要用户确认（提交 / 合并 / 上线）';
   if (t.awaiting) return '在等用户回答';
   if (t.done) return '做完了，等用户关闭';
+  // relay 算好的看板状态（taskstate.ts，和看板、汇报同一套分类）：写明在干活 / 在等什么 / 已停
+  const b = t.board;
+  if (b && (b.kind !== 'observing' || !watchActive(t))) {
+    const g = boardGroup(b);
+    const line = stateText(b, Date.now(), (at) => hhmm(at, tz ?? 'Asia/Taipei'));
+    return g === 'ask' ? `在等用户（${line}）` : `${BOARD_GROUP_LABEL[g!]}：${line}`;
+  }
   if (watchActive(t)) return `${watchLabel(t.watch, Date.now())}（到期没复发系统自动关闭，不用提醒用户关闭）`;
   if (!t.leadId) return '没有负责 AI';
   return '负责 AI 在办';
@@ -510,7 +518,7 @@ export function taskLine(t: TaskInfo, nonce: string, tz: string, workers: number
   const st = t.statusText ? D(clip(t.statusText, 400)) : '（还没写）';
   const ask = taskAsk(t);
   return (
-    `- [task:${t.id}]${t.no ? `（编号 ${t.no}）` : ''} ${D(t.title)} · ${taskStateText(t)}${t.helpWait ? (t.helpWait.by ? ` · 在等 [task:${t.helpWait.by}] 帮忙` : ' · 求助了、还没人接') : ''}${t.helpFor?.length ? ` · 在替 ${t.helpFor.map((x) => `[task:${x}]`).join('、')} 办事` : ''} · ${workers} 个工人 · 更新于 ${fmtTime(t.updatedAt, tz)}\n` +
+    `- [task:${t.id}]${t.no ? `（编号 ${t.no}）` : ''} ${D(t.title)} · ${taskStateText(t, tz)}${t.helpWait ? (t.helpWait.by ? ` · 在等 [task:${t.helpWait.by}] 帮忙` : ' · 求助了、还没人接') : ''}${t.helpFor?.length ? ` · 在替 ${t.helpFor.map((x) => `[task:${x}]`).join('、')} 办事` : ''} · ${workers} 个工人 · 更新于 ${fmtTime(t.updatedAt, tz)}\n` +
     (t.goal ? `  目标：${D(clip(t.goal, 300))}\n` : '') +
     `  现状：${st}` +
     (t.done && t.status !== 'closed' ? `\n  做完了待关闭：${D(clip(t.done.text, 200))}（系统已经在聊天里给了一键关闭的卡片，不用再提醒用户关闭）` : '') +

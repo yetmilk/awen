@@ -1,10 +1,11 @@
 // 秘书定时汇报：你在软件里（网页在前台、心跳没断）时，每隔一阵（默认 10 分钟，设置里可改 / 关掉）在秘书聊天里简短汇报各个没关闭的事项。
 // 每个事项一行，卡住的（很久没进展、工人出错、合并 / 推送没成功、求助没人接）和在等你回答的放前面；没变化就不发；你不在就不发；不推送。
 // 这里只有纯函数和小状态（方便测试）；调度、跑秘书的汇报轮、催负责 AI 在 server.ts 里。
-import type { PendingInfo, SessionEventBody, TaskInfo } from '../../shared/protocol';
+import type { PendingInfo, SessionEventBody, TaskBoardState, TaskInfo } from '../../shared/protocol';
 import { clip, fence, fmtTime } from './supervisor';
 import { taskAsk, taskParked } from './secretary';
 import { watchActive, watchLabel } from './watch';
+import { boardGroup, hhmm, stateText } from './taskstate';
 
 /** 环境变量里的数（测试时调小） */
 const num = (name: string, def: number) => {
@@ -89,6 +90,8 @@ export interface TaskSnap {
   sysFail?: { text: string; at: number };
   /** 求助在等的那个事项的标题 */
   helpBy?: string;
+  /** 你的时区（看板状态里的“几点”） */
+  tz?: string;
 }
 
 export interface ReportItem {
@@ -123,6 +126,9 @@ export function reportItem(s: TaskSnap, now = Date.now(), stuckMs = REPORT.stuck
     // 负责 AI 标了做完了（待关闭）：秘书聊天里已经有一键关闭的卡片，不算卡住、不催
     flag = 'done';
     what = `做完了，等你关闭：${oneLine(t.done.text, 50)}`;
+  } else if (t.board && t.board.kind !== 'observing') {
+    // 有看板状态：和看板用同一套分类（taskstate.ts），一句话也用看板的
+    ({ flag, what } = boardFlag(t.board, s, now, stuckMs));
   } else if (watchActive(t) && !busy) {
     // 观察中：到期没复发系统自动关闭，不算卡住、不催
     flag = 'idle';
@@ -150,6 +156,21 @@ export function reportItem(s: TaskSnap, now = Date.now(), stuckMs = REPORT.stuck
   const quiet = flag === 'running' || flag === 'idle' ? 'go' : flag;
   const sig = [t.id, quiet, t.statusAt ?? 0, ask?.since ?? '', t.done?.since ?? '', s.sysFail?.at ?? '', badWorker ? `${badWorker.id}:${badWorker.pending!.since}` : ''].join('|');
   return { taskId: t.id, title: t.title, flag, what, ...(t.statusText ? { status: t.statusText } : {}), sig };
+}
+
+/** 看板状态 → 汇报的一类（等你 / 做完 / 放着在 reportItem 里先判过了） */
+function boardFlag(b: TaskBoardState, s: TaskSnap, now: number, stuckMs: number): { flag: ReportFlag; what: string } {
+  const what = oneLine(stateText(b, now, (at) => hhmm(at, s.tz ?? 'Asia/Shanghai')), 80);
+  if (boardGroup(b) === 'ask') return { flag: 'ask', what };
+  if (s.sysFail && b.kind !== 'working') return { flag: 'fail', what: oneLine(s.sysFail.text, 60) };
+  if (b.kind === 'stopped') {
+    if (b.reason === 'worker_failed') return { flag: 'error', what };
+    // 刚停一会儿系统催办会先叫负责 AI 去看；停很久了才算卡住、让秘书汇报和催
+    return { flag: now - s.lastActivity >= stuckMs ? 'stuck' : 'idle', what };
+  }
+  if (b.kind === 'working' || boardGroup(b) === 'running') return { flag: 'running', what };
+  if (b.on === 'help') return { flag: 'help', what };
+  return { flag: 'idle', what };
 }
 
 /** 排好：在等你的、出错的、卡住的在前（同类里保持原来的顺序） */

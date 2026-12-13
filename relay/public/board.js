@@ -16,7 +16,7 @@
     { key: 'done', label: '做完待关闭', open: false },
   ];
 
-  /** relay 算的看板状态 → 分组 */
+  /** relay 算的看板状态 → 分组（和 relay/src/taskstate.ts 的 boardGroup 一样，board.test.ts 核对两边一致） */
   function groupOf(b) {
     if (!b) return null;
     if (b.kind === 'stopped') return 'stopped';
@@ -24,6 +24,8 @@
     if (b.kind === 'observing') return 'observing';
     if (b.on === 'user') return 'ask';
     if (b.on === 'close') return 'done';
+    // 工人刚有结果、负责 AI 几分钟内就跟进：在推进，不算在等
+    if (b.on === 'lead') return 'running';
     return 'waiting';
   }
 

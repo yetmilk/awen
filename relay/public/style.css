@@ -2531,3 +2531,8 @@ body.desk.has-rail.rail-open.task-rail #rail { flex-basis: var(--w-trail, clamp(
 .ihf-bar { display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.1); }
 .ihf-bar span { flex: 1; }
 .ihf-bar i { font-style: normal; border: 1px solid #ccc; border-radius: 5px; padding: 2px 8px; }
+
+/* 事项看板折叠条：每一类（“在等 3”）可以单独点开，只展开那一组 */
+.board-bar .bcount, .board-bar .bpill { cursor: pointer; border-radius: 999px; }
+.board-bar .bcount { padding: 1px 4px; margin: -1px -4px; }
+@media (hover: hover) { .board-bar .bcount:hover { background: var(--surface-2); } .board-bar .bcount:hover b { text-decoration: underline; } }

@@ -52,6 +52,10 @@ export interface TSWorker {
   queued?: boolean;
   /** 工人所在电脑在线 */
   online: boolean;
+  /** 工人所在电脑的名字（“等「台式机」上线”） */
+  machine?: string;
+  /** 电脑在线、但排着的活 / 自动继续被别的事挡着发不出去：挡在哪（“同一目录的工人「X」做完”“电脑端重启完”） */
+  blockedBy?: string;
 }
 
 export interface TSView {
@@ -96,6 +100,31 @@ const st = (kind: TaskBoardState['kind'], text: string, since: number, extra: { 
 const wait = (on: TaskWaitOn, text: string, since: number, key: string, at?: number) => st('waiting', text, since, { on, key, at });
 const stop = (reason: TaskStopReason, text: string, since: number, key: string, at?: number) => st('stopped', text, since, { reason, key, at });
 
+/**
+ * 负责 AI 写的现状说它在等用户（问了用户、等用户回复 / 决定 / 提供……），但没用 say(awaitUser) 挂问题。
+ * 只在没别的事在动时才这样认（见 deriveTaskState），观察中的事项只认观察开始以后写的现状。
+ */
+export const ASK_IN_STATUS =
+  /(已|在|正在|刚)(问|请示|询问)(过|了)?(用户|你)|等(待)?(用户|你)(的)?(回复|回话|回答|答复|决定|确认|拍板|选|点头|提供|注册|登录|操作|处理|看|验收|测)|(用户|你)(点头|回复|确认|决定|同意)(之)?前/;
+export function statusAsksUser(t: Pick<TaskInfo, 'statusText' | 'statusAt'>, after: number): boolean {
+  return !!t.statusText && (t.statusAt ?? 0) >= after && ASK_IN_STATUS.test(t.statusText);
+}
+
+/** 看板分组（网页 board.js 的 groupOf 一样的分法；改这里也要改那里，board.test.ts 核对两边一致） */
+export type BoardGroup = 'stopped' | 'ask' | 'running' | 'waiting' | 'observing' | 'done';
+export function boardGroup(b: TaskBoardState | undefined): BoardGroup | undefined {
+  if (!b) return undefined;
+  if (b.kind === 'stopped') return 'stopped';
+  if (b.kind === 'working') return 'running';
+  if (b.kind === 'observing') return 'observing';
+  if (b.on === 'user') return 'ask';
+  if (b.on === 'close') return 'done';
+  // 工人刚有结果、负责 AI 几分钟内就跟进：事项在推进，不算在等（超时了会变成“已停”）
+  if (b.on === 'lead') return 'running';
+  return 'waiting';
+}
+export const BOARD_GROUP_LABEL: Record<BoardGroup, string> = { stopped: '已停', ask: '等你', running: '在干活', waiting: '在等', observing: '观察中', done: '做完待关闭' };
+
 const VERB: Record<WorkerOutcome, string> = { done: '做完', failed: '出错', blocked: '卡住', asking: '在等回答', waiting: '在等外部', stopped: '被停止', ended: '停下' };
 
 /** 事项现在的状态（关了的不在看板上 → undefined） */
@@ -108,6 +137,8 @@ export function deriveTaskState(v: TSView, cfg: TaskStateCfg = TASK_STATE): Task
   if (t.confirm) return wait('user', `要你确认${CONFIRM_LABEL[t.confirm.action] ?? t.confirm.action}：${one(t.confirm.brief || t.confirm.text, 60)}`, t.confirm.at, t.confirm.id);
   if (t.awaiting) return wait('user', one(t.awaiting.brief || t.awaiting.text, 80), t.awaiting.since, `${t.awaiting.id ?? ''}:${t.awaiting.since}`);
   if (t.done) return wait('close', `做完了，等你关闭：${one(t.done.text, 60)}`, t.done.since, t.done.id);
+  // 观察中，但负责 AI 在观察开始后写的现状说在等你回复（问了你却没挂问题卡片）：算等你
+  if (v.observe && statusAsksUser(t, v.observe.since)) return wait('user', `负责 AI 在等你回复：${one(t.statusText, 70)}`, t.statusAt!, `status:${t.statusAt}`);
   if (v.observe) return st('observing', one(v.observe.text, 80), v.observe.since, { key: String(v.observe.since) });
 
   const ws = v.workers;
@@ -125,17 +156,35 @@ export function deriveTaskState(v: TSView, cfg: TaskStateCfg = TASK_STATE): Task
   }
   if (v.leadQueued) return v.leadOnline ? st('working', '负责 AI 马上接手', now, { key: 'lead-queued' }) : wait('machine', '等电脑上线：负责 AI 有事要做，但能跑它的电脑都不在线', now, 'lead');
 
+  // 负责 AI 最后写的现状说在等你（问了你却没挂问题卡片），之后工人也没再动过：算等你
+  if (statusAsksUser(t, Math.max(0, ...ws.map((w) => w.lastAt)))) return wait('user', `负责 AI 在等你回复：${one(t.statusText, 70)}`, t.statusAt!, `status:${t.statusAt}`);
+
   // 4. 在等条件（系统知道的 + 工人声明的）
+  const pc = (w: TSWorker) => (w.machine ? `「${one(w.machine, 12)}」` : '电脑');
   for (const w of ws) {
     if (w.running && w.waiting) return wait('worker', `工人${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
     if (w.resWait) return wait('resource', `工人${q(w.title)}排队等资源：${one(w.resWait.reason, 60)}，已等 {d}`, w.resWait.since, w.id);
     if (w.resume) {
       const r = w.resume;
+      const why = r.reason === 'quota' ? '额度用完被打断' : r.reason === 'api' ? '网络 / API 出错被打断' : '被电脑端重启打断';
+      // 电脑不在线：真在等电脑上线，写明是哪台
+      if (!w.online) return wait('machine', `等${pc(w)}上线：工人${q(w.title)}${why}，电脑连上后自动继续，已等 {d}`, r.since, w.id);
+      if (w.blockedBy) return wait('resume', `工人${q(w.title)}${why}，等${one(w.blockedBy, 40)}后自动继续，已等 {d}`, r.since, w.id);
       if (r.reason === 'quota') return wait('resume', `工人${q(w.title)}额度用完，${r.at ? '{t} 自动继续' : '额度恢复后自动继续'}`, r.since, w.id, r.at);
       if (r.reason === 'api') return wait('resume', `工人${q(w.title)}网络 / API 出错，${r.at ? '{t} 自动重试' : '稍后自动重试'}`, r.since, w.id, r.at);
-      return wait('resume', `工人${q(w.title)}的电脑重启了，等它连上后自动继续，已等 {d}`, r.since, w.id);
+      // 电脑重启、已经重新连上、没东西挡着：系统几秒内就会让它接着做（不是死等）；过了时限还没续上算已停，催负责 AI 去看
+      const due = r.at ?? r.since;
+      if (now - due < cfg.followMs) return st('working', `电脑已重新上线，工人${q(w.title)}马上自动接着做`, r.since, { key: `resume:${w.id}` });
+      return stop('unhandled', `工人${q(w.title)}被电脑端重启打断，电脑已重新上线，但 {d}没自动续上`, due, `${w.id}:resume`, due);
     }
-    if (!w.online && w.queued) return wait('machine', `等电脑上线：工人${q(w.title)}有活排着，它的电脑不在线，已等 {d}`, w.finishedAt ?? w.lastAt, w.id);
+    if (w.queued) {
+      const since = w.finishedAt ?? w.lastAt;
+      if (!w.online) return wait('machine', `等${pc(w)}上线：工人${q(w.title)}有活排着，它的电脑不在线，已等 {d}`, since, w.id);
+      if (w.blockedBy) return wait('resource', `工人${q(w.title)}有活排着，等${one(w.blockedBy, 40)}，已等 {d}`, since, w.id);
+      // 电脑在线、没东西挡着：马上就发出去（几分钟还没开始算已停）
+      if (now - since < cfg.followMs) return st('working', `工人${q(w.title)}有活排着，马上开始`, since, { key: `queued:${w.id}` });
+      return stop('unhandled', `工人${q(w.title)}有排着的消息，电脑在线，但 {d}没开始`, since, `${w.id}:queued`);
+    }
     if (!w.running && w.waiting) return wait('worker', `工人${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
   }
   if (v.exec) return wait('merge', `等系统执行「${v.exec.label}」的结果，已等 {d}`, v.exec.since, v.exec.label);

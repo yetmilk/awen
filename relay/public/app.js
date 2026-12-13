@@ -1241,8 +1241,12 @@ function sessionRow(s, showProject) {
 /** 列表页用：内容没变就不重画（运行中的会话每条事件都会触发刷新，重画会打断点击和滚动） */
 function setView(html) {
   if (view.__html === html) return false;
+  // 同一页数据变了重画（不是换页）：按视野里的锚点保持位置（scrollkeep.js）。调用方会先把 scrollTop 设回原值，锚点补偿放到之后（同一帧里，不闪）
+  const tok = S.sameView ? AwenScroll.save($('.page')) : null;
   view.innerHTML = html;
   view.__html = html;
+  // 调用方特意滚到别处（回到顶、贴到底）的不动：只在它把位置设回原值时补偿
+  if (tok?.key) queueMicrotask(() => { const pg = $('.page'); if (S.sameView && pg && Math.abs(pg.scrollTop - tok.top) < 2) AwenScroll.restore(tok, pg); });
   return true;
 }
 
@@ -4006,11 +4010,12 @@ function renderSide() {
     <div class="side-legend"><span><i class="sdot st-wait"></i>等你</span><span><i class="sdot st-run"></i>运行中</span><span><i class="sdot st-waiting"></i>等待中</span><span><i class="sdot st-done"></i>做完了</span><span><i class="sdot st-failed"></i>失败</span></div>` : '<div class="side-spacer"></div>'}
     <a class="side-link side-foot${r.name === 'settings' ? ' active' : ''}" href="#/settings">${ic('settings')}<span>设置</span></a>`;
   if (side.__html === html) return;
-  const st = side.querySelector('.side-tree')?.scrollTop ?? 0;
-  const tst = side.querySelector('.side-tasks')?.scrollTop ?? 0;
+  // 左栏的事项 / 工人列表：按视野里的锚点保持位置（事项换组、上面多了少了几行都不跳）
+  const st = AwenScroll.save(side.querySelector('.side-tree'));
+  const tst = AwenScroll.save(side.querySelector('.side-tasks'));
   side.innerHTML = side.__html = html;
-  if (side.querySelector('.side-tree')) side.querySelector('.side-tree').scrollTop = st;
-  if (side.querySelector('.side-tasks')) side.querySelector('.side-tasks').scrollTop = tst;
+  AwenScroll.restore(st, side.querySelector('.side-tree'));
+  AwenScroll.restore(tst, side.querySelector('.side-tasks'));
 }
 
 function stepWorker(dir) {
@@ -6348,7 +6353,11 @@ function boardPaint() {
   const nAsk = by.ask.length;
   // 折叠条：等你回答用小标签，其余（已停、在干活、在等……）都是普通的色点 + 数字
   const counts = groups
-    .map((g) => (g.key === 'ask' ? `<span class="bpill">${nAsk} 件等你</span>` : `<span class="bcount t-${g.key}" title="${g.label}"><i></i>${BOARD_SHORT[g.key]}<b>${by[g.key].length}</b></span>`))
+    .map((g) =>
+      g.key === 'ask'
+        ? `<span class="bpill" data-action="board-only" data-g="ask" title="看是哪几件">${nAsk} 件等你</span>`
+        : `<span class="bcount t-${g.key}" data-action="board-only" data-g="${g.key}" title="${g.label}：点开看是哪几件"><i></i>${BOARD_SHORT[g.key]}<b>${by[g.key].length}</b></span>`,
+    )
     .join('');
   const bar = `<button class="board-bar${nAsk ? ' has-ask' : ''}" data-action="board-toggle" aria-expanded="${open}" aria-controls="board-body">
       <span class="board-title">事项</span>
@@ -6371,7 +6380,8 @@ function boardPaint() {
   const html = `${bar}${body}`;
   el.hidden = false;
   el.classList.toggle('open', open);
-  if (el.__html !== html) el.innerHTML = el.__html = html;
+  // 展开的看板列表：事项换组、分组出现 / 消失时按视野里的锚点保持位置，不跳回最顶（scrollkeep.js）
+  if (el.__html !== html) AwenScroll.keep(() => el.querySelector('.board-body'), () => (el.innerHTML = el.__html = html));
   // 展开着的看板里、展开着的组里的事项算看过（“新”留到下次进来才消失）
   if (open && document.visibilityState !== 'hidden')
     boardMark(
@@ -6386,6 +6396,19 @@ const BOARD_ACTIONS = {
   'board-toggle': (el, e) => {
     e.preventDefault();
     S.boardUi.open = !S.boardUi.open;
+    boardPaint();
+  },
+  // 点折叠条上的某一类（“在等 3”）：展开看板、只展开这一组，列出是哪几件、各自在等什么；再点同一类收起
+  'board-only': (el, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const key = el.dataset.g;
+    const only = S.boardUi.open && boardGroupOpen(AwenBoard.GROUPS.find((x) => x.key === key)) && AwenBoard.GROUPS.every((x) => x.key === key || !boardGroupOpen(x));
+    if (only) S.boardUi.open = false;
+    else {
+      S.boardUi.open = true;
+      for (const g of AwenBoard.GROUPS) S.boardUi.groups[g.key] = g.key === key;
+    }
     boardPaint();
   },
   'board-group': (el, e) => {
@@ -6640,6 +6663,8 @@ function taskNeeds(t) {
   // 负责 AI 的事项：只有它在等你回答 / 请你确认 / 自动推进暂停了才算（工人的问题先交给它）
   // 负责 AI 问你的话不管它的电脑在不在线都算（问题已经摆在那儿了）
   if (t.awaiting || t.confirm || t.leadHold) return true;
+  // relay 算的看板状态说在等你（负责 AI 写的现状说问了你、在等你回复）：和看板“等你”一致
+  if (t.board) return AwenBoard.groupOf(t.board) === 'ask';
   if (leadMode(t)) return false;
   return t.sessionIds.some((id) => {
     const s = S.sessions.get(id);
@@ -7321,8 +7346,10 @@ function renderNeeds() {
     </main>`;
   if (typing && document.activeElement?.isConnected) return; // 正在“和它聊”或问题卡片里打字：先不重画
   if (view.__html === html) return;
+  const tok = S.sameView ? AwenScroll.save($('.page')) : null;
   view.innerHTML = view.__html = html;
   $('.page').scrollTop = prevScroll;
+  if (tok?.key) AwenScroll.restore(tok, $('.page'));
 }
 
 // ---- 事项页 ----
@@ -7423,10 +7450,18 @@ function leadTaskState(t) {
   if (t.engineWait) return lmWaitState(t); // Codex 连不上、停下来问你（leadmodel.js）
   if (t.leadHold) return { dot: 'paused', warn: true, text: '自动推进暂停了，回一句就继续' };
   if (t.done) return { dot: 'done', text: `做完了，待关闭：${t.done.text}` };
+  // relay 算的看板状态（和看板同一套分类）：等你 / 在等什么写明白
+  const bg = t.board && AwenBoard.groupOf(t.board);
+  if (bg === 'ask') return { dot: 'wait', warn: true, text: AwenBoard.stateLine(t.board, Date.now(), boardHhmm) };
   if (taskWatching(t)) return { dot: 'watch', text: watchLabel(t.watch) };
+  if (bg === 'waiting' && !S.leadRunning.has(t.id)) return { dot: 'paused', text: AwenBoard.stateLine(t.board, Date.now(), boardHhmm) };
+  // 看板算“已停”：左栏 / 事项列表也标出来（以前落到灰点 + 现状，看不出停了）
+  if (bg === 'stopped' && !S.leadRunning.has(t.id)) return { dot: 'stall', warn: true, text: AwenBoard.stateLine(t.board, Date.now(), boardHhmm) };
   if (S.leadRunning.has(t.id)) return { dot: 'run', text: '负责 AI 在想…' };
   const ss = taskSessions(t).filter((s) => !s.archivedAt);
   const run = ss.find((s) => s.state === 'running');
+  // 看板算“在干活”但没有工人在跑（负责 AI 马上跟进 / 马上自动续做 / 排着的活马上开始）：和看板一样算在干活
+  if (bg === 'running' && !run) return { dot: 'run', text: AwenBoard.stateLine(t.board, Date.now(), boardHhmm) };
   // 有工人在干活：先用负责 AI 写的现状（会跟着进展更新），没写过才用工人名（开工时起的，不会变）
   if (run) return { dot: 'run', text: t.statusText?.trim() ? t.statusText.trim().split('\n')[0] : `正在：${shortTitle(run.title)}` };
   const off = ss.find((s) => s.pending && sysWaiting(s));
@@ -7531,9 +7566,11 @@ function renderLeadTask(t, force = false) {
   if (page && !force && $('#task-composer')?.dataset.tid === t.id) {
     if (page.__html !== body) {
       const nearBottom = page.scrollHeight - page.scrollTop - page.clientHeight < 80;
-      const top = page.scrollTop;
+      // 不在底部：按视野里的消息锚点保持位置（新消息不把你拉走）
+      const tok = nearBottom ? null : AwenScroll.save(page);
       page.innerHTML = page.__html = body;
-      page.scrollTop = nearBottom ? page.scrollHeight : top;
+      if (nearBottom) page.scrollTop = page.scrollHeight;
+      else AwenScroll.restore(tok, page);
     }
     $('.bar').outerHTML = head;
     syncTaskWorkers(t);
@@ -7813,12 +7850,11 @@ function syncTaskWorkers(t) {
   const el = $('#task-workers');
   const html = taskWorkersHtml(t);
   if (!el || el.__html === html) return;
-  const top = el.querySelector('.tw-list')?.scrollTop ?? 0;
+  const tok = AwenScroll.save(el.querySelector('.tw-list'));
   el.outerHTML = html;
   const nu = $('#task-workers');
   nu.__html = html;
-  const list = nu.querySelector('.tw-list');
-  if (list) list.scrollTop = top;
+  AwenScroll.restore(tok, nu.querySelector('.tw-list'));
   bindLeadWorkers();
 }
 

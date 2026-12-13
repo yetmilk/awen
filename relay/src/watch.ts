@@ -114,6 +114,15 @@ export function watchLabel(w: TaskWatch, now: number): string {
   return `观察中 · ${left} · 复发${w.relapses}次`;
 }
 
+/**
+ * 给人看的现状：观察中的事项，负责 AI 在观察开始以前写的现状（“部署中，等部署完核对”）早就过时了，换成观察的结果；
+ * 观察开始后写的照常用。负责 AI 自己看的“你上次写的现状”不走这里。
+ */
+export function liveStatusText(t: TaskInfo): string | undefined {
+  if (watchActive(t) && (t.statusAt ?? 0) < t.watch.since) return `观察中：${t.watch.result}`;
+  return t.statusText;
+}
+
 /** 到期了、还没让负责 AI 核对 */
 export const watchDue = (t: TaskInfo, now: number) => watchActive(t) && !t.watch.checkAt && t.watch.until <= now;
 /** 让负责 AI 核对过了宽限时间还没回报 */

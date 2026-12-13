@@ -117,7 +117,7 @@ import { findUserRepeat } from './userrepeat';
 import { RESULT, cleanAnswer, closeReports, lastLeadWords, reportsToSecretary, resultMessage, resultPush } from './taskresult';
 import { extractNextSteps, nextCanAct, nextTaskBrief, nextTaskTitle, parseNextSteps } from './nextsteps';
 import { AlertStore, alertBlocked, alertInput } from './alerts';
-import { WATCH, WatchHub, parseWatch, startWatch, watchActive, watchLabel, watchStartText } from './watch';
+import { WATCH, WatchHub, parseWatch, startWatch, liveStatusText, watchActive, watchLabel, watchStartText } from './watch';
 import { waitOnEvent } from './waitstate';
 import { STALL, normOptions, notifyText, nudgeText as stallNudgeText, sameAsk, stallCleared, stallStep, type StallView, type StallWorker } from './stall';
 import { awayStep, awayText } from './stall';
@@ -1945,7 +1945,7 @@ function supStart(acc: string) {
   // 这一轮要处理的消息：新到的 + 要补处理的（每条单列、带编号，结束时逐条核对）
   const turn = trigger === 'user' ? userRoundItems(acc, st, chat, userAfter, now) : undefined;
   const notes = trigger === 'user' ? userNotes.unshown(acc).slice(-10) : [];
-  const allTasks = tasks.list(acc);
+  const allTasks = boardedTasks(acc);
   const prompt = buildSecretaryPrompt({
     trigger,
     now,
@@ -2243,12 +2243,14 @@ function taskSnap(acc: string, t: TaskInfo, all: TaskInfo[]): TaskSnap {
     workers: ws.map((s) => ({ id: s.id, title: shortTitle(s.title), busy: isBusy(s) || !!s.waiting || (!!s.queued?.length && !s.queuePaused), ...(s.pending ? { pending: s.pending } : {}) })),
     ...(sysFail ? { sysFail } : {}),
     ...(helpBy ? { helpBy } : {}),
+    tz: accounts.getAccount(acc)?.timezone ?? 'Asia/Taipei',
   };
 }
 
 /** 要汇报的事项（没关闭、有负责 AI 的） */
 function reportItems(acc: string, now = Date.now()): ReportItem[] {
-  const all = tasks.list(acc);
+  // 带上看板状态：汇报和看板用同一套分类（taskstate.ts）
+  const all = boardedTasks(acc);
   return all.filter((t) => t.status !== 'closed' && t.leadId).map((t) => reportItem(taskSnap(acc, t, all), now));
 }
 
@@ -2624,7 +2626,7 @@ async function supTool(acc: string, st: SupState, round: SupRound, tool: SupTool
     case 'list_tasks': {
       const filter = ['active', 'closed', 'all'].includes(String(a.filter)) ? String(a.filter) : 'active';
       const q = String(a.query ?? '').trim().toLowerCase();
-      let list = tasks.list(acc).filter((t) => filter === 'all' || (filter === 'closed') === (t.status === 'closed'));
+      let list = boardedTasks(acc).filter((t) => filter === 'all' || (filter === 'closed') === (t.status === 'closed'));
       const qNo = parseTaskNo(q);
       if (q) list = list.filter((t) => (qNo ? t.no === qNo : false) || t.title.toLowerCase().includes(q) || t.id.startsWith(q));
       const limit = intArg(a.limit, 1, 50, 20);
@@ -2651,7 +2653,7 @@ async function supTool(acc: string, st: SupState, round: SupRound, tool: SupTool
         id: t.id,
         ...(t.no ? { no: t.no } : {}),
         title: t.title,
-        state: taskStateText(t),
+        state: taskStateText(withBoard(acc, t), tz),
         ...(t.goal ? { goal: clip(t.goal, 1000) } : {}),
         ...(t.statusText ? { status: t.statusText, statusAt: t.statusAt ? fmtTime(t.statusAt, tz) : undefined } : {}),
         ...(taskAsk(t) ? { waitingForUser: taskAsk(t)!.text } : {}),
@@ -5385,7 +5387,7 @@ function boardView(acc: string, t: TaskInfo, now: number): TSView {
         ...(s.resWait && !running ? { resWait: s.resWait } : {}),
         ...(s.waiting ? { waiting: s.waiting } : {}),
         ...(s.queued?.length && !s.queuePaused ? { queued: true } : {}),
-        online: !!sessionProject(s)?.machine.ws,
+        ...workerWhere(s, running),
       };
     });
   const lead = t.leadId ? store.getLead(acc, t.leadId) : undefined;
@@ -5408,6 +5410,17 @@ function boardView(acc: string, t: TaskInfo, now: number): TSView {
   };
 }
 
+/** 工人在哪台电脑、在不在线；没在跑时排着的活 / 自动继续被什么挡着（看板写明在等什么） */
+function workerWhere(s: SessionMeta, running: boolean): { online: boolean; machine?: string; blockedBy?: string } {
+  const m = sessionProject(s)?.machine;
+  const online = !!m?.ws;
+  const out = { online, ...(m?.name ? { machine: m.name } : {}) };
+  if (running || !online || !m) return out;
+  const holder = projectHolder(s);
+  const blockedBy = m.updating ? '电脑端重启完' : holder ? `同一目录的工人「${shortTitle(holder.title)}」做完` : machineEngineDown(m, sessionEngine(s)) || undefined;
+  return blockedBy ? { ...out, blockedBy } : out;
+}
+
 function boardState(acc: string, t: TaskInfo, now = Date.now()) {
   if (t.status === 'closed' || !t.leadId) return undefined;
   return deriveTaskState(boardView(acc, t, now + TASK_STATE.testClockMs));
@@ -5417,19 +5430,29 @@ function boardState(acc: string, t: TaskInfo, now = Date.now()) {
 const boardLast = new Map<string, NonNullable<TaskInfo['board']>>();
 const boardSig = (b: TaskInfo['board']) => (b ? `${b.key}|${b.text}|${Math.floor(b.since / 60_000)}|${b.at ?? ''}` : '');
 
+/** 事项带上看板状态（分类只在 taskstate.ts 算一次，网页、秘书、定时汇报都用它）；过时的现状换成观察结果（liveStatusText） */
+function withBoard(acc: string, t: TaskInfo, now = Date.now()): TaskInfo {
+  const st = liveStatusText(t);
+  const v = st === t.statusText ? t : { ...t, statusText: st };
+  try {
+    const b = boardState(acc, t, now);
+    return b ? { ...v, board: b } : v;
+  } catch (err) {
+    console.warn(`[board] ${acc} 事项 ${t.id} 状态出错：${(err as Error).message}`);
+    return v;
+  }
+}
+
+/** 给秘书看的事项列表（带看板状态） */
+function boardedTasks(acc: string): TaskInfo[] {
+  const now = Date.now();
+  return tasks.list(acc).map((t) => withBoard(acc, t, now));
+}
+
 /** 发给网页的事项列表：带上看板状态 */
 function boardTaskViews(acc: string): TaskInfo[] {
   const now = Date.now();
-  return tasks.list(acc).map((t) => {
-    const v = tasks.view(t);
-    try {
-      const b = boardState(acc, t, now);
-      return b ? { ...v, board: b } : v;
-    } catch (err) {
-      console.warn(`[board] ${acc} 事项 ${t.id} 状态出错：${(err as Error).message}`);
-      return v;
-    }
-  });
+  return tasks.list(acc).map((t) => withBoard(acc, tasks.view(t), now));
 }
 
 /** 重算一个账号的看板状态：变了的发给网页；新进入“工人做完负责 AI 未收尾 / 工人崩溃”的推送一次 */
