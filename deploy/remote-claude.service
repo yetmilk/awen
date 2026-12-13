@@ -1,0 +1,24 @@
+[Unit]
+Description=Awen relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=remote-claude
+Group=remote-claude
+WorkingDirectory=/opt/remote-claude/relay
+Environment=NODE_ENV=production
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/node node_modules/tsx/dist/cli.mjs src/server.ts
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/remote-claude/relay/data
+
+[Install]
+WantedBy=multi-user.target

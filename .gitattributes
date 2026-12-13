@@ -1,0 +1,7 @@
+# 源码和部署文件统一用 LF（deploy/ 下的文件要上传到 Linux）
+* text=auto eol=lf
+# Windows 脚本保留 CRLF
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf

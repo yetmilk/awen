@@ -1,0 +1,120 @@
+{
+  "name": "errand-desktop",
+  "productName": "Errand",
+  "version": "1.0.0",
+  "description": "Awen 桌面客户端（macOS / Windows）：看网页 + 本机接活（内置接活程序）",
+  "author": "Awen",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "ERRAND_DEBUG=1 electron .",
+    "icons": "node scripts/make-icons.mjs",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/local.js && node --check src/local-preload.js && node --check src/local-ui.js && node --check src/agenthost.js && node --check src/appupdater.js && node --check src/agentpath.js && node --check src/proctree.js && node --check src/autostart.js",
+    "build": "npm run icons && npm run agent -- darwin-arm64 && electron-builder --mac --arm64",
+    "build:dir": "npm run icons && npm run agent -- darwin-arm64 && electron-builder --mac --arm64 --dir",
+    "build:win": "npm run icons && npm run agent -- win32-x64 && electron-builder --win --x64",
+    "agent": "node scripts/build-agent.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.errand.desktop",
+    "productName": "Errand",
+    "copyright": "Awen",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "darkModeSupport": true,
+      "extendInfo": {
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+        "CFBundleDisplayName": "Awen",
+        "NSCameraUsageDescription": "网页需要拍照上传时使用摄像头。",
+        "NSMicrophoneUsageDescription": "网页需要录音时使用麦克风。"
+      },
+      "artifactName": "Awen-${version}-${arch}-mac.${ext}",
+      "extraResources": [
+        {
+          "from": "build/agent/darwin-${arch}",
+          "to": "agent",
+          "filter": [
+            "**/*",
+            "node_modules/**/*"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "Awen ${version}",
+      "artifactName": "Awen-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true,
+      "extraResources": [
+        {
+          "from": "build/agent/win32-${arch}",
+          "to": "agent",
+          "filter": [
+            "**/*",
+            "node_modules/**/*"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Errand",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
+      "artifactName": "Awen-Setup-${version}-${arch}.${ext}"
+    }
+  },
+  "dependencies": {
+    "qrcode-generator": "^1.4.4"
+  }
+}

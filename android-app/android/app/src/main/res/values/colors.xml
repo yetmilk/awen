@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 页面底色（浅色），与网页背景一致 -->
+    <color name="errand_ground">#F4EFE4</color>
+    <!-- 图标主色（阿稳的深绿，来自 brand/awen.mjs）：启动页图标底色、通知强调色 -->
+    <color name="errand_accent">#2F5D4D</color>
+    <color name="colorPrimary">#2F5D4D</color>
+    <color name="colorPrimaryDark">#F4EFE4</color>
+    <color name="colorAccent">#2F5D4D</color>
+</resources>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <!-- 状态栏颜色跟随深浅色主题，和页面背景连成一片 -->
+  <meta name="theme-color" content="#f4efe4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0f1714" media="(prefers-color-scheme: dark)" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Awen" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>Awen</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <!-- 启动画面：样式表和脚本还在下载时先显示它（不是白屏）；样式表放在它后面的 body 里，只挡住后面的界面、不挡它。脚本跑完由 boot.js 去掉 -->
+  <style>
+    html { background: #f4efe4; color: #2b2a26; }
+    @media (prefers-color-scheme: dark) { html { background: #0f1714; color: #e6e1d6; } }
+    #boot { position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      background-color: #f4efe4; font: 15px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; transition: opacity .15s;
+      animation: boot-hide 0s 30s forwards; /* 保底：boot.js 没加载到也不会一直挡着 */ }
+    @keyframes boot-hide { to { visibility: hidden; } }
+    @media (prefers-color-scheme: dark) { #boot { background-color: #0f1714; } }
+    #boot img { width: 56px; height: 56px; }
+    #boot .boot-t { opacity: .6; font-size: 13px; }
+    #boot .boot-bar { width: 120px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(127,127,127,.2); }
+    #boot .boot-bar::after { content: ""; display: block; width: 40%; height: 100%; background: #3d7a5c; border-radius: 2px; animation: boot-slide 1.1s ease-in-out infinite; }
+    @keyframes boot-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    #boot.gone { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="boot" aria-hidden="true"><img src="/icon.svg" alt="" /><div class="boot-bar"></div><div class="boot-t">Awen 正在打开…</div></div>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/artifact/artifact.css" />
+  <div id="banner"></div>
+  <!-- 宽屏（电脑）三栏：左栏导航、中栏一个对话、右栏当前工人的改动 / 文件；窄屏只显示中栏 -->
+  <div id="shell">
+    <nav id="side" aria-label="导航"></nav>
+    <!-- 可拖动的分隔线（splitter.js）：拖动调宽、双击恢复默认，只在电脑端显示 -->
+    <div class="splitter" data-split="side"></div>
+    <div id="view"></div>
+    <div class="splitter" data-split="tp"></div>
+    <!-- 右侧分栏：事项和它的工人在这里打开，主区不换页（panel.js） -->
+    <section id="tpanel" aria-label="事项和工人"><div class="tp-head"></div><iframe title="事项和工人"></iframe></section>
+    <div class="splitter" data-split="rail"></div>
+    <aside id="rail" aria-label="当前工人的改动和文件"></aside>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/artifact/artifact.js"></script>
+  <script src="/board.js"></script>
+  <script src="/quick.js"></script>
+  <script src="/supread.js"></script>
+  <script src="/netstate.js"></script>
+  <script src="/settings.js"></script>
+  <script src="/installhelp.js"></script>
+  <script src="/pairing.js"></script>
+  <script src="/apply.js"></script>
+  <script src="/rules.js"></script>
+  <script src="/modelpick.js"></script>
+  <script src="/routing.js"></script>
+  <script src="/connect.js"></script>
+  <script src="/feedback.js"></script>
+  <script src="/queue.js"></script>
+  <script src="/addproj.js"></script>
+  <script src="/leadfeed.js"></script>
+  <script src="/panel.js"></script>
+  <script src="/splitter.js"></script>
+  <script src="/leadmodel.js"></script>
+  <script src="/app.js"></script>
+  <script src="/onboard.js"></script>
+  <script src="/imgviewer.js"></script>
+  <script src="/native.js"></script>
+  <script src="/pagecheck.js"></script>
+  <script src="/boot.js"></script>
+</body>
+</html>

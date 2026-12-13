@@ -1,0 +1,16 @@
+{
+  "relayUrl": "wss://your-domain.example.com/ws",
+  "agentToken": "和 relay/.env 里 RELAY_AGENT_TOKEN 相同",
+  "machineId": "",
+  "machineName": "",
+  "model": "",
+  "claudePath": "",
+  "claudeAccounts": [],
+  "projects": [
+    {
+      "id": "my-project",
+      "name": "我的项目",
+      "path": "/path/to/your/project"
+    }
+  ]
+}

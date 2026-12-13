@@ -1,0 +1,86 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "app.errand"
+    buildFeatures {
+        buildConfig = true
+    }
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "app.errand"
+        minSdkVersion rootProject.ext.minSdkVersion
+        // 发新版（改了这个 android-app 目录里会打进安装包的东西）时 versionCode 加 1：部署脚本会检查，见 android-app/README.md“发布新版”
+        versionCode 6
+        versionName "1.2"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // 正式版签名（不进 git）：优先 android/keystore.properties；没有就用环境变量 ERRAND_ANDROID_SIGNING 指的文件，
+    // 再没有就用 ~/.config/errand/android-signing.properties。格式和“固定签名”的说明见 android-app/README.md
+    def keystorePropsFile = rootProject.file('keystore.properties')
+    if (!keystorePropsFile.exists()) {
+        def alt = System.getenv('ERRAND_ANDROID_SIGNING') ?: (System.getProperty('user.home') + '/.config/errand/android-signing.properties')
+        keystorePropsFile = new File(alt)
+    }
+    def keystoreProps = new Properties()
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    }
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+            // 不开 R8：第一版 App 是没压缩的调试包，压缩后的包没在真机上验证过（Capacitor 靠反射找插件），省下的几 MB 不值得冒险
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // 推送：常驻 WebSocket
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    // window.ErrandAndroid：按源限制的 WebMessageListener / 文档开始脚本
+    implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

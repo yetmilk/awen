@@ -1,0 +1,28 @@
+{
+  "appId": "app.errand",
+  "appName": "阿稳",
+  "webDir": "www",
+  "backgroundColor": "#F4EFE4",
+  "server": {
+    "url": "https://awen.example.com:8443",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "appendUserAgent": "ErrandAndroid/0.1",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "launchAutoHide": true,
+      "backgroundColor": "#F4EFE4",
+      "showSpinner": false
+    },
+    "SystemBars": {
+      "style": "DEFAULT",
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

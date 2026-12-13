@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式下网页的底色（style.css 里的 bg 变量） -->
+    <color name="errand_ground">#0F1714</color>
+    <color name="colorPrimaryDark">#0F1714</color>
+</resources>

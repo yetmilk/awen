@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 电脑端稿必须带这一行：预览器按 1280 宽画（窗口不够整体缩小），缩略图也按电脑端缩。手机竖屏稿不要写（或写 content="phone"） -->
+<meta name="errand-viewport" content="desktop">
+<meta name="viewport" content="width=1280">
+<title>Awen 电脑端骨架</title>
+<!--
+  Awen电脑端真实布局的骨架：画“电脑端方案”的交互稿时，复制这个文件，在里面改要改的那一块。
+  尺寸、颜色、结构照 relay/public/style.css + app.js + panel.js（宽屏 ≥1100px 时 body.desk：左栏 + 主区 + 右侧分栏）抄的，说明见 docs/artifact-desktop.md。
+  主区是秘书首页；点左栏的事项 / 工人（或分栏顶上的标签）在右侧分栏里打开事项页 / 工人会话页；⇤ 变宽、× 关闭。全部假数据。
+-->
+<style>
+  :root {
+    --bg: #f4efe4; --surface: #fffdf8; --surface-2: #f2ebde; --surface-3: #e8dfcd;
+    --text: #1c2722; --text-2: #3b4842; --muted: #6e7972; --faint: #a3a89d; --border: #e3d9c6;
+    --primary: #2f5d4d; --primary-text: #f5ecda; --live: #2f6b57; --live-bg: #e2ede6;
+    --add: #5b7f16; --del: #b3412e; --warn: #a8650f; --warn-bg: #fbefd6; --warn-text: #8a520a;
+    --user-bubble: #e8e0cf; --lead: #2f5d4d; --lead-bg: #e2ede6; --worker: #46707c; --worker-bg: #e3edf0;
+    --shadow: 0 1px 2px rgba(26, 56, 46, .05), 0 4px 16px rgba(26, 56, 46, .06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
+  a { color: inherit; text-decoration: none; }
+  .ic { width: 17px; height: 17px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .muted { color: var(--muted); }
+
+  /* ===== 左栏 264 | 主区（秘书 / 全部事项，内容最宽 860 居中，开着分栏时最窄 360） | 右侧分栏 #tpanel（事项和它的工人，clamp(420,46vw,1080)，“变宽”后 62vw） ===== */
+  #shell { display: flex; height: 100vh; min-width: 1100px; overflow: hidden; }
+  #tpanel { display: none; flex: 0 1 clamp(420px, 46vw, 1080px); flex-direction: column; min-width: 0; border-left: 1px solid var(--border); background: var(--bg); }
+  body.has-panel #tpanel { display: flex; }
+  body.has-panel.tp-wide #tpanel { flex-basis: clamp(420px, 62vw, 1080px); }
+  body.has-panel #view { min-width: 360px; }
+  .tp-head { flex: none; border-bottom: 1px solid var(--border); }
+  .tp-top { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0 14px; min-height: 44px; }
+  .tp-title { flex: 1; min-width: 0; font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tp-x { font-size: 22px; line-height: 1; }
+  .tp-tabs { display: flex; gap: 2px; padding: 0 8px; overflow-x: auto; }
+  .tp-tab { display: flex; align-items: center; gap: 6px; padding: 8px 10px 7px; font-size: 13px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; max-width: 220px; }
+  .tp-tab span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .tp-tab.on { color: var(--text); font-weight: 600; border-bottom-color: var(--lead); }
+  .tp-tab.on.w { border-bottom-color: var(--worker); }
+  /* 分栏里的事项页 / 会话页按窄屏画（没有返回键、没有“回到事项”条，内容不居中限宽） */
+  #tpanel .bar { padding-left: 14px; }
+  #tpanel .feed { padding: 16px 16px; }
+  #tpanel .composer { padding: 8px 12px 10px; }
+  #side { flex: 0 0 264px; display: flex; flex-direction: column; gap: 14px; padding: 18px 12px 12px; border-right: 1px solid var(--border); background: var(--bg); overflow: hidden; user-select: none; }
+  #view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+  /* ---- 左栏 ---- */
+  .side-brand { display: flex; align-items: center; gap: 9px; padding: 0 6px; font-weight: 700; font-size: 16px; }
+  .logo { width: 24px; height: 24px; border-radius: 7px; background: var(--primary); display: inline-flex; align-items: center; justify-content: center; color: var(--primary-text); font-size: 13px; }
+  .side-search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); font-size: 13px; }
+  .side-search span { flex: 1; }
+  kbd { font: 11.5px/1 system-ui, sans-serif; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; background: var(--surface); }
+  .side-link { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; font-weight: 550; width: 100%; text-align: left; }
+  .side-link .ic { color: var(--text-2); }
+  .side-home { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 8px; font-size: 13.5px; color: var(--text-2); width: 100%; text-align: left; }
+  .side-home .ic { width: 16px; height: 16px; color: var(--muted); }
+  .active { background: var(--surface-3) !important; }
+  .side-sec { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .side-new { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-weight: 550; padding: 3px 8px; border-radius: 8px; font-size: 12px; }
+  .side-new .ic { width: 14px; height: 14px; }
+  .side-tree { flex: 1; min-height: 0; overflow-y: auto; margin-top: -6px; }
+  .side-t { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font-size: 13.5px; width: 100%; text-align: left; }
+  .side-t b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+  .side-t small, .no { color: var(--faint); font-size: 11.5px; font-weight: 500; }
+  .side-s { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 26px; border-radius: 8px; font-size: 13px; width: 100%; text-align: left; color: var(--text-2); }
+  .side-s span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-fold { display: flex; align-items: center; gap: 6px; padding: 6px 10px; margin-top: 10px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .side-fold small { margin-left: auto; font-weight: 500; }
+  .side-foot { margin-top: auto; }
+  .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+  .st-run { background: var(--live); } .st-wait { background: var(--warn); } .st-done { background: var(--add); } .st-idle { background: var(--surface-3); }
+  @media (hover: hover) { .side-link:hover, .side-home:hover, .side-t:hover, .side-s:hover, .side-new:hover, .side-search:hover, .rail-item:hover { background: var(--surface-2); } }
+
+  /* ---- 中栏通用：顶栏、聊天区、输入框 ---- */
+  .bar { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: 8px 10px 8px 20px; border-bottom: 1px solid var(--border); flex: none; }
+  .bar .title { flex: 1; min-width: 0; font-weight: 650; font-size: 16px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar .title small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .icon-btn { width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--live-bg); color: var(--live); }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .feed { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px max(28px, calc((100% - 860px) / 2)); }
+  .composer { flex: none; padding: 8px max(24px, calc((100% - 860px) / 2)) 10px; }
+  .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 6px; box-shadow: var(--shadow); }
+  .composer-card .ph { padding: 8px 8px 12px; color: var(--faint); }
+  .composer-row { display: flex; align-items: center; gap: 6px; }
+  .composer-row .grow { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; padding: 5px 11px; border-radius: 999px; background: var(--surface); color: var(--text-2); border: 1px solid var(--border); white-space: nowrap; }
+  .send { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-3); color: var(--faint); display: inline-flex; align-items: center; justify-content: center; }
+  .send.stop { background: var(--primary); color: var(--primary-text); }
+  .msg-user { align-self: flex-end; max-width: 85%; background: var(--user-bubble); padding: 9px 14px 5px; border-radius: 20px 20px 6px 20px; }
+  .msg-user time, .t { display: block; text-align: right; font-size: 11px; color: var(--faint); }
+  .msg-ai { max-width: 100%; }
+  .who { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+  .tag { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--lead-bg); color: var(--lead); }
+  .tag.w { background: var(--worker-bg); color: var(--worker); }
+  .msg-lead { align-self: flex-end; max-width: 85%; background: var(--lead-bg); border-left: 3px solid var(--lead); padding: 8px 14px 5px; border-radius: 16px 16px 6px 16px; }
+  .sys { align-self: center; font-size: 12.5px; color: var(--muted); background: var(--surface-2); padding: 3px 12px; border-radius: 999px; }
+  .sys.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .thinking { color: var(--muted); font-size: 13px; }
+
+  /* 秘书首页 */
+  .cur-mbar { padding: 6px 12px; flex: none; }
+  .board { margin: 0 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; font-size: 13px; flex: none; }
+  .board b { font-weight: 650; }
+  .board .grow { flex: 1; }
+  .board-list { display: none; margin: 0 12px; border: 1px solid var(--border); border-top: 0; background: var(--surface); border-radius: 0 0 10px 10px; padding: 4px 8px 8px; font-size: 13.5px; }
+  .board.open { border-radius: 10px 10px 0 0; }
+  .board.open + .board-list { display: block; }
+  .board-row { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 8px; }
+  .welcome { margin: auto; max-width: 500px; text-align: center; color: var(--text-2); }
+
+  /* 事项页 */
+  .bar .title small.tw-sum { font-size: 12px; color: var(--muted); font-weight: 400; display: flex; align-items: center; gap: 5px; }
+  .wcard { border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; font-size: 13.5px; }
+  .wcard .grow { flex: 1; min-width: 0; }
+  .wcard small { display: block; color: var(--muted); font-size: 12.5px; }
+  .prog { display: flex; gap: 3px; margin-top: 6px; }
+  .prog i { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-3); }
+  .prog i.d { background: var(--live); }
+  .trail { padding: 18px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .trail h3 { font-size: 12.5px; color: var(--muted); margin: 10px 0 2px; font-weight: 600; }
+  .trail-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; font-size: 13.5px; }
+
+  /* 工人会话页 */
+  .s-task { display: flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 12.5px; color: var(--text-2); background: var(--surface-2); border-bottom: 1px solid var(--border); flex: none; }
+  .s-task .grow { flex: 1; }
+  .s-task a { color: var(--live); }
+  .tool { font: 12.5px ui-monospace, Menlo, Consolas, monospace; color: var(--text-2); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
+  .rail-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+  .rail-item { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px; border-radius: 12px; color: var(--text-2); font-size: 12px; font-weight: 550; }
+  .rail-item .ic { width: 18px; height: 18px; }
+  .rail-commit { width: 100%; margin-top: auto; padding: 8px 0; border-radius: 999px; background: var(--primary); color: var(--primary-text); font-size: 13px; font-weight: 600; }
+  .rail-tabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--border); min-height: 56px; }
+  .rail-tabs [role=tab] { color: var(--muted); padding: 6px 12px; border-radius: 9px; font-size: 13.5px; font-weight: 600; }
+  .rail-tabs [aria-selected=true] { background: var(--surface-3); color: var(--text); }
+  .rail-tabs .grow { flex: 1; }
+  .rail-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; font-size: 13px; }
+  .diff-file { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; overflow: hidden; }
+  .diff-file summary { padding: 8px 10px; font-weight: 600; list-style: none; display: flex; gap: 8px; }
+  .diff-file pre { margin: 0; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; padding: 4px 0; }
+  .diff-file pre div { padding: 0 10px; white-space: pre; }
+  .add { background: #edf3da; color: var(--add); } .del { background: #f8e6e1; color: var(--del); }
+  .git-foot { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; gap: 8px; }
+  .btn { padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; background: var(--surface); border: 1px solid var(--border); }
+  .btn.primary { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+  .page { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .page.on { display: flex; }
+</style>
+</head>
+<body class="has-panel">
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-todo" viewBox="0 0 24 24"><path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4h11l-2 4 2 4H5"/></symbol>
+</svg>
+
+<div id="shell">
+  <!-- 左栏：品牌、搜索、秘书、全部事项、事项树（事项 → 它的工人会话）、工人和电脑（收起）、设置。点事项 / 工人只开右侧分栏，主区不换页 -->
+  <nav id="side">
+    <div class="side-brand"><span class="logo">稳</span>Awen</div>
+    <div class="side-search"><svg class="ic"><use href="#i-search"/></svg><span>搜索或跳转</span><kbd>⌘K</kbd></div>
+    <button class="side-link active"><svg class="ic"><use href="#i-chat"/></svg>秘书</button>
+    <div><button class="side-home"><svg class="ic"><use href="#i-todo"/></svg>全部事项</button></div>
+    <div class="side-sec"><span>事项</span><button class="side-new"><svg class="ic"><use href="#i-plus"/></svg>新事项</button></div>
+    <div class="side-tree">
+      <button class="side-t" data-open="lead"><i class="sdot st-run"></i><small>#12</small><b>事项页改版</b></button>
+      <button class="side-s" data-open="w1"><span>出事项页的交互稿</span><i class="sdot st-run"></i></button>
+      <button class="side-s" data-open="w2"><span>查卡片点不开的原因</span><i class="sdot st-done"></i></button>
+      <button class="side-t" data-open="lead"><i class="sdot st-wait"></i><small>#11</small><b>登录页加验证码</b></button>
+      <button class="side-t" data-open="lead"><i class="sdot st-done"></i><small>#9</small><b>部署脚本加锁</b></button>
+      <div class="side-fold"><svg class="ic" style="width:13px;height:13px"><use href="#i-right"/></svg>工人和电脑<small>3 个会话</small></div>
+    </div>
+    <button class="side-link side-foot"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+  </nav>
+
+  <!-- 主区：一直是原来那页（这里是秘书首页），开分栏时不重画 -->
+  <div id="view">
+    <section class="page on" id="p-home">
+      <header class="bar"><div class="title">秘书</div></header>
+      <div class="cur-mbar"><span class="chip"><svg class="ic" style="width:14px;height:14px"><use href="#i-pc"/></svg>当前电脑：<b>家里Mac</b> ▾</span></div>
+      <button class="board" id="board"><b>事项</b><span><i class="sdot st-run"></i> 在干活 1</span><span><i class="sdot st-wait"></i> 等你 1</span><span class="grow"></span><svg class="ic"><use href="#i-down"/></svg></button>
+      <div class="board-list">
+        <div class="board-row" data-open="lead"><i class="sdot st-wait"></i><b>登录页加验证码</b><span class="muted">· 等你选方案</span></div>
+        <div class="board-row" data-open="lead"><i class="sdot st-run"></i><b>事项页改版</b><span class="muted">· 工人在出交互稿</span></div>
+      </div>
+      <div class="feed">
+        <div class="msg-user">事项页改版那个怎么样了？<time>10:02</time></div>
+        <div class="msg-ai"><div class="who">秘书</div>工人在出交互稿，手机版和电脑版各一份，大概十分钟。出来了我提醒你。</div>
+      </div>
+      <footer class="composer"><div class="composer-card"><div class="ph">和秘书说…</div>
+        <div class="composer-row"><button class="icon-btn" style="width:34px;height:34px"><svg class="ic"><use href="#i-plus"/></svg></button><span class="chip">不选项目 ▾</span><span class="chip">默认 · Opus ▾</span><span class="grow"></span><span class="send"><svg class="ic"><use href="#i-up"/></svg></span></div></div></footer>
+    </section>
+  </div>
+
+  <!-- 右侧分栏：顶上一行事项名 + 变宽 ⇤ + 关闭 ×，下面一排标签「负责 AI / 各工人」，再下面是那一页（按窄屏画） -->
+  <aside id="tpanel">
+    <div class="tp-head">
+      <div class="tp-top"><div class="tp-title">事项页改版</div>
+        <button class="icon-btn" data-tp="wide" title="变宽"><span class="tp-x">⇤</span></button>
+        <button class="icon-btn" data-tp="close" title="关闭（Esc）"><span class="tp-x">×</span></button></div>
+      <nav class="tp-tabs">
+        <button class="tp-tab on" data-open="lead"><span class="tag"><svg class="ic" style="width:12px;height:12px"><use href="#i-flag"/></svg> 负责 AI</span></button>
+        <button class="tp-tab w" data-open="w1"><i class="sdot st-run"></i><span>出事项页的交互稿</span></button>
+        <button class="tp-tab w" data-open="w2"><i class="sdot st-done"></i><span>查卡片点不开的原因</span></button>
+      </nav>
+    </div>
+
+    <!-- 负责 AI 标签：事项页 -->
+    <section class="page on" id="t-lead">
+      <header class="bar" style="border-bottom-color:transparent">
+        <div class="title"><span class="no">#12</span> 事项页改版<small class="tw-sum"><i class="sdot st-run" style="width:6px;height:6px"></i>2 个工人 · 1 个在跑 · 刚刚有动静 ›</small></div>
+        <button class="icon-btn"><svg class="ic"><use href="#i-more"/></svg></button>
+      </header>
+      <div class="feed">
+        <div class="msg-user">事项页在电脑上太空了，出个改版方案<time>09:40</time></div>
+        <div class="msg-ai"><div class="who"><span class="tag">负责 AI</span>09:41</div>好，事项页手机和电脑上都有，我让工人按真实布局各出一份：「事项页·手机」和「事项页·电脑」。</div>
+        <div class="sys">工人「出事项页的交互稿」开始干活</div>
+        <a class="wcard" data-open="w1"><i class="sdot st-run"></i><div class="grow"><b>出事项页的交互稿</b><small>在画电脑版：右侧分栏放工人进度</small><div class="prog"><i class="d"></i><i class="d"></i><i></i><i></i></div></div><span class="muted" style="font-size:12px">2/4</span></a>
+        <div class="sys warn">工人在等回答：「分栏里放工人列表还是改动？」已催负责 AI</div>
+      </div>
+      <footer class="composer"><div class="composer-card"><div class="ph">跟负责 AI 说…</div>
+        <div class="composer-row"><button class="icon-btn" style="width:34px;height:34px"><svg class="ic"><use href="#i-plus"/></svg></button><span class="grow"></span><span class="send"><svg class="ic"><use href="#i-up"/></svg></span></div></div></footer>
+    </section>
+
+    <!-- 工人标签：工人会话页 -->
+    <section class="page" id="t-w1">
+      <header class="bar"><div class="title">出事项页的交互稿<small>errand</small></div><span class="pill">在跑</span><button class="icon-btn"><svg class="ic"><use href="#i-more"/></svg></button></header>
+      <div class="feed">
+        <div class="msg-lead"><div class="who"><span class="tag">负责 AI</span>发给工人的</div>按真实布局出事项页的交互稿，手机版、电脑版各一份<span class="t">09:41</span></div>
+        <div class="msg-ai">先看前端代码里手机和电脑的真实布局，再分别画。</div>
+        <div class="tool">读取 relay/public/style.css</div>
+        <div class="tool">编辑 out/task-desk.html</div>
+        <div class="thinking">✲ 思考中… 4 秒</div>
+      </div>
+      <footer class="composer"><div class="composer-card"><div class="ph">继续输入，当前任务完成后发送</div>
+        <div class="composer-row"><button class="icon-btn" style="width:34px;height:34px"><svg class="ic"><use href="#i-plus"/></svg></button><span class="chip" style="border:0;background:none">默认 ▾</span><span class="grow"></span><span class="send stop">■</span></div></div></footer>
+    </section>
+    <section class="page" id="t-w2">
+      <header class="bar"><div class="title">查卡片点不开的原因<small>errand</small></div><span class="pill" style="background:#edf3da;color:#5b7f16">做完了</span><button class="icon-btn"><svg class="ic"><use href="#i-more"/></svg></button></header>
+      <div class="feed"><div class="msg-ai">查到了：卡片链接过期后没有重新取。已修好并补了测试。</div></div>
+      <footer class="composer"><div class="composer-card"><div class="ph">接着说…</div>
+        <div class="composer-row"><button class="icon-btn" style="width:34px;height:34px"><svg class="ic"><use href="#i-plus"/></svg></button><span class="grow"></span><span class="send"><svg class="ic"><use href="#i-up"/></svg></span></div></div></footer>
+    </section>
+  </aside>
+</div>
+
+<script>
+(function () {
+  function open(k) {
+    document.body.classList.add('has-panel');
+    document.querySelectorAll('#tpanel .page').forEach(function (el) { el.classList.toggle('on', el.id === 't-' + k); });
+    document.querySelectorAll('.tp-tab').forEach(function (el) { el.classList.toggle('on', el.dataset.open === k); });
+    document.querySelectorAll('#side [data-open]').forEach(function (el) { el.classList.remove('active'); });
+    var row = document.querySelector('#side [data-open="' + k + '"]');
+    if (row) row.classList.add('active');
+  }
+  document.addEventListener('click', function (e) {
+    var o = e.target.closest('[data-open]');
+    if (o) return open(o.dataset.open);
+    var t = e.target.closest('[data-tp]');
+    if (t && t.dataset.tp === 'close') { document.body.classList.remove('has-panel'); document.querySelectorAll('#side .active[data-open]').forEach(function (el) { el.classList.remove('active'); }); return; }
+    if (t && t.dataset.tp === 'wide') { var w = document.body.classList.toggle('tp-wide'); t.querySelector('.tp-x').textContent = w ? '⇥' : '⇤'; t.title = w ? '变窄' : '变宽'; return; }
+    if (e.target.closest('#board')) document.getElementById('board').classList.toggle('open');
+  });
+  open('lead');
+})();
+</script>
+</body>
+</html>

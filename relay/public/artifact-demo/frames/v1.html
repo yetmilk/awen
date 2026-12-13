@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>记账 · v1</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f7f9; color: #1f2328; }
+  header { padding: 18px 18px 8px; }
+  h1 { margin: 0; font-size: 20px; }
+  .month { color: #6b7280; font-size: 13px; }
+  .total { margin: 12px 18px; padding: 16px; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb; }
+  .total .n { font-size: 28px; font-weight: 700; }
+  .total .l { color: #6b7280; font-size: 13px; }
+  ul { list-style: none; margin: 0 18px; padding: 0; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb; }
+  li { display: flex; justify-content: space-between; padding: 12px 14px; border-top: 1px solid #f0f1f3; }
+  li:first-child { border-top: 0; }
+  li .c { color: #6b7280; font-size: 12px; }
+  li .a { font-weight: 600; }
+  .add { position: fixed; right: 18px; bottom: 18px; border: 0; border-radius: 999px; padding: 12px 20px; background: #2563eb; color: #fff; font-size: 15px; box-shadow: 0 4px 14px rgba(37,99,235,.35); }
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: flex-end; }
+  .sheet.on { display: flex; }
+  .sheet form { width: 100%; background: #fff; border-radius: 16px 16px 0 0; padding: 18px; display: grid; gap: 10px; }
+  .sheet input { font: inherit; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; }
+  .sheet button { font: inherit; padding: 10px; border-radius: 8px; border: 0; background: #2563eb; color: #fff; }
+  .sheet button.ghost { background: #f3f4f6; color: #374151; }
+  @media (min-width: 800px) { body { max-width: 720px; margin: 0 auto; } }
+</style>
+</head>
+<body>
+  <header>
+    <h1>我的账本</h1>
+    <div class="month">2026 年 12 月</div>
+  </header>
+  <section class="total">
+    <div class="l">本月支出</div>
+    <div class="n" id="total">¥0</div>
+  </section>
+  <ul id="list"></ul>
+  <button class="add" id="add">＋ 记一笔</button>
+  <div class="sheet" id="sheet">
+    <form id="form">
+      <strong>记一笔</strong>
+      <input id="what" placeholder="买了什么" required />
+      <input id="amt" type="number" placeholder="金额" required />
+      <button type="submit">保存</button>
+      <button type="button" class="ghost" id="cancel">取消</button>
+    </form>
+  </div>
+<script>
+  var items = [
+    { what: '午饭', cat: '餐饮', amt: 32 },
+    { what: '地铁', cat: '交通', amt: 6 },
+    { what: '咖啡', cat: '餐饮', amt: 18 },
+    { what: '电影票', cat: '娱乐', amt: 45 },
+  ];
+  function render() {
+    var list = document.getElementById('list');
+    list.innerHTML = '';
+    var sum = 0;
+    items.forEach(function (it) {
+      sum += it.amt;
+      var li = document.createElement('li');
+      li.innerHTML = '<div><div class="w"></div><div class="c"></div></div><div class="a"></div>';
+      li.querySelector('.w').textContent = it.what;
+      li.querySelector('.c').textContent = it.cat;
+      li.querySelector('.a').textContent = '¥' + it.amt;
+      list.appendChild(li);
+    });
+    document.getElementById('total').textContent = '¥' + sum;
+  }
+  var sheet = document.getElementById('sheet');
+  document.getElementById('add').onclick = function () { sheet.classList.add('on'); };
+  document.getElementById('cancel').onclick = function () { sheet.classList.remove('on'); };
+  document.getElementById('form').onsubmit = function (e) {
+    e.preventDefault();
+    items.unshift({ what: document.getElementById('what').value, cat: '其他', amt: Number(document.getElementById('amt').value) || 0 });
+    this.reset();
+    sheet.classList.remove('on');
+    render();
+  };
+  render();
+</script>
+</body>
+</html>

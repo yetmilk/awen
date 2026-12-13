@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Awen · 本机</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#F4EFE4;color:#1C2722;-webkit-user-select:none;user-select:none}
+input,textarea{-webkit-user-select:text;user-select:text}
+header{padding:28px 20px 8px;-webkit-app-region:drag}
+header h1{margin:0;font-size:18px}
+header p{margin:2px 0 0;color:#6E7972;font-size:12px}
+.steps{display:flex;gap:4px;margin-top:10px}
+.steps i{flex:1;height:4px;border-radius:2px;background:#E8DFCD}
+.steps i.on{background:#2F5D4D}
+main{padding:8px 20px 24px}
+[hidden]{display:none!important}
+.card{background:#FFFDF8;border-radius:12px;padding:14px;margin:10px 0;box-shadow:0 1px 3px rgba(26,56,46,.06)}
+h2{font-size:16px;margin:4px 0 8px}
+.muted{color:#6E7972;font-size:12px}
+.ok{color:#2F6B57}.warn{color:#A8650F}.bad{color:#B3412E}
+.btn{display:block;width:100%;border:0;border-radius:10px;padding:11px;font-size:14px;font-weight:600;background:#2F5D4D;color:#F5ECDA;margin:8px 0;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{background:#F2EBDE;color:#1C2722}
+.btn.sm{display:inline-block;width:auto;padding:6px 12px;font-size:12px;margin:0}
+.btn.danger{background:#F8E6E1;color:#B3412E}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #EDE5D5}
+.row:last-child{border-bottom:0}
+.row .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.row b{display:block;font-size:13px}
+.link{color:#2F5D4D;cursor:pointer;font-size:13px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:#A3A89D}
+.dot.on{background:#2F6B57}.dot.busy{background:#A8650F}
+.tabs{display:flex;gap:4px;background:#F2EBDE;border-radius:8px;padding:3px;margin-bottom:10px}
+.tabs button{flex:1;border:0;background:none;padding:7px;border-radius:6px;font-size:12px;cursor:pointer}
+.tabs button.on{background:#fff;font-weight:600}
+.qr{display:block;margin:6px auto;width:180px;height:180px;image-rendering:pixelated}
+.code{font:700 30px/1 Menlo,Consolas,monospace;letter-spacing:6px;text-align:center;margin:8px 0}
+input[type=text],input[type=password]{width:100%;border:1.5px solid #E3D9C6;border-radius:8px;padding:9px;font-size:14px;margin:4px 0;background:#FFFDF8}
+label.lb{font-size:12px;color:#6E7972;display:block;margin-top:6px}
+pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;padding:8px;border-radius:8px;max-height:140px;overflow:auto;white-space:pre-wrap;margin:6px 0}
+.note{background:#FBEFD6;border:1px solid #EED9AE;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.finish-warn{background:#FBEFD6;border:1px solid #EBD3A6;border-radius:8px;padding:10px 12px;font-size:12px;margin:8px 0;color:#5A3A08}
+.finish-warn b{display:block;font-size:13px;margin-bottom:4px}
+.finish-warn ul{margin:4px 0 6px;padding-left:1.2em}.finish-warn li{margin:3px 0}
+.finish-warn .link{color:#2F5D4D;font-weight:600;cursor:pointer;margin-left:4px}
+.err{background:#F8E6E1;border:1px solid #EBC3B9;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0;color:#B3412E}
+.back{border:0;background:none;color:#2F5D4D;cursor:pointer;padding:0;font-size:13px;margin-bottom:4px;-webkit-app-region:no-drag}
+.switch{position:relative;width:40px;height:22px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#CFC6B4;border-radius:11px;cursor:pointer;transition:.2s}
+.switch span:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+span{background:#2F5D4D}
+.switch input:checked+span:before{transform:translateX(18px)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#1C2722;color:#fff;padding:8px 14px;border-radius:18px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%;text-align:center}
+#toast.show{opacity:.95}
+</style>
+</head>
+<body>
+<header>
+  <button class="back" id="back" hidden>‹ 本机</button>
+  <h1 id="title">Awen</h1>
+  <p id="sub"></p>
+  <div class="steps" id="steps" hidden><i></i><i></i><i></i><i></i></div>
+</header>
+<main>
+  <!-- 欢迎：接活还是只看网页 -->
+  <section id="p-welcome" hidden>
+    <div class="card">
+      <h2>这台电脑要用来接活吗？</h2>
+      <p class="muted">接活：手机上派的事，由这台电脑上的 Claude Code 来做。不接活：Awen 只是一个看网页的窗口。</p>
+      <div class="note" id="gitNote" hidden>这台电脑好像已经用命令行方式接入了 Awen（发现 ~/.errand 或 launchd 配置）。为了不让两个接活程序打架，默认只看网页；确实要换成 App 接活，先停掉原来的再选“用来接活”。</div>
+      <button class="btn" data-act="toPair">用来接活（推荐）</button>
+      <button class="btn ghost" data-act="viewOnly">只用来看网页</button>
+    </div>
+  </section>
+
+  <!-- 配对 -->
+  <section id="p-pairing" hidden>
+    <div class="card">
+      <h2>把这台电脑接到你的账号</h2>
+      <label class="lb">这台电脑叫什么（手机上显示）</label>
+      <input type="text" id="machineName" maxlength="40">
+      <div class="tabs" id="pairTabs">
+        <button data-tab="code" class="on">手机扫码 / 配对码</button>
+        <button data-tab="invite">安装码</button>
+        <button data-tab="login">账号密码</button>
+      </div>
+      <div data-pane="code">
+        <img class="qr" id="qr" alt="">
+        <div class="code" id="code">······</div>
+        <p class="muted" style="text-align:center">用手机相机扫码，或在 Awen 网页“设置 → 添加电脑”里输入这 6 位数字，<br>然后在手机上点“确认添加”。<span class="link" data-act="newCode">换一个</span></p>
+        <p class="muted" style="text-align:center" id="pairWait">等手机确认…</p>
+      </div>
+      <div data-pane="invite" hidden>
+        <p class="muted">在手机网页“设置 → 添加电脑 → 一行命令安装”里生成的 10 位安装码。</p>
+        <input type="text" id="inviteCode" placeholder="例如 ABCD-EFGH-JK" maxlength="16">
+        <button class="btn" data-act="redeem">接入</button>
+      </div>
+      <div data-pane="login" hidden>
+        <input type="text" id="user" placeholder="Awen 用户名" autocomplete="username">
+        <input type="password" id="pass" placeholder="密码" autocomplete="current-password">
+        <button class="btn" data-act="login">登录并添加这台电脑</button>
+      </div>
+      <div class="err" id="pairErr" hidden></div>
+      <p class="muted">服务器：<span id="server"></span></p>
+    </div>
+  </section>
+
+  <!-- 环境 -->
+  <section id="p-env" hidden>
+    <div class="card">
+      <h2>检查运行环境</h2>
+      <div class="row"><span id="e-runtime-i">…</span><div class="grow"><b>运行环境</b><span class="muted" id="e-runtime">检查中</span></div></div>
+      <div class="row"><span id="e-claude-i">…</span><div class="grow"><b>Claude Code</b><span class="muted" id="e-claude">检查中</span></div><button class="btn sm" id="e-claude-b" data-act="installClaude" hidden>安装</button></div>
+      <div class="row"><span id="e-git-i">…</span><div class="grow"><b>Git</b><span class="muted" id="e-git">检查中</span><span class="muted" style="display:block">项目快照、改动、回滚、分支都要用</span></div><button class="btn sm" id="e-git-b" data-act="installGit" hidden>安装</button></div>
+      <pre class="log" id="installLog" hidden></pre>
+      <p class="muted">Claude Code 用 Anthropic 官方安装器装到你的用户目录（约 200MB），Awen 不随包分发。</p>
+      <button class="btn ghost" data-act="checkEnv">重新检查</button>
+      <button class="btn wizard-only" data-act="toClaude">下一步：Claude 账号</button>
+    </div>
+  </section>
+
+  <!-- Claude 账号 -->
+  <section id="p-claude" hidden>
+    <div class="card">
+      <h2>Claude 账号</h2>
+      <p class="muted">工人用哪个账号干活。额度用完会自动换下一个。</p>
+      <div id="accounts"></div>
+      <button class="btn ghost" data-act="addSub">+ 加一个 Claude 订阅账号（浏览器登录）</button>
+      <button class="btn ghost" data-act="showKey">+ 加一个 API Key（按量付费）</button>
+      <div id="keyForm" hidden>
+        <input type="text" id="keyLabel" placeholder="名称，例如 公司 API" maxlength="40">
+        <input type="password" id="keyVal" placeholder="sk-ant-…">
+        <p class="muted">密钥只存在这台电脑上（权限 600），不经过服务器。</p>
+        <button class="btn" data-act="addKey">保存</button>
+      </div>
+      <p class="muted">订阅账号：Awen 让本机的 Claude Code 打开浏览器，你在 claude.ai 授权；Awen 不经手密码和令牌。</p>
+      <button class="btn wizard-only" data-act="toProjects">下一步：项目</button>
+    </div>
+  </section>
+
+  <!-- 项目 -->
+  <section id="p-projects" hidden>
+    <div class="card">
+      <h2>项目</h2>
+      <p class="muted">哪些文件夹可以让工人干活（最好是 git 仓库）。以后在这里或手机上随时加。</p>
+      <div id="projects"></div>
+      <button class="btn ghost" data-act="addProject">选择文件夹…</button>
+      <label class="row wizard-only" id="wizAutoRow"><div class="grow"><b>开机自动启动 Awen</b><span class="muted">登录电脑后在后台接活，不弹窗口。不勾的话，要接活得先手动打开 Awen。以后在“本机”页或托盘菜单里随时能改。</span></div><span class="switch"><input type="checkbox" id="wizAutostart" checked><span></span></span></label>
+      <div class="finish-warn" id="finishWarn" hidden></div>
+      <button class="btn wizard-only" data-act="finish">完成</button>
+    </div>
+  </section>
+
+  <!-- 本机主页 -->
+  <section id="p-home" hidden>
+    <div class="card">
+      <div class="row"><div class="grow"><b><span class="dot" id="hDot"></span><span id="hSummary"></span></b><span class="muted" id="hMachine"></span></div></div>
+      <div class="row" data-go="projects"><div class="grow"><b>项目</b><span class="muted" id="hProjects"></span></div><span class="link">管理 ›</span></div>
+      <div class="row" data-go="claude"><div class="grow"><b>Claude 账号</b><span class="muted" id="hClaude"></span></div><span class="link">管理 ›</span></div>
+      <div class="row" data-go="env"><div class="grow"><b>运行环境</b><span class="muted">Claude Code、Git</span></div><span class="link">检查 ›</span></div>
+      <div class="row" data-go="update"><div class="grow"><b>版本</b><span class="muted" id="hVersion"></span></div><span class="link">›</span></div>
+      <div class="row"><div class="grow"><b>开机自动启动</b><span class="muted">登录后在后台接活，不弹窗口</span></div><label class="switch"><input type="checkbox" id="autostart"><span></span></label></div>
+      <div class="row"><div class="grow"><b>日志</b><span class="muted">出问题时把这个文件夹发给管理员</span></div><span class="link" data-act="openLogs">打开 ›</span></div>
+    </div>
+    <div class="err" id="hEvent" hidden></div>
+    <button class="btn" data-act="openWeb">打开 Awen 网页</button>
+    <button class="btn danger" data-act="unpair">解除配对（这台电脑不再接活）</button>
+  </section>
+
+  <!-- 只看网页 -->
+  <section id="p-view" hidden>
+    <div class="card">
+      <h2>这台电脑现在只用来看网页</h2>
+      <p class="muted">不在这台电脑上接活。要接活就点下面的按钮。</p>
+      <div class="note" id="gitNote2" hidden>检测到这台电脑已经用命令行方式接入，App 不会再起一个接活程序。</div>
+      <button class="btn" data-act="toPair">用这台电脑接活</button>
+      <button class="btn ghost" data-act="openWeb">打开 Awen 网页</button>
+    </div>
+  </section>
+
+  <!-- 更新 -->
+  <section id="p-update" hidden>
+    <div class="card">
+      <h2>版本</h2>
+      <div class="row"><div class="grow"><b>Awen App</b><span class="muted" id="uApp"></span></div></div>
+      <div class="row"><div class="grow"><b>接活程序</b><span class="muted" id="uAgent"></span></div><button class="btn sm ghost" data-act="agentUpdate">立即更新</button></div>
+      <p class="muted">接活程序有新版本会自动下载，等手头的活做完再重启；新版本起不来或连不上服务器，会自动退回上一个版本。</p>
+      <p class="muted" id="uShell"></p>
+      <button class="btn ghost" data-act="checkUpdate">检查 App 更新</button>
+      <button class="btn" data-act="applyUpdate" id="applyBtn" hidden>安装新版本（会重启 Awen）</button>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="local-ui.js"></script>
+</body>
+</html>

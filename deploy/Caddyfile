@@ -1,0 +1,30 @@
+{
+    https_port 8443
+    # 8443 上收到明文 HTTP（手机浏览器里只输了地址、没写 https://，或者旧版 App 把 http:// 链接交给系统浏览器）：
+    # 308 跳到同一地址的 https://，不再显示“Client sent an HTTP request to an HTTPS server.”。Caddy 2.6 起支持
+    servers :8443 {
+        listener_wrappers {
+            http_redirect
+            tls
+        }
+    }
+}
+
+https://awen.example.com:8443 {
+    tls {
+        issuer acme {
+            disable_tlsalpn_challenge
+        }
+    }
+    reverse_proxy 127.0.0.1:8787
+}
+
+# ntfy 推送服务（ntfy App 通过它收通知）
+https://ntfy.awen.example.com:8443 {
+    tls {
+        issuer acme {
+            disable_tlsalpn_challenge
+        }
+    }
+    reverse_proxy 127.0.0.1:2586
+}

@@ -1,0 +1,33 @@
+node_modules/
+relay/.env
+relay/data/
+agent/config.json
+agent/.local/
+.claude/worktrees/
+/VERSION
+# 安卓安装包（android-app/build-apk.sh 的产物、部署时传到服务器的 /opt/remote-claude/android，不进 git）
+*.apk
+
+# 测试截图 / 产物（relay/test/ui-*.mjs 每次跑都会重新生成，提交了会在合并时产生二进制冲突）
+/out/*
+!/out/.gitkeep
+agent/dist-package/
+desktop-app/build/agent/
+desktop-app/dist/
+
+# 开源前补的：测试产物、本地配置、密钥和数据库都不进 git
+relay/out/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.db
+*.sqlite
+*.log
+*.mp4
+.omc/
+.claude/
+android-app/android/keystore.properties

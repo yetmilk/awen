@@ -1,0 +1,251 @@
+/* 交互稿组件（卡片 + 全屏预览器）。类名都带 ad- 前缀，以后并进 style.css 也不会撞。颜色沿用 Awen 设计规范。 */
+:root {
+  --ad-bg: #f5f5f3;
+  --ad-surface: #ffffff;
+  --ad-surface-2: #efefec;
+  --ad-text: #18181b;
+  --ad-muted: #71717a;
+  --ad-border: #e6e6e2;
+  --ad-primary: #18181b;
+  --ad-primary-text: #ffffff;
+  --ad-user: #ececea;
+  --ad-worker: #0f766e;
+  --ad-mark: #d97757;
+  --ad-stage: #e4e4e0;
+  --ad-shadow: 0 1px 2px rgba(24, 24, 27, .04), 0 4px 16px rgba(24, 24, 27, .06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ad-bg: #0f0f11;
+    --ad-surface: #18181b;
+    --ad-surface-2: #232327;
+    --ad-text: #f4f4f5;
+    --ad-muted: #a1a1aa;
+    --ad-border: #2a2a2f;
+    --ad-primary: #f4f4f5;
+    --ad-primary-text: #18181b;
+    --ad-user: #232327;
+    --ad-worker: #2dd4bf;
+    --ad-stage: #070708;
+    --ad-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .3);
+    color-scheme: dark;
+  }
+}
+
+/* 只管自己的元素（这个文件也被 Awen 主页面加载，不能动全局样式） */
+.ad-card, .ad-card *, .ad-viewer, .ad-viewer * { box-sizing: border-box; }
+.ad-card button, .ad-viewer button { font: inherit; color: inherit; cursor: pointer; }
+.ad-viewer {
+  color: var(--ad-text); -webkit-tap-highlight-color: transparent;
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+html.ad-locked, html.ad-locked body { overflow: hidden; }
+.ad-card.loading { opacity: .6; pointer-events: none; }
+/* Awen 聊天里的占位（app.js 的 artifactSlot） */
+.art-slot { margin-top: 8px; }
+.art-slot .ad-card { margin-top: 4px; }
+.art-cap { font-size: 13.5px; }
+.ad-card.ad-missing { cursor: default; padding: 12px; color: var(--ad-muted); font-size: 13.5px; }
+
+/* ---- 预览卡片 ---- */
+.ad-card {
+  margin-top: 10px; width: 100%; max-width: 360px; border-radius: 16px; overflow: hidden;
+  background: var(--ad-surface); border: 1px solid var(--ad-border); box-shadow: var(--ad-shadow);
+  cursor: pointer; transition: transform .15s;
+}
+.ad-card:active { transform: scale(.985); }
+.ad-card:focus-visible { outline: 2px solid var(--ad-primary); outline-offset: 2px; }
+.ad-thumb { position: relative; height: 210px; overflow: hidden; background: var(--ad-stage); }
+.ad-thumb .ad-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; border: 0; background: #fff; }
+/* 电脑端稿（1280 宽）：卡片宽一点、缩略图按 16:10 */
+.ad-card.ad-desk { max-width: 440px; }
+.ad-card.ad-desk .ad-thumb { height: auto; aspect-ratio: 16 / 10; }
+.ad-thumb-shade { position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 65%, rgba(0, 0, 0, .08)); }
+.ad-card-foot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--ad-border); }
+.ad-card-text { flex: 1; min-width: 0; }
+.ad-card-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-card-meta { color: var(--ad-muted); font-size: 12.5px; }
+.ad-card-open { padding: 6px 14px; border-radius: 999px; background: var(--ad-primary); color: var(--ad-primary-text); font-size: 13.5px; font-weight: 600; }
+
+/* ---- 全屏预览器 ---- */
+.ad-viewer {
+  position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+  background: var(--ad-bg); height: 100dvh;
+}
+.ad-top, .ad-bottom {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ad-surface);
+  flex: none;
+}
+.ad-top { border-bottom: 1px solid var(--ad-border); padding-top: max(8px, env(safe-area-inset-top)); }
+.ad-bottom { border-top: 1px solid var(--ad-border); padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+.ad-top-title { flex: 1; min-width: 0; }
+.ad-top-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.ad-top-note { color: var(--ad-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-icon { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--ad-surface-2); font-size: 15px; }
+.ad-icon.small { width: 28px; height: 28px; font-size: 12px; background: transparent; color: var(--ad-muted); }
+.ad-grow { flex: 1; }
+
+.ad-seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--ad-surface-2); flex: none; }
+.ad-seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 8px; font-size: 13.5px; color: var(--ad-muted); white-space: nowrap; }
+.ad-seg button.on { background: var(--ad-surface); color: var(--ad-text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+
+.ad-tool { border: 1px solid var(--ad-border); background: var(--ad-surface); padding: 6px 12px; border-radius: 10px; font-size: 13.5px; white-space: nowrap; }
+/* 顶栏：版本多了横着滑，标注开关不挤掉 */
+.ad-top .ad-seg { max-width: 40vw; overflow-x: auto; scrollbar-width: none; }
+.ad-top .ad-ann { flex: none; padding: 6px 10px; }
+/* 聊天里的意见卡片（用户发给 AI 的标注） */
+.art-notes { display: flex; flex-direction: column; gap: 8px; min-width: min(300px, 70vw); }
+.art-notes-head { font-weight: 600; }
+.art-notes-item { display: flex; gap: 8px; align-items: flex-start; }
+.art-notes-item .ad-num { margin-top: 2px; }
+.art-notes-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.art-notes-body .ad-preview { border-width: 1.5px; border-radius: 8px; }
+.ad-tool.on { background: var(--ad-mark); border-color: var(--ad-mark); color: #fff; font-weight: 600; }
+.ad-count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--ad-surface-2); font-size: 12px; text-align: center; }
+.ad-tool.has .ad-count { background: var(--ad-mark); color: #fff; }
+
+.ad-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: var(--ad-stage); display: flex; justify-content: center; }
+.ad-framebox { position: relative; overflow: hidden; flex: none; }
+.ad-framebox .ad-frame { position: absolute; left: 0; top: 0; border: 0; background: #fff; transform-origin: 0 0; }
+/* 大屏上看手机宽度：上下留白、加圆角，像一台手机 */
+.ad-framebox.device { margin: 14px 0; border-radius: 22px; box-shadow: 0 0 0 8px #111, 0 12px 40px rgba(0, 0, 0, .3); }
+/* 手机上看电脑端稿：缩小成一块电脑屏幕，竖直居中 */
+.ad-framebox.screen { align-self: center; border-radius: 6px; box-shadow: 0 0 0 4px #111, 0 10px 30px rgba(0, 0, 0, .25); }
+.ad-viewer.annotating .ad-stage { box-shadow: inset 0 0 0 3px var(--ad-mark); }
+
+.ad-hint {
+  display: none; flex: none; padding: 7px 12px; font-size: 13px; text-align: center;
+  background: var(--ad-mark); color: #fff;
+}
+.ad-viewer.annotating .ad-hint { display: block; }
+
+/* 底部弹层 */
+.ad-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .25); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.ad-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 78%; overflow: auto;
+  margin: 0 auto; max-width: 560px;
+  background: var(--ad-surface); border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .18);
+  padding: 6px 16px max(16px, env(safe-area-inset-bottom));
+  transform: translateY(105%); transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ad-viewer.sheet-on .ad-sheet { transform: none; }
+.ad-viewer.sheet-on .ad-scrim { opacity: 1; pointer-events: auto; }
+.ad-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--ad-border); margin: 4px auto 2px; flex: none; }
+.ad-sheet-title { font-weight: 650; }
+.ad-picked { padding: 10px; border-radius: 12px; background: var(--ad-surface-2); display: flex; flex-direction: column; gap: 8px; }
+/* 被点中位置的效果：原样缩小画出来，外面一圈标注色 */
+.ad-preview { position: relative; overflow: hidden; border-radius: 10px; border: 2px solid var(--ad-mark); box-sizing: content-box; }
+.ad-preview-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+.ad-picked-label { font-weight: 600; font-size: 14.5px; word-break: break-word; padding: 0 2px; }
+.ad-viewer .ad-link { align-self: flex-start; border: 0; background: none; padding: 0; color: var(--ad-mark); font-size: 13px; }
+.ad-input {
+  width: 100%; font: inherit; font-size: 16px; color: var(--ad-text); background: var(--ad-bg);
+  border: 1px solid var(--ad-border); border-radius: 11px; padding: 9px 11px; resize: vertical;
+}
+.ad-input:focus { outline: 2px solid var(--ad-primary); outline-offset: -1px; }
+.ad-row { display: flex; gap: 8px; justify-content: flex-end; }
+.ad-btn { border: 1px solid var(--ad-border); background: var(--ad-surface); padding: 9px 16px; border-radius: 11px; font-weight: 500; }
+.ad-btn.primary { background: var(--ad-primary); color: var(--ad-primary-text); border-color: var(--ad-primary); font-weight: 600; }
+.ad-btn:disabled { opacity: .4; cursor: not-allowed; }
+.ad-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ad-note { display: flex; align-items: flex-start; gap: 10px; padding: 9px 6px 9px 10px; border-radius: 11px; background: var(--ad-surface-2); }
+.ad-num { flex: none; min-width: 22px; height: 22px; border-radius: 11px; background: var(--ad-mark); color: #fff; font-size: 12px; font-weight: 600; text-align: center; line-height: 22px; margin-top: 1px; }
+.ad-note-body { flex: 1; min-width: 0; }
+.ad-note-text { word-break: break-word; }
+.ad-note .ad-preview { margin-top: 6px; border-width: 1.5px; border-radius: 8px; }
+.ad-note-el { color: var(--ad-muted); font-size: 12px; word-break: break-all; }
+.ad-empty { color: var(--ad-muted); font-size: 14px; padding: 8px 0; }
+.ad-foot-note { color: var(--ad-muted); font-size: 12px; text-align: center; }
+
+.ad-toast {
+  position: absolute; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 58px); transform: translateX(-50%); z-index: 2; white-space: nowrap;
+  background: var(--ad-primary); color: var(--ad-primary-text); padding: 7px 14px; border-radius: 999px; font-size: 13.5px;
+  pointer-events: none; box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
+}
+
+/* ---- 格子（单看一格；并排两格：宽屏左右，窄屏上下） ---- */
+.ad-panes { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.ad-viewer.split .ad-panes { gap: 8px; padding: 8px; }
+.ad-viewer.split.stack .ad-panes { flex-direction: column; }
+.ad-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ad-viewer.split .ad-pane { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--ad-border); }
+.ad-viewer.split .ad-pane.focus { box-shadow: 0 0 0 2px var(--ad-primary); }
+.ad-pane-head {
+  flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 8px 5px 12px;
+  background: var(--ad-surface); border-bottom: 1px solid var(--ad-border); font-size: 13px;
+}
+.ad-pane-head[hidden] { display: none; }
+.ad-pane-label { font-weight: 650; flex: none; }
+.ad-pane-sel {
+  flex: none; font: inherit; font-weight: 650; color: var(--ad-text); background: var(--ad-surface-2);
+  border: 0; border-radius: 8px; padding: 4px 6px;
+}
+.ad-pane-note { color: var(--ad-muted); min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-viewer:not(.split) .ad-pane-sel, .ad-viewer:not(.split) .ad-pane-note, .ad-viewer.split .ad-pane-label { display: none; }
+.ad-viewer.split .ad-top .ad-verseg { display: none; }
+.ad-impl {
+  flex: none; border: 0; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  background: var(--ad-worker); color: #fff; white-space: nowrap;
+}
+.ad-pane-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; display: flex; justify-content: center; }
+.ad-viewer.split .ad-framebox.device { margin: 10px 0; }
+.ad-tool.ad-split.on { background: var(--ad-primary); border-color: var(--ad-primary); color: var(--ad-primary-text); font-weight: 600; }
+/* 意见列表里：别的版本也有意见 */
+.ad-others { display: flex; flex-wrap: wrap; gap: 6px; }
+.ad-chip { border: 1px solid var(--ad-border); background: var(--ad-surface-2); padding: 3px 10px; border-radius: 999px; font-size: 12.5px; }
+/* 按这版实现：确认面板 */
+.ad-impl-desc { font-size: 14px; }
+.ad-impl-list { margin: 0; padding-left: 20px; color: var(--ad-muted); font-size: 13.5px; }
+.ad-btn.primary.ad-impl-ok { background: var(--ad-worker); border-color: var(--ad-worker); color: #fff; }
+/* 聊天里“按这版实现”的说明卡片 */
+.art-impl { display: flex; flex-direction: column; gap: 6px; min-width: min(300px, 70vw); }
+.art-impl-head { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.art-impl-badge { padding: 1px 8px; border-radius: 999px; background: var(--ad-worker); color: #fff; font-size: 12px; font-weight: 600; }
+.art-impl .ad-card { margin-top: 2px; }
+.art-impl-meta { color: var(--ad-muted); font-size: 13px; }
+.art-impl details { font-size: 12.5px; color: var(--ad-muted); }
+.art-impl details pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font: inherit; }
+
+/* 手机上有多个版本时底栏按钮多：宽度只留图标 */
+@media (max-width: 480px) {
+  .ad-viewer.multi .ad-wl { display: none; }
+  .ad-viewer.multi .ad-bottom { gap: 6px; }
+}
+@media (max-width: 380px) {
+  .ad-seg button { padding: 5px 8px; }
+  .ad-tool { padding: 6px 9px; }
+}
+
+/* ---- 标注入口好找一点：能发意见时「标注」用标注色描边；第一次打开在它下面提示一句（用过一次标注就不再出） ---- */
+.ad-viewer.can-send .ad-top .ad-ann:not(.on) { border-color: var(--ad-mark); color: var(--ad-mark); font-weight: 600; }
+.ad-ann-tip {
+  position: absolute; right: 8px; top: calc(max(8px, env(safe-area-inset-top)) + 52px); z-index: 3; max-width: min(280px, calc(100% - 16px));
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px 9px 12px; border-radius: 12px;
+  background: var(--ad-mark); color: #fff; font-size: 13.5px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+}
+.ad-ann-tip::before { content: ''; position: absolute; top: -6px; right: 28px; width: 12px; height: 12px; background: var(--ad-mark); transform: rotate(45deg); }
+.ad-ann-tip b { flex: none; opacity: .85; font-weight: 400; padding: 0 2px; }
+.ad-viewer.annotating .ad-ann-tip, .ad-viewer.sheet-on .ad-ann-tip { display: none; }
+
+/* ---- 一格的加载中 / 加载失败 / 稿子报错（不能只剩一块黑屏）---- */
+.ad-status {
+  position: absolute; left: 10px; right: 10px; bottom: 12px; z-index: 1; margin: 0 auto; max-width: 420px;
+  display: flex; flex-direction: column; gap: 8px; padding: 9px 8px 9px 12px; border-radius: 12px;
+  background: var(--ad-surface); color: var(--ad-text); font-size: 13.5px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+}
+.ad-status[hidden] { display: none; }
+.ad-status.loading { top: 50%; bottom: auto; left: 50%; right: auto; transform: translate(-50%, -50%); max-width: calc(100% - 20px); }
+.ad-status.err { border: 1.5px solid #dc2626; }
+.ad-status-row { display: flex; align-items: flex-start; gap: 8px; }
+.ad-status.loading .ad-status-row { align-items: center; }
+.ad-status.err .ad-status-row > b { color: #dc2626; flex: none; line-height: 1.4; }
+.ad-status-text { flex: 1; min-width: 0; word-break: break-word; }
+.ad-status-close { margin: -4px 0 -4px auto; }
+.ad-status-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.ad-btn.small { padding: 5px 11px; border-radius: 9px; font-size: 13px; flex: none; }
+.ad-spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ad-border); border-top-color: var(--ad-text); animation: ad-spin .8s linear infinite; }
+@keyframes ad-spin { to { transform: rotate(360deg); } }
+/* 预览器开着时，后面聊天里的缩略图不画（也不跑动画） */
+html.ad-locked .ad-thumb .ad-frame { visibility: hidden; }

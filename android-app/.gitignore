@@ -1,0 +1,16 @@
+# npm
+node_modules/
+
+# 构建产物（android/.gitignore 里还有 Capacitor 自动生成的文件）
+android/build/
+android/app/build/
+android/.gradle/
+android/.kotlin/
+*.apk
+*.aab
+
+# 本机路径和签名信息，不能进 git
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore

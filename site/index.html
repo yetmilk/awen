@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Awen：让你自己的电脑替你把活干完</title>
+<meta name="description" content="Awen 把你电脑上的 Claude Code 变成随叫随到的工人：手机上派活，电脑上干活。下载 Windows、Mac、安卓版。">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}html,body{margin:0}
+body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:#f4efe4;color:#1c2722;-webkit-font-smoothing:antialiased}
+a{color:inherit}button{font:inherit;cursor:pointer}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.muted{color:#6e7972}.small{font-size:13px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;background:#2f5d4d;color:#f5ecda;font-weight:600;text-decoration:none;padding:12px 20px}
+.btn:hover{background:#264d40}
+.btn.ghost{background:transparent;color:#2f5d4d;box-shadow:inset 0 0 0 1.5px #c9bfa9}.btn.ghost:hover{background:#ece4d3}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:#edf3da;color:#5b7f16}
+nav{display:flex;align-items:center;gap:24px;height:68px}
+nav .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;margin-right:auto;text-decoration:none}
+nav .brand img{width:34px;height:34px}
+nav a.l{text-decoration:none;color:#3b4842;font-size:14px}
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;padding:48px 0 72px}
+.hero h1{font-size:48px;line-height:1.18;margin:12px 0 18px;letter-spacing:-.5px}
+.hero p.lead{font-size:18px;color:#3b4842;margin:0 0 30px}
+.btn.big{font-size:18px;padding:16px 30px;border-radius:14px}
+.hsub{margin-top:10px}.hother{margin-top:14px;color:#3b4842;font-size:13px}.hother a{color:#2f5d4d;font-weight:600}
+.art{position:relative;height:380px}
+.lap{position:absolute;left:0;top:30px;width:62%;height:270px;background:#1c2722;border-radius:14px;padding:12px}
+.lap .scr{background:#fffdf8;height:100%;border-radius:6px;padding:14px;font-size:12px}
+.lap:after{content:"";position:absolute;left:-24px;right:-24px;bottom:-16px;height:16px;background:#c9bfa9;border-radius:0 0 14px 14px}
+.lap2{left:auto;right:150px;top:90px;width:42%;height:200px;opacity:.95}
+.row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;background:#f2ebde;margin-bottom:6px}.row span:last-child{margin-left:auto;color:#6e7972}
+.dot{width:8px;height:8px;border-radius:50%;background:#2f6b57;flex:none}
+.ph{position:absolute;right:0;top:0;width:170px;height:350px;background:#1c2722;border-radius:28px;padding:9px}
+.ph .scr{background:#f4efe4;height:100%;border-radius:20px;padding:26px 10px 10px;font-size:11px}
+.bub{background:#fffdf8;border-radius:12px;padding:7px 9px;margin-bottom:7px}.bub.me{background:#e8e0cf;margin-left:22px}
+section{padding:64px 0;border-top:1px solid #e3d9c6}section h2{font-size:30px;margin:0 0 8px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:28px}
+.card{background:#fffdf8;border-radius:16px;padding:22px}.card b{display:block;font-size:16px;margin-bottom:4px}
+.multi{display:grid;grid-template-columns:1fr 1.1fr;gap:40px;align-items:center;margin-top:24px}
+.pcs{display:grid;gap:12px}
+.pc{display:flex;align-items:center;gap:14px;background:#fffdf8;border-radius:14px;padding:14px 16px}
+.pc .ic{width:42px;height:32px;border:2px solid #2f5d4d;border-radius:6px;flex:none;position:relative}.pc .ic:after{content:"";position:absolute;left:-6px;right:-6px;bottom:-6px;height:4px;background:#2f5d4d;border-radius:2px}
+.pc .st{margin-left:auto;font-size:12px;font-weight:600;color:#2f6b57;background:#e2ede6;border-radius:99px;padding:2px 10px}
+.pcard{background:#fffdf8;border:1.5px solid #e3d9c6;border-radius:16px;padding:18px;position:relative;display:flex;flex-direction:column}
+.pcard.rec{border-color:#2f5d4d;box-shadow:0 8px 30px rgba(26,56,46,.10)}
+.pcard .rb{position:absolute;top:-11px;left:16px;background:#2f5d4d;color:#f5ecda;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px}
+.pcard h3{margin:0 0 2px;font-size:18px}.pcard .btn{margin-top:auto;width:100%}.pcard .sp{height:16px}
+.steps{counter-reset:s;list-style:none;margin:0;padding:0}
+.steps li{counter-increment:s;position:relative;padding-left:40px;margin-bottom:16px}
+.steps li:before{content:counter(s);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:#2f5d4d;color:#f5ecda;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}
+.steps b{display:block}
+.seg{display:inline-flex;background:#e8dfcd;border-radius:12px;padding:3px;gap:2px;margin-bottom:22px}
+.seg button{border:0;background:transparent;border-radius:9px;padding:6px 14px;color:#3b4842}
+.seg button.on{background:#fffdf8;color:#1c2722;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.stwrap{display:grid;grid-template-columns:1fr 380px;gap:48px;margin-top:26px}
+.note{background:#e2ede6;color:#1f4a3b;border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:14px}.note.warn{background:#fbefd6;color:#8a520a}
+details{border-top:1px solid #e3d9c6;max-width:760px}details summary{cursor:pointer;list-style:none;padding:14px 0;font-weight:600;display:flex;justify-content:space-between;gap:12px}
+details summary::-webkit-details-marker{display:none}details summary:after{content:"+";color:#6e7972;font-weight:400}details[open] summary:after{content:"−"}
+details p{margin:0 0 14px;color:#3b4842}
+footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3d9c6}footer a{color:#2f5d4d}
+[hidden]{display:none!important}
+@media (max-width:760px){
+  .wrap{padding:0 18px}
+  nav{height:56px;gap:12px}nav a.l{display:none}nav .brand img{width:28px;height:28px}
+  .hero{grid-template-columns:1fr;gap:0;padding:14px 0 30px}.hero h1{font-size:30px;line-height:1.25}.hero p.lead{font-size:15px;margin-bottom:22px}
+  .art{display:none}.btn.big{width:100%;font-size:17px;padding:15px}.hsub,.hother{text-align:center}
+  section{padding:32px 0}section h2{font-size:22px}
+  .grid3{grid-template-columns:1fr;gap:12px;margin-top:18px}.card{padding:16px}
+  .multi{grid-template-columns:1fr;gap:18px}
+  .stwrap{grid-template-columns:1fr;gap:10px}.seg{display:flex}.seg button{flex:1;padding:6px 0}
+  #pcards{gap:16px}
+}
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <a class="brand" href="#"><img src="icon.svg" alt="">Awen</a>
+  <a class="l" href="#what">能做什么</a><a class="l" href="#computers">多台电脑</a><a class="l" href="#download">下载</a><a class="l" href="#start">安装说明</a><a class="l" href="#faq">常见问题</a>
+  <a class="l" id="gh-nav" href="#">GitHub</a>
+  <a class="btn ghost" id="webapp" href="#" style="padding:8px 16px" hidden>打开网页版</a>
+</nav>
+
+<div class="hero">
+  <div>
+    <span class="tag">开源 · 手机派活 · 电脑干活</span>
+    <h1>让你自己的电脑<br>替你把活干完</h1>
+    <p class="lead">Awen 把你电脑上的 Claude Code 变成随叫随到的工人：手机上说一句要做什么，它在你的电脑上改代码、跑测试、交成品，要你拍板时才来问你。家里、公司有几台电脑，就能同时开几个工人。</p>
+    <div id="hero-dl"></div>
+  </div>
+  <div class="art" aria-hidden="true">
+    <div class="lap"><div class="scr"><b>Awen · 公司台式机</b><div class="muted" style="margin:4px 0 10px">已接入 · 正在接活</div>
+      <div class="row"><span class="dot"></span>修复登录页报错<span>运行中</span></div>
+      <div class="row"><span class="dot" style="background:#5b7f16"></span>下载页交互稿<span>已交付</span></div>
+      <div class="row"><span class="dot" style="background:#a8650f"></span>升级依赖<span>等你决定</span></div></div></div>
+    <div class="ph"><div class="scr"><div class="bub me">把登录页的报错修了，修完截个图给我</div><div class="bub">好，已经在公司台式机上开工了。</div><div class="bub">修好了，测试全过。截图在这 ↓</div><div class="bub" style="height:60px;background:#e2ede6"></div></div></div>
+  </div>
+</div>
+
+<section id="what">
+  <h2>Awen 能做什么</h2>
+  <div class="muted">活在你自己的电脑上干，代码和账号都不离开你的电脑。</div>
+  <div class="grid3">
+    <div class="card"><b>派活</b><span class="muted">在手机上说一句要做什么，你电脑上的 Claude Code 开始干。</span></div>
+    <div class="card"><b>看进度</b><span class="muted">工人在干什么、改了哪些文件、卡在哪，随时看；需要你拍板才来问你。</span></div>
+    <div class="card"><b>收成品</b><span class="muted">截图、录屏、可点的交互稿直接发到手机上，看完点一下就合并、部署。</span></div>
+  </div>
+</section>
+
+<section id="computers">
+  <h2>每台要干活的电脑，都装一次桌面版</h2>
+  <div class="multi">
+    <div>
+      <p class="muted" style="margin-top:0">Awen 的工人跑在电脑上。家里的 Mac、公司的 Windows 台式机、出差带的笔记本……<b>每台想让它干活的电脑都装一次 Awen 桌面版、登录同一个账号</b>，就会出现在你手机上的电脑列表里。</p>
+      <ul class="muted" style="padding-left:1.2em;margin:0">
+        <li>派活时选一台电脑，或者让 Awen 挑一台空闲的。</li>
+        <li>几台电脑可以同时开工，互不影响。</li>
+        <li>桌面版自带接活程序，关掉窗口后在托盘（菜单栏）里待命，可以设成开机自动启动。</li>
+        <li>手机（安卓 App 或网页）只负责派活、看进度、收成品，装一次就行。</li>
+      </ul>
+    </div>
+    <div class="pcs" aria-hidden="true">
+      <div class="pc"><span class="ic"></span><div><b>家里的 MacBook</b><div class="small muted">Mac · 2 个工人在干活</div></div><span class="st">在线</span></div>
+      <div class="pc"><span class="ic"></span><div><b>公司台式机</b><div class="small muted">Windows · 空闲</div></div><span class="st">在线</span></div>
+      <div class="pc"><span class="ic"></span><div><b>出差笔记本</b><div class="small muted">Windows · 合上盖子了</div></div><span class="st" style="color:#6e7972;background:#e8dfcd">离线</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <h2>下载 Awen</h2>
+  <div class="muted">下载按钮永远指向 GitHub 上的最新版本；装好以后会自己更新，不用再回来。</div>
+  <div class="grid3" id="pcards"></div>
+  <p class="small muted" style="margin-top:18px">用 iPhone？暂时没有 App，用 Safari 打开网页版并“添加到主屏幕”即可。· <a id="allrel" href="#" style="color:#2f5d4d">所有版本和更新说明</a></p>
+</section>
+
+<section id="start">
+  <h2>开始使用</h2>
+  <div class="muted">桌面版自带接活程序，装好、登录就能接活，不需要另装任何东西。</div>
+  <div class="stwrap">
+    <div>
+      <div class="seg" id="seg"><button data-k="win">Windows</button><button data-k="mac">Mac</button><button data-k="android">安卓</button><button data-k="ios">iPhone</button></div>
+      <ol class="steps" id="steps"></ol>
+    </div>
+    <div>
+      <div class="note"><b>为什么要装在电脑上？</b><br>真正干活的是你电脑上的 Claude Code。手机只负责派活、看进度、收成品。至少要有一台电脑装 Awen 桌面版；有几台就装几台。</div>
+      <div class="note warn"><b>需要一个 Awen 服务器账号</b><br>Awen 的手机端和电脑端通过你的 Awen 服务器连在一起。用别人搭好的服务器：向管理员要一个邀请链接注册；也可以按仓库里的说明自己部署一台。</div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <h2>常见问题</h2>
+  <details><summary>有几台电脑要装几次吗？</summary><p>是的，每台想让 Awen 干活的电脑都装一次桌面版、登录同一个账号。手机只需要装一次。</p></details>
+  <details><summary>需要另外装“接活程序”吗？</summary><p>不用。桌面版已经自带接活程序：装好、登录，这台电脑就能接活；关掉窗口它在托盘（菜单栏）里继续待命。</p></details>
+  <details><summary>电脑上要提前装好 Claude Code 吗？</summary><p>不用。Awen 第一次打开的向导会检查，没有就一键安装 Claude Code 和 Git，然后让你登录自己的 Claude 订阅或填 API Key。</p></details>
+  <details><summary>会不会被系统拦？</summary><p>Mac 第一次打开可能提示“无法验证开发者”，Windows 可能提示“Windows 已保护你的电脑”，按上面安装步骤里的说明放行一次即可。</p></details>
+  <details><summary>Awen 是开源的吗？</summary><p>是。全部源码在 <a id="gh-faq" href="#" style="color:#2f5d4d">GitHub</a>，Apache-2.0 协议，欢迎提 Issue 和 PR，也可以自己部署服务器。</p></details>
+  <details><summary>Intel 芯片的 Mac 能用吗？</summary><p>暂时只提供 Apple 芯片（M1 及更新）的 Mac 版。</p></details>
+</section>
+
+<footer>Awen · Apache-2.0 开源 · <a id="gh-foot" href="#">GitHub</a> · 页面托管在 GitHub Pages，安装包来自 GitHub Releases</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var C = window.AWEN_SITE || {};
+  var REPO = C.repo || 'OWNER/awen';
+  var GH = 'https://github.com/' + REPO;
+  var P = {
+    win: { name: 'Windows', full: 'Windows 版', req: 'Windows 10 / 11（64 位）', file: '安装程序（.exe）', size: '约 120 MB' },
+    mac: { name: 'Mac', full: 'Mac 版', req: 'Apple 芯片（M1 及更新）· macOS 12+', file: '磁盘映像（.dmg）', size: '约 115 MB' },
+    android: { name: '安卓', full: '安卓 App', req: 'Android 8.0 及以上', file: '安装包（.apk）', size: '约 4 MB' },
+    ios: { name: 'iPhone', full: 'iPhone 网页版', req: 'Safari 打开网页版，添加到主屏幕', file: '', size: '' },
+  };
+  var STEPS = {
+    win: [['下载并安装', '运行下载的安装程序，按提示点“下一步”。装在你自己的用户目录，不需要管理员权限。'],
+      ['第一次运行', '如果出现“Windows 已保护你的电脑”：点“更多信息” → “仍要运行”。只需要这一次。'],
+      ['登录 / 接入', 'Awen 打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
+      ['按向导准备环境', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选要让 Awen 干活的项目文件夹。'],
+      ['别的电脑也照做', '还有别的电脑要干活？在那台电脑上重复上面几步，登录同一个账号。']],
+    mac: [['下载并安装', '打开下载的 .dmg，把 Awen 拖进“应用程序”文件夹。'],
+      ['第一次打开', '如果提示“无法验证开发者”：打开“系统设置 → 隐私与安全性”，在下面点“仍要打开”，再输一次开机密码。只需要这一次。'],
+      ['登录 / 接入', 'Awen 打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
+      ['按向导准备环境', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选要让 Awen 干活的项目文件夹。'],
+      ['别的电脑也照做', '还有别的电脑要干活？在那台电脑上重复上面几步，登录同一个账号。']],
+    android: [['下载安装包', '用手机浏览器点下载。'],
+      ['允许安装', '点开下载好的安装包；第一次会提示“允许安装未知应用”，按提示允许浏览器 / 文件管理安装。'],
+      ['登录', '打开 Awen，用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
+      ['以后自动更新', '有新版本时 App 里会提示“更新”，点一下就装，不用再来这里。']],
+    ios: [['用 Safari 打开网页版', 'iPhone 暂时没有 App，用网页版：Safari 打开你的 Awen 服务器地址。'],
+      ['添加到主屏幕', '点底部“分享” → “添加到主屏幕”，以后像 App 一样从桌面打开。'],
+      ['登录', '用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
+      ['打开通知', '按页面提示允许通知，工人完成或需要你决定时能收到提醒。']],
+  };
+  var VER = '';
+
+  function detectOS() {
+    var u = navigator.userAgent;
+    if (/Android/i.test(u)) return 'android';
+    if (/iPhone|iPad|iPod/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return 'ios';
+    if (/Windows/.test(u)) return 'win';
+    if (/Macintosh|Mac OS X/.test(u)) return 'mac';
+    return 'other';
+  }
+  var OS = detectOS();
+  var REC = OS === 'other' ? 'win' : OS;
+  var stepOS = null;
+
+  function url(k) { return GH + '/releases/latest/download/' + encodeURIComponent((C.files || {})[k] || ''); }
+  function mirror(k) { return C.mirror ? C.mirror.replace(/\/$/, '') + ((C.mirrorPaths || {})[k] || '') : ''; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function dlAttrs(k) { return k === 'ios' ? 'href="#start" data-ios' : 'href="' + esc(url(k)) + '"'; }
+  function verText() { return VER ? '最新版 ' + esc(VER) : '最新版'; }
+
+  function hero() {
+    var p = P[REC];
+    var sub = REC === 'ios' ? 'iPhone 用网页版，不用下载' : verText() + ' · ' + p.size + ' · 来自 GitHub Releases';
+    var others = ['mac', 'win', 'android', 'ios'].filter(function (x) { return x !== REC; })
+      .map(function (x) { return '<a ' + dlAttrs(x) + '>' + P[x].name + '</a>'; }).join(' · ');
+    var m = REC !== 'ios' && mirror(REC) ? ' · <a href="' + esc(mirror(REC)) + '">下载慢？备用地址</a>' : '';
+    var pre = OS === 'other' ? '<div class="small muted" style="margin-bottom:8px">没认出你的系统，下面选一个：</div>' : '';
+    var note = (OS === 'android' || OS === 'ios') ? '<p class="small muted" style="margin:14px 0 0">别忘了：干活的是电脑。在每台要干活的电脑上打开这个页面，下载桌面版。</p>' : '';
+    document.getElementById('hero-dl').innerHTML = pre + '<a class="btn big" ' + dlAttrs(REC) + '>' + (REC === 'ios' ? '在 iPhone 上使用' : '下载 ' + p.full) + '</a>'
+      + '<div class="small muted hsub">' + sub + '</div><div class="hother">其他系统：' + others + m + '</div>' + note;
+  }
+  function cards() {
+    document.getElementById('pcards').innerHTML = ['win', 'mac', 'android'].map(function (x) {
+      var p = P[x], rec = x === REC, m = mirror(x);
+      return '<div class="pcard' + (rec ? ' rec' : '') + '">' + (rec ? '<span class="rb">你的系统</span>' : '')
+        + '<h3>' + p.name + '</h3><div class="small muted">' + p.req + '</div><div class="small muted">' + p.file + ' · ' + p.size + '</div>'
+        + (x === 'mac' ? '<div class="small muted">Intel 芯片的 Mac 暂不支持</div>' : '')
+        + (x !== 'android' ? '<div class="small muted">每台要干活的电脑都装一次</div>' : '<div class="small muted">手机装一次就行</div>')
+        + '<div class="sp"></div><a class="btn' + (rec ? '' : ' ghost') + '" ' + dlAttrs(x) + '>下载' + (x === 'android' ? ' App' : '') + '</a>'
+        + (m ? '<a class="small" style="margin-top:8px;text-align:center;color:#2f5d4d" href="' + esc(m) + '">下载慢？备用地址</a>' : '') + '</div>';
+    }).join('');
+  }
+  function steps() {
+    var k = stepOS || REC;
+    [].forEach.call(document.querySelectorAll('#seg button'), function (b) { b.classList.toggle('on', b.getAttribute('data-k') === k); });
+    document.getElementById('steps').innerHTML = STEPS[k].map(function (s) { return '<li><b>' + s[0] + '</b><span class="muted">' + s[1] + '</span></li>'; }).join('');
+  }
+  function render() { hero(); cards(); steps(); }
+
+  [].forEach.call(document.querySelectorAll('#seg button'), function (b) {
+    b.addEventListener('click', function () { stepOS = b.getAttribute('data-k'); steps(); });
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-ios]');
+    if (a) { stepOS = 'ios'; steps(); }
+  });
+  ['gh-nav', 'gh-faq', 'gh-foot'].forEach(function (id) { document.getElementById(id).href = GH; });
+  document.getElementById('allrel').href = GH + '/releases';
+  if (C.webApp) { var w = document.getElementById('webapp'); w.href = C.webApp; w.hidden = false; }
+  render();
+
+  // 版本号：读 GitHub 最新 Release（不登录每个 IP 每小时 60 次；读不到就只写“最新版”，下载照样能用）
+  if (window.fetch && !/^OWNER\//.test(REPO)) {
+    fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.tag_name) return;
+        VER = j.tag_name;
+        (j.assets || []).forEach(function (a) {
+          for (var k in C.files) if (C.files[k] === a.name && a.size) P[k].size = (a.size / 1048576 >= 10 ? Math.round(a.size / 1048576) : (a.size / 1048576).toFixed(1)) + ' MB';
+        });
+        render();
+      })
+      .catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>

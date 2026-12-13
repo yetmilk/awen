@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>记账 · v2</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f1ec; color: #1c1917; padding-bottom: 76px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 18px 6px; }
+  h1 { margin: 0; font-size: 20px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: #e7e0d6; display: grid; place-items: center; font-size: 14px; }
+  .card { margin: 10px 18px; padding: 18px; border-radius: 18px; background: #1c1917; color: #fafaf9; }
+  .card .l { opacity: .7; font-size: 13px; }
+  .card .n { font-size: 32px; font-weight: 700; letter-spacing: -.5px; }
+  .bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.15); margin-top: 12px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #f59e0b; border-radius: 4px; transition: width .3s; }
+  .card .b { display: flex; justify-content: space-between; font-size: 12px; opacity: .75; margin-top: 6px; }
+  .chart { margin: 0 18px 10px; padding: 14px 14px 8px; background: #fff; border-radius: 16px; }
+  .chart h2 { margin: 0 0 8px; font-size: 14px; color: #57534e; font-weight: 600; }
+  .chips { display: flex; gap: 8px; padding: 4px 18px 10px; overflow-x: auto; scrollbar-width: none; }
+  .chip { border: 1px solid #d6d3d1; background: #fff; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; white-space: nowrap; color: #44403c; }
+  .chip.on { background: #1c1917; color: #fff; border-color: #1c1917; }
+  ul { list-style: none; margin: 0 18px; padding: 0; }
+  li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 8px; background: #fff; border-radius: 14px; }
+  li .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 18px; background: #f5f5f4; }
+  li .m { flex: 1; }
+  li .c { color: #78716c; font-size: 12px; }
+  li .a { font-weight: 600; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: #fff; border-top: 1px solid #e7e5e4; padding: 8px 0 12px; }
+  nav button { flex: 1; border: 0; background: none; font: inherit; font-size: 12px; color: #a8a29e; }
+  nav button.on { color: #1c1917; font-weight: 600; }
+  nav .plus { flex: 0 0 56px; height: 44px; margin-top: -22px; border-radius: 16px; background: #f59e0b; color: #fff; font-size: 26px; box-shadow: 0 4px 12px rgba(245,158,11,.45); }
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: flex-end; z-index: 5; }
+  .sheet.on { display: flex; }
+  .sheet form { width: 100%; background: #fff; border-radius: 20px 20px 0 0; padding: 18px; display: grid; gap: 10px; }
+  .sheet .cats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sheet input { font: inherit; font-size: 22px; padding: 10px 12px; border: 1px solid #d6d3d1; border-radius: 10px; }
+  .sheet button[type=submit] { font: inherit; padding: 12px; border-radius: 12px; border: 0; background: #1c1917; color: #fff; }
+  @media (min-width: 800px) {
+    body { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+    header, .chips, nav { grid-column: 1 / -1; }
+    ul { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  }
+</style>
+</head>
+<body>
+  <header><h1>12 月账本</h1><div class="avatar">我</div></header>
+  <section class="card">
+    <div class="l">本月已花</div>
+    <div class="n" id="total">¥0</div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="b"><span id="left"></span><span>预算 ¥3000</span></div>
+  </section>
+  <section class="chart">
+    <h2>最近 7 天</h2>
+    <svg id="chart" viewBox="0 0 280 90" width="100%" height="90"></svg>
+  </section>
+  <div class="chips" id="chips"></div>
+  <ul id="list"></ul>
+  <nav>
+    <button class="on">明细</button><button>统计</button>
+    <button class="plus" id="add" aria-label="记一笔">＋</button>
+    <button>预算</button><button>我的</button>
+  </nav>
+  <div class="sheet" id="sheet">
+    <form id="form">
+      <strong>记一笔</strong>
+      <div class="cats" id="pickcat"></div>
+      <input id="amt" type="number" inputmode="decimal" placeholder="¥ 0.00" required />
+      <button type="submit">保存</button>
+    </form>
+  </div>
+<script>
+  var CATS = { 餐饮: '🍜', 交通: '🚇', 娱乐: '🎬', 购物: '🛍️' };
+  var items = [
+    { what: '午饭', cat: '餐饮', amt: 32, d: 6 }, { what: '地铁', cat: '交通', amt: 6, d: 6 },
+    { what: '咖啡', cat: '餐饮', amt: 18, d: 5 }, { what: '电影票', cat: '娱乐', amt: 45, d: 4 },
+    { what: '超市', cat: '购物', amt: 126, d: 2 }, { what: '打车', cat: '交通', amt: 38, d: 1 },
+  ];
+  var filter = '全部', newCat = '餐饮';
+  function chips(box, list, cur, onPick) {
+    box.innerHTML = '';
+    list.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.className = 'chip' + (c === cur ? ' on' : ''); b.textContent = (CATS[c] ? CATS[c] + ' ' : '') + c;
+      b.onclick = function () { onPick(c); }; box.appendChild(b);
+    });
+  }
+  function render() {
+    var sum = items.reduce(function (s, it) { return s + it.amt; }, 0);
+    document.getElementById('total').textContent = '¥' + sum;
+    document.getElementById('bar').style.width = Math.min(100, sum / 30) + '%';
+    document.getElementById('left').textContent = '还剩 ¥' + (3000 - sum);
+    chips(document.getElementById('chips'), ['全部'].concat(Object.keys(CATS)), filter, function (c) { filter = c; render(); });
+    chips(document.getElementById('pickcat'), Object.keys(CATS), newCat, function (c) { newCat = c; render(); });
+    var list = document.getElementById('list'); list.innerHTML = '';
+    items.filter(function (it) { return filter === '全部' || it.cat === filter; }).forEach(function (it) {
+      var li = document.createElement('li');
+      li.innerHTML = '<div class="ic"></div><div class="m"><div class="w"></div><div class="c"></div></div><div class="a"></div>';
+      li.querySelector('.ic').textContent = CATS[it.cat] || '•';
+      li.querySelector('.w').textContent = it.what;
+      li.querySelector('.c').textContent = it.cat;
+      li.querySelector('.a').textContent = '-¥' + it.amt;
+      list.appendChild(li);
+    });
+    var days = [0, 0, 0, 0, 0, 0, 0];
+    items.forEach(function (it) { days[it.d] += it.amt; });
+    var max = Math.max.apply(null, days) || 1, svg = '';
+    days.forEach(function (v, i) {
+      var h = Math.max(3, v / max * 64), x = 8 + i * 39;
+      svg += '<rect x="' + x + '" y="' + (70 - h) + '" width="24" height="' + h + '" rx="5" fill="' + (i === 6 ? '#f59e0b' : '#d6d3d1') + '"/>' +
+        '<text x="' + (x + 12) + '" y="86" font-size="10" text-anchor="middle" fill="#a8a29e">' + ['一', '二', '三', '四', '五', '六', '今'][i] + '</text>';
+    });
+    document.getElementById('chart').innerHTML = svg;
+  }
+  var sheet = document.getElementById('sheet');
+  document.getElementById('add').onclick = function () { sheet.classList.add('on'); document.getElementById('amt').focus(); };
+  sheet.onclick = function (e) { if (e.target === sheet) sheet.classList.remove('on'); };
+  document.getElementById('form').onsubmit = function (e) {
+    e.preventDefault();
+    items.unshift({ what: newCat, cat: newCat, amt: Number(document.getElementById('amt').value) || 0, d: 6 });
+    this.reset(); sheet.classList.remove('on'); render();
+  };
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+name: Bug 报告 / Bug report
+description: 有东西坏了 / Something is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请不要贴密钥、令牌、服务器地址、私人路径。安全漏洞请按 SECURITY.md 私下报告。
+        Do not paste secrets, tokens, server addresses or private paths. Report security issues privately (see SECURITY.md).
+  - type: dropdown
+    id: part
+    attributes:
+      label: 哪一端 / Component
+      options: [服务器 relay, 接活程序 agent, 桌面版 desktop app, 安卓 App, 网页 web client, 下载页 / 文档 docs, 不确定 / not sure]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Version
+      description: 设置 → 版本与更新里能看到 / Shown in Settings → Version
+  - type: input
+    id: os
+    attributes:
+      label: 系统 / OS
+      placeholder: macOS 15 (M2) / Windows 11 / Android 14
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 复现步骤、期望结果、实际结果 / Steps, expected, actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图 / Logs or screenshots
+      render: text

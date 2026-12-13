@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Awen</title>
+  <style>
+    :root { --bg: #F4EFE4; --text: #1C2722; --muted: #6E7972; --btn: #2F5D4D; --btn-text: #F5ECDA; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0F1714; --text: #EEF0E7; --muted: #96A39A; --btn: #F5ECDA; --btn-text: #1A382E; } }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--text); display: flex; align-items: center; justify-content: center;
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-app-region: drag; }
+    main { text-align: center; max-width: 420px; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { color: var(--muted); margin: 0 0 6px; word-break: break-all; }
+    button { -webkit-app-region: no-drag; margin-top: 16px; border: 0; border-radius: 999px; padding: 9px 20px;
+      background: var(--btn); color: var(--btn-text); font: inherit; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>连不上 Awen 服务器</h1>
+    <p id="url"></p>
+    <p id="err"></p>
+    <p>每 5 秒自动重试一次。</p>
+    <button id="retry">立即重试</button>
+  </main>
+  <script>
+    const q = new URLSearchParams(location.search);
+    document.getElementById('url').textContent = q.get('url') || '';
+    document.getElementById('err').textContent = q.get('err') || '';
+    document.getElementById('retry').onclick = () => window.errandDesktop && window.errandDesktop.retry();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# /etc/ntfy/server.yml —— 自建 ntfy 推送服务（给国内安卓手机收通知用）
+base-url: "https://ntfy.awen.example.com:8443"
+# 只监听本机，由 Caddy 提供 HTTPS
+listen-http: "127.0.0.1:2586"
+behind-proxy: true
+
+# 鉴权：默认拒绝所有人，只有建好的用户能订阅或发布
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+
+# 手机离线期间的消息保留 24 小时，重连后补收
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "24h"

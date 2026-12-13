@@ -1,0 +1,218 @@
+// 设置 → 模型账号：在这台电脑上接入 OpenAI（见 shared/connect.ts）。relay 转来 openai_connect（手机上点的操作），
+// 状态变了就上报 connect_state，并重新上报 providers（含型号列表）。
+// 安全：API Key 是手机用这台电脑的公钥加密过的，这里解开、先测一遍再存（secrets.ts）；Key 不写日志、不回显，只报末 4 位。
+import type { AgentToRelay } from '../../shared/protocol';
+import { OPENAI_KEY_RE, type ConnectAction, type ConnectState } from '../../shared/connect';
+import type { ModelList, ProviderId } from '../../shared/routing';
+import type { AgentConfig } from './config';
+import type { ClaudeAccounts } from './accounts';
+import { chatgptLoggedIn, codexEnv, codexVersion, findCodex, installCodex, runCodex, startDeviceLogin, type DeviceLoginHandle } from './codex';
+import { MODELS_REFRESH_MS, anthropicModels, claudeOauthToken, codexModels, openAiModels, subscriptionModels } from './models';
+import { codexHome, openAiAuth } from './providers';
+import { connectKeys, decryptFromPhone, deleteOpenAiKey, keyTail, writeOpenAiKey } from './secrets';
+
+type Send = (msg: AgentToRelay) => void;
+
+/** OpenAI 接口的报错换成手机上看得懂的话 */
+export function keyError(message: string): string {
+  if (/^401\b/.test(message) || /invalid.*api key|incorrect api key/i.test(message)) return 'Key 无效（401）：检查是不是复制全了，或者在 OpenAI 后台被删了';
+  if (/insufficient_quota|exceeded your current quota|billing/i.test(message)) return '这个 Key 的账户没有余额（429）：先到 platform.openai.com 的 Billing 充值';
+  if (/^429\b/.test(message)) return '请求太频繁（429），稍后再测';
+  if (/^403\b/.test(message)) return '这个 Key 没有权限（403）：创建 Key 时权限选 All';
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted|network/i.test(message)) return '这台电脑连不上 api.openai.com：可能要开代理';
+  return message.slice(0, 200);
+}
+
+export class OpenAiConnect {
+  state: ConnectState = { codex: { installed: false }, chatgpt: false };
+  private login?: DeviceLoginHandle;
+  private lists: Partial<Record<ProviderId, ModelList[]>> = {};
+  private timer?: NodeJS.Timeout;
+  private refreshing?: Promise<void>;
+
+  constructor(
+    private cfg: AgentConfig,
+    private accounts: Pick<ClaudeAccounts, 'active'>,
+    private send: Send,
+    /** 型号列表 / 登录状态变了：重新上报 providers */
+    private onProviders: () => void,
+    private fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  /** 各家型号列表（providers 上报用） */
+  models() {
+    return this.lists;
+  }
+
+  /** 连上 relay 后：报一次状态，刷新型号列表，之后每 6 小时刷新 */
+  start() {
+    void this.refreshState().then(() => this.publish());
+    void this.refreshModels();
+    clearInterval(this.timer);
+    this.timer = setInterval(() => void this.refreshModels(), MODELS_REFRESH_MS);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+  }
+
+  publish() {
+    this.send({ t: 'connect_state', state: this.state });
+  }
+
+  private set(patch: Partial<ConnectState>) {
+    this.state = { ...this.state, ...patch };
+    this.publish();
+  }
+
+  async refreshState() {
+    let pubKey: string | undefined;
+    try {
+      pubKey = connectKeys().publicKey;
+    } catch {}
+    const c = findCodex(this.cfg);
+    const version = c ? await codexVersion(c, codexEnv(this.cfg)) : undefined;
+    const o = openAiAuth(this.cfg);
+    this.state = {
+      ...this.state,
+      ...(pubKey ? { pubKey } : {}),
+      codex: { ...this.state.codex, installed: !!c, ...(version ? { version } : {}) },
+      chatgpt: chatgptLoggedIn(codexHome(this.cfg)),
+      apiKey: o.apiKey && o.keyFrom ? { tail: keyTail(o.apiKey), from: o.keyFrom } : undefined,
+    };
+  }
+
+  /** 重新拿各家型号列表（并发调用合并成一次） */
+  refreshModels(): Promise<void> {
+    this.refreshing ??= (async () => {
+      const lists: Partial<Record<ProviderId, ModelList[]>> = {};
+      if (this.cfg.claude !== false) {
+        const env = this.accounts.active.env ?? {};
+        const apiKey = env.ANTHROPIC_API_KEY;
+        const oauthToken = apiKey ? undefined : await claudeOauthToken(env.CLAUDE_CONFIG_DIR);
+        lists.claude = [await anthropicModels({ apiKey, oauthToken }, this.fetchImpl)];
+      }
+      const o = openAiAuth(this.cfg);
+      const oa: ModelList[] = [];
+      if (o.apiKey) oa.push(await openAiModels(o.apiKey, this.fetchImpl));
+      if (o.chatgpt) {
+        const c = findCodex(this.cfg);
+        oa.push(await subscriptionModels(codexHome(this.cfg), c ? await codexVersion(c, codexEnv(this.cfg)) : undefined, this.fetchImpl));
+      }
+      if (oa.length) lists.openai = oa;
+      this.lists = lists;
+      this.onProviders();
+    })().finally(() => (this.refreshing = undefined));
+    return this.refreshing;
+  }
+
+  /** 手机上点的操作；返回给手机的结果（不含任何凭据） */
+  async handle(action: ConnectAction, enc?: string): Promise<Record<string, unknown>> {
+    switch (action) {
+      case 'install_codex': {
+        if (this.state.codex.installing) return { started: false, note: '正在装' };
+        this.set({ codex: { ...this.state.codex, installing: true, error: undefined } });
+        void installCodex()
+          .then(async () => {
+            await this.refreshState();
+            this.set({ codex: { ...this.state.codex, installing: false } });
+          })
+          .catch((err) => this.set({ codex: { ...this.state.codex, installing: false, error: (err as Error).message } }));
+        return { started: true };
+      }
+      case 'login_start': {
+        const c = findCodex(this.cfg);
+        if (!c) throw new Error('这台电脑还没装 Codex：先点“在电脑上安装 Codex”');
+        if (this.login && this.state.login && ['starting', 'code'].includes(this.state.login.phase)) return { login: this.state.login };
+        this.set({ login: { phase: 'starting' } });
+        this.login = startDeviceLogin(
+          c,
+          codexEnv(this.cfg),
+          ({ url, code, minutes }) => this.set({ login: { phase: 'code', url, code, expiresAt: Date.now() + (minutes ?? 15) * 60_000 } }),
+          (err) => {
+            this.login = undefined;
+            if (err) return this.set({ login: { phase: 'failed', error: err } });
+            this.set({ login: { phase: 'done' }, chatgpt: true });
+            void this.handle('test_subscription').catch(() => {});
+          },
+        );
+        return { started: true };
+      }
+      case 'login_cancel':
+        this.login?.cancel();
+        this.login = undefined;
+        this.set({ login: undefined });
+        return {};
+      case 'logout': {
+        const c = findCodex(this.cfg);
+        if (c) await runCodex(c, ['logout'], codexEnv(this.cfg));
+        this.set({ chatgpt: chatgptLoggedIn(codexHome(this.cfg)), login: undefined, test: undefined });
+        void this.refreshModels();
+        return {};
+      }
+      case 'set_key': {
+        const key = decryptFromPhone(String(enc ?? '')).trim();
+        if (!OPENAI_KEY_RE.test(key)) throw new Error('这不像 OpenAI 的 API Key（应以 sk- 开头）');
+        this.set({ busy: '正在测试 Key…' });
+        const list = await openAiModels(key, this.fetchImpl);
+        if (list.error) {
+          const msg = keyError(list.error.replace(/^拿型号列表失败：/, ''));
+          this.set({ busy: undefined, test: { which: 'key', ok: false, at: Date.now(), message: msg } });
+          throw new Error(`没保存：${msg}`);
+        }
+        writeOpenAiKey(key);
+        console.log(`[connect] 已保存 OpenAI API Key …${keyTail(key)}`);
+        const n = list.models.filter((m) => m.kind !== 'other').length;
+        await this.refreshState();
+        this.set({ busy: undefined, test: { which: 'key', ok: true, at: Date.now(), message: `连接正常，拿到 ${list.models.length} 个型号（能选的 ${n} 个）。注意：这一步查不出余额，没充值的 Key 干活时会报 429` } });
+        await this.refreshModels();
+        return { tail: keyTail(key), models: list.models.length };
+      }
+      case 'remove_key': {
+        if (this.state.apiKey && this.state.apiKey.from !== 'secrets') throw new Error(`这个 Key 写在这台电脑的${this.state.apiKey.from === 'env' ? '环境变量 OPENAI_API_KEY' : ' config.json'}里，要在电脑上删`);
+        deleteOpenAiKey();
+        await this.refreshState();
+        this.set({ test: undefined });
+        await this.refreshModels();
+        return {};
+      }
+      case 'test_key': {
+        const o = openAiAuth(this.cfg);
+        if (!o.apiKey) throw new Error('这台电脑还没有 API Key');
+        this.set({ busy: '正在测试 Key…' });
+        const list = await openAiModels(o.apiKey, this.fetchImpl);
+        const ok = !list.error;
+        this.set({ busy: undefined, test: { which: 'key', ok, at: Date.now(), message: ok ? `连接正常，拿到 ${list.models.length} 个型号` : keyError(list.error!.replace(/^拿型号列表失败：/, '')) } });
+        if (ok) await this.refreshModels();
+        return { ok };
+      }
+      case 'test_subscription': {
+        const c = findCodex(this.cfg);
+        if (!c) throw new Error('这台电脑还没装 Codex');
+        this.set({ busy: '正在测试登录…' });
+        const r = await runCodex(c, ['login', 'status'], codexEnv(this.cfg), 30_000);
+        const ok = r.code === 0 && !/not logged in/i.test(r.out);
+        const cached = codexModels(codexHome(this.cfg));
+        this.set({
+          busy: undefined,
+          chatgpt: chatgptLoggedIn(codexHome(this.cfg)),
+          test: {
+            which: 'subscription',
+            ok,
+            at: Date.now(),
+            message: ok ? `Codex 已登录${cached.models.length ? `，能用 ${cached.models.length} 个型号` : '（型号列表在第一次派活后生成）'}` : '没有登录或登录已失效：重新用设备码登录一次',
+          },
+        });
+        await this.refreshModels();
+        return { ok };
+      }
+      case 'refresh_models':
+        await this.refreshState();
+        this.publish();
+        await this.refreshModels();
+        return {};
+    }
+    throw new Error('不认识的操作');
+  }
+}

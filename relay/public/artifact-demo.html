@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f5f3" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0f0f11" media="(prefers-color-scheme: dark)" />
+  <title>交互稿 · 示例 · Awen</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/artifact/artifact.css" />
+  <style>
+    /* 示例页外壳（模拟一段聊天）；卡片和预览器的样式在 /artifact/artifact.css */
+    * { box-sizing: border-box; }
+    .ad-body {
+      margin: 0; background: var(--ad-bg); color: var(--ad-text);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .ad-page { max-width: 720px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 14px 40px; }
+    .ad-head { display: flex; align-items: center; gap: 10px; padding: 6px 0 14px; }
+    .ad-back { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--ad-text); text-decoration: none; font-size: 26px; line-height: 1; background: var(--ad-surface-2); }
+    .ad-h1 { font-weight: 650; font-size: 17px; }
+    .ad-sub { color: var(--ad-muted); font-size: 12.5px; }
+    .ad-chat { display: flex; flex-direction: column; gap: 14px; }
+    .ad-msg { max-width: 92%; }
+    .ad-msg-user { align-self: flex-end; background: var(--ad-user); padding: 9px 13px; border-radius: 16px 16px 4px 16px; }
+    .ad-msg-ai { align-self: stretch; max-width: 100%; }
+    .ad-who { color: var(--ad-worker); font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+  </style>
+</head>
+<body class="ad-body">
+  <!-- 交互稿的示例页：预览卡片 + 全屏沙箱预览 + 宽度 / 版本切换 + 点选标注（只展示，不发送）。
+       卡片和预览器在 /artifact/artifact.js 里，是和 Awen 聊天共用的组件。 -->
+  <main class="ad-page">
+    <header class="ad-head">
+      <a class="ad-back" href="/" aria-label="回到 Awen">‹</a>
+      <div>
+        <div class="ad-h1">交互稿 · 示例</div>
+        <div class="ad-sub">写死的示例数据，标注只展示、不发送</div>
+      </div>
+    </header>
+    <div class="ad-chat">
+      <div class="ad-msg ad-msg-user">记账 App 首页给我出个可点的稿看看，想更直观一点</div>
+      <div class="ad-msg ad-msg-ai">
+        <div class="ad-who">工人</div>
+        做了两版：v1 是最简单的列表，v2 加了预算进度、近 7 天柱状图和分类筛选。点开可以直接点着试，也可以切到「标注」圈出要改的地方。
+        <div id="card-slot"></div>
+      </div>
+    </div>
+  </main>
+  <script src="/artifact/artifact.js"></script>
+  <script src="/artifact-demo/demo.js"></script>
+</body>
+</html>
