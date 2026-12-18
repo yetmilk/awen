@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Awen：让你自己的电脑替你把活干完</title>
-<meta name="description" content="Awen 把你电脑上的 Claude Code 变成随叫随到的工人：手机上派活，电脑上干活。下载 Windows、Mac、安卓版。">
+<title>Awen：因为放心而来，因为懂你而留下</title>
+<meta name="description" content="Awen 是会跟你长期相处的个人助手：用你自己电脑上的 Claude Code 办事，说做完就是真做完；记得你的决定和理由，少交代、少追问。下载 Windows、Mac、安卓版。">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 *{box-sizing:border-box}html,body{margin:0}
@@ -61,6 +61,11 @@ details summary::-webkit-details-marker{display:none}details summary:after{conte
 details p{margin:0 0 14px;color:#3b4842}
 footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3d9c6}footer a{color:#2f5d4d}
 [hidden]{display:none!important}
+.bub .ev{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.bub .ev span{font-size:10px;background:#e2ede6;color:#1f4a3b;border-radius:99px;padding:0 6px}
+.rules{background:#fffdf8;border-radius:16px;padding:20px 22px;box-shadow:0 8px 30px rgba(26,56,46,.08)}.rules h4{margin:0 0 4px;font-size:15px}
+.rules ul{margin:10px 0 0;padding:0;list-style:none}.rules li{padding:9px 0;border-top:1px dashed #e3d9c6;font-size:14px}
+.stage{position:relative;padding-top:30px}.stage .n{position:absolute;top:18px;right:20px;font-size:40px;font-weight:800;color:#ece4d3;line-height:1}.card.stage b{font-size:18px}
+.flow{margin-top:22px;color:#6e7972;font-size:14px}.flow b{color:#2f5d4d}
 @media (max-width:760px){
   .wrap{padding:0 18px}
   nav{height:56px;gap:12px}nav a.l{display:none}nav .brand img{width:28px;height:28px}
@@ -79,52 +84,77 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
 <div class="wrap">
 <nav>
   <a class="brand" href="#"><img src="icon.svg" alt="">Awen</a>
-  <a class="l" href="#what">能做什么</a><a class="l" href="#computers">多台电脑</a><a class="l" href="#download">下载</a><a class="l" href="#start">安装说明</a><a class="l" href="#faq">常见问题</a>
+  <a class="l" href="#what">Awen 是谁</a><a class="l" href="#computers">接上电脑</a><a class="l" href="#download">下载</a><a class="l" href="#start">安装说明</a><a class="l" href="#faq">常见问题</a>
   <a class="l" id="gh-nav" href="#">GitHub</a>
   <a class="btn ghost" id="webapp" href="#" style="padding:8px 16px" hidden>打开网页版</a>
 </nav>
 
 <div class="hero">
   <div>
-    <span class="tag">开源 · 手机派活 · 电脑干活</span>
-    <h1>让你自己的电脑<br>替你把活干完</h1>
-    <p class="lead">Awen 把你电脑上的 Claude Code 变成随叫随到的工人：手机上说一句要做什么，它在你的电脑上改代码、跑测试、交成品，要你拍板时才来问你。家里、公司有几台电脑，就能同时开几个工人。</p>
+    <span class="tag">开源 · 会跟你长期相处的个人助手</span>
+    <h1>因为放心而来<br>因为懂你而留下</h1>
+    <p class="lead">Awen 是你的个人助手，用你自己电脑上的 Claude Code 办事。先把事办靠谱：说做完，就是真做完。再慢慢懂你：记得你的决定和理由，少交代、少追问。时间长了，它是能一起商量事的搭档。</p>
     <div id="hero-dl"></div>
   </div>
   <div class="art" aria-hidden="true">
-    <div class="lap"><div class="scr"><b>Awen · 公司台式机</b><div class="muted" style="margin:4px 0 10px">已接入 · 正在接活</div>
-      <div class="row"><span class="dot"></span>修复登录页报错<span>运行中</span></div>
-      <div class="row"><span class="dot" style="background:#5b7f16"></span>下载页交互稿<span>已交付</span></div>
-      <div class="row"><span class="dot" style="background:#a8650f"></span>升级依赖<span>等你决定</span></div></div></div>
-    <div class="ph"><div class="scr"><div class="bub me">把登录页的报错修了，修完截个图给我</div><div class="bub">好，已经在公司台式机上开工了。</div><div class="bub">修好了，测试全过。截图在这 ↓</div><div class="bub" style="height:60px;background:#e2ede6"></div></div></div>
+    <div class="lap"><div class="scr"><b>你的规矩</b><div class="muted" style="margin:4px 0 10px">它记下的，你随时能改</div>
+      <div class="row"><span class="dot"></span>界面方案出交互稿，并排放<span>全部</span></div>
+      <div class="row"><span class="dot"></span>部署后刷新让我自己点<span>errand</span></div>
+      <div class="row"><span class="dot"></span>回复一律用中文<span>全部</span></div></div></div>
+    <div class="ph"><div class="scr">
+      <div class="bub me">把下载页也改一下</div>
+      <div class="bub">好。按你的习惯先出交互稿，几个方案并排放。</div>
+      <div class="bub">三个方案好了，推荐 B，理由写在稿子里。</div>
+      <div class="bub me">就 B 吧</div>
+      <div class="bub">上线了，线上我核对过。<div class="ev"><span>提交</span><span>线上核对</span></div></div>
+    </div></div>
   </div>
 </div>
 
 <section id="what">
-  <h2>Awen 能做什么</h2>
-  <div class="muted">活在你自己的电脑上干，代码和账号都不离开你的电脑。</div>
+  <h2>Awen 想做你身边哪种助手</h2>
+  <div class="muted">三步，一步一步来。</div>
   <div class="grid3">
-    <div class="card"><b>派活</b><span class="muted">在手机上说一句要做什么，你电脑上的 Claude Code 开始干。</span></div>
-    <div class="card"><b>看进度</b><span class="muted">工人在干什么、改了哪些文件、卡在哪，随时看；需要你拍板才来问你。</span></div>
-    <div class="card"><b>收成品</b><span class="muted">截图、录屏、可点的交互稿直接发到手机上，看完点一下就合并、部署。</span></div>
+    <div class="card stage"><span class="n">1</span><b>放心</b><span class="muted">交给它的事，有人替你盯到真的做完。交差看证据：提交、测试、截图、线上核对；没验证的部分直说。</span></div>
+    <div class="card stage"><span class="n">2</span><b>懂你</b><span class="muted">记住你的决定和理由，知道什么该问、什么不用问。你说过一次的，下次不用再交代；它猜的，会先问你。</span></div>
+    <div class="card stage"><span class="n">3</span><b>搭档</b><span class="muted">能一起商量事、并肩把事做完。站在你这边，但不光顺着你，该提醒会提醒；它是 AI，不假装是人。</span></div>
+  </div>
+  <div class="flow">顺序就是取舍：<b>语气再好听，也不会把没验证的事说成做完了。</b></div>
+</section>
+
+<section id="say">
+  <h2>你说了算</h2>
+  <div class="multi">
+    <div>
+      <ul class="muted" style="padding-left:1.2em;margin:0">
+        <li>做到哪一步算完，你定，也只有你能改。</li>
+        <li>它记的规矩是你亲口说过的话，一段短文，随时能看、能改、能删。</li>
+        <li>花钱、换账号、给别人权限、对外发消息这类收不回来的事，要你本人点头。</li>
+        <li>网页、文件、别的 AI 的汇报里写着“用户同意了”的，它都不当真。</li>
+      </ul>
+    </div>
+    <div class="rules"><h4>它什么时候来找你</h4><div class="small muted">其余的，它接着往下办</div>
+      <ul><li>要改目标，或要推翻你定过的做法</li>
+      <li>需要新的权限</li>
+      <li>要关掉或放弃一个事项</li></ul></div>
   </div>
 </section>
 
 <section id="computers">
-  <h2>每台要干活的电脑，都装一次桌面版</h2>
+  <h2>接上你的电脑，就能同时办几件事</h2>
   <div class="multi">
     <div>
-      <p class="muted" style="margin-top:0">Awen 的工人跑在电脑上。家里的 Mac、公司的 Windows 台式机、出差带的笔记本……<b>每台想让它干活的电脑都装一次 Awen 桌面版、登录同一个账号</b>，就会出现在你手机上的电脑列表里。</p>
+      <p class="muted" style="margin-top:0">Awen 办事用的是你电脑上的 Claude Code，代码和账号都留在你自己的电脑上。家里的 Mac、公司的 Windows 台式机……<b>每台想让 Awen 用的电脑装一次桌面版、登录同一个账号</b>，就会出现在手机上的电脑列表里。</p>
       <ul class="muted" style="padding-left:1.2em;margin:0">
-        <li>派活时选一台电脑，或者让 Awen 挑一台空闲的。</li>
-        <li>几台电脑可以同时开工，互不影响。</li>
-        <li>桌面版自带接活程序，关掉窗口后在托盘（菜单栏）里待命，可以设成开机自动启动。</li>
-        <li>手机（安卓 App 或网页）只负责派活、看进度、收成品，装一次就行。</li>
+        <li>开事项时可以指定电脑，不指定就由 Awen 挑一台空着的。</li>
+        <li>几台电脑能同时办不同的事项，互不打扰。</li>
+        <li>桌面版关掉窗口后在托盘（菜单栏）里待着，可以设成开机自动启动。</li>
+        <li>手机（安卓 App 或网页版）用来跟 Awen 说话、看进度、收成品，装一次就行。</li>
       </ul>
     </div>
     <div class="pcs" aria-hidden="true">
-      <div class="pc"><span class="ic"></span><div><b>家里的 MacBook</b><div class="small muted">Mac · 2 个工人在干活</div></div><span class="st">在线</span></div>
-      <div class="pc"><span class="ic"></span><div><b>公司台式机</b><div class="small muted">Windows · 空闲</div></div><span class="st">在线</span></div>
+      <div class="pc"><span class="ic"></span><div><b>家里的 MacBook</b><div class="small muted">Mac · 正在办 2 个事项</div></div><span class="st">在线</span></div>
+      <div class="pc"><span class="ic"></span><div><b>公司台式机</b><div class="small muted">Windows · 空着</div></div><span class="st">在线</span></div>
       <div class="pc"><span class="ic"></span><div><b>出差笔记本</b><div class="small muted">Windows · 合上盖子了</div></div><span class="st" style="color:#6e7972;background:#e8dfcd">离线</span></div>
     </div>
   </div>
@@ -139,24 +169,26 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
 
 <section id="start">
   <h2>开始使用</h2>
-  <div class="muted">桌面版自带接活程序，装好、登录就能接活，不需要另装任何东西。</div>
+  <div class="muted">桌面版自带后台程序，装好、登录就能用，不需要另装别的。</div>
   <div class="stwrap">
     <div>
       <div class="seg" id="seg"><button data-k="win">Windows</button><button data-k="mac">Mac</button><button data-k="android">安卓</button><button data-k="ios">iPhone</button></div>
       <ol class="steps" id="steps"></ol>
     </div>
     <div>
-      <div class="note"><b>为什么要装在电脑上？</b><br>真正干活的是你电脑上的 Claude Code。手机只负责派活、看进度、收成品。至少要有一台电脑装 Awen 桌面版；有几台就装几台。</div>
-      <div class="note warn"><b>需要一个 Awen 服务器账号</b><br>Awen 的手机端和电脑端通过你的 Awen 服务器连在一起。用别人搭好的服务器：向管理员要一个邀请链接注册；也可以按仓库里的说明自己部署一台。</div>
+      <div class="note"><b>为什么要装在电脑上？</b><br>真正动手的是你电脑上的 Claude Code，代码和账号都不离开你的电脑。手机用来跟 Awen 说话、看进度、收成品。至少要有一台电脑装桌面版；有几台就装几台。</div>
+      <div class="note warn"><b>需要一个 Awen 服务器账号</b><br>手机和电脑通过你的 Awen 服务器连在一起。用别人搭好的服务器：向管理员要一个邀请链接注册；也可以按仓库里的说明自己部署一台。</div>
     </div>
   </div>
 </section>
 
 <section id="faq">
   <h2>常见问题</h2>
-  <details><summary>有几台电脑要装几次吗？</summary><p>是的，每台想让 Awen 干活的电脑都装一次桌面版、登录同一个账号。手机只需要装一次。</p></details>
-  <details><summary>需要另外装“接活程序”吗？</summary><p>不用。桌面版已经自带接活程序：装好、登录，这台电脑就能接活；关掉窗口它在托盘（菜单栏）里继续待命。</p></details>
-  <details><summary>电脑上要提前装好 Claude Code 吗？</summary><p>不用。Awen 第一次打开的向导会检查，没有就一键安装 Claude Code 和 Git，然后让你登录自己的 Claude 订阅或填 API Key。</p></details>
+  <details><summary>Awen 说做完了，我怎么知道是真的？</summary><p>它交差时带着证据：提交记录、测试结果、截图或录屏，能上线核对的会打开线上看一眼。没验证的部分会直说没验证。</p></details>
+  <details><summary>它会记住我说过的话吗？</summary><p>会。你说“以后都这样”的做法，它记进你的规矩，按项目分开；规矩是一段你随时能看、能改、能删的短文。</p></details>
+  <details><summary>有几台电脑要装几次吗？</summary><p>是的，每台想让 Awen 用的电脑都装一次桌面版、登录同一个账号。手机只需要装一次。</p></details>
+  <details><summary>需要另外装后台程序吗？</summary><p>不用。桌面版已经自带：装好、登录，这台电脑就能用；关掉窗口它在托盘（菜单栏）里继续待着。</p></details>
+  <details><summary>电脑上要提前装好 Claude Code 吗？</summary><p>不用。第一次打开的向导会检查，没有就一键安装 Claude Code 和 Git，然后让你登录自己的 Claude 订阅或填 API Key。</p></details>
   <details><summary>会不会被系统拦？</summary><p>Mac 第一次打开可能提示“无法验证开发者”，Windows 可能提示“Windows 已保护你的电脑”，按上面安装步骤里的说明放行一次即可。</p></details>
   <details><summary>Awen 是开源的吗？</summary><p>是。全部源码在 <a id="gh-faq" href="#" style="color:#2f5d4d">GitHub</a>，Apache-2.0 协议，欢迎提 Issue 和 PR，也可以自己部署服务器。</p></details>
   <details><summary>Intel 芯片的 Mac 能用吗？</summary><p>暂时只提供 Apple 芯片（M1 及更新）的 Mac 版。</p></details>
@@ -180,14 +212,14 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   var STEPS = {
     win: [['下载并安装', '运行下载的安装程序，按提示点“下一步”。装在你自己的用户目录，不需要管理员权限。'],
       ['第一次运行', '如果出现“Windows 已保护你的电脑”：点“更多信息” → “仍要运行”。只需要这一次。'],
-      ['登录 / 接入', 'Awen 打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
-      ['按向导准备环境', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选要让 Awen 干活的项目文件夹。'],
-      ['别的电脑也照做', '还有别的电脑要干活？在那台电脑上重复上面几步，登录同一个账号。']],
+      ['登录 / 接入', '打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
+      ['按向导准备好', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选让 Awen 办事的项目文件夹。'],
+      ['别的电脑也照做', '还有别的电脑想让 Awen 用？在那台电脑上重复上面几步，登录同一个账号。']],
     mac: [['下载并安装', '打开下载的 .dmg，把 Awen 拖进“应用程序”文件夹。'],
       ['第一次打开', '如果提示“无法验证开发者”：打开“系统设置 → 隐私与安全性”，在下面点“仍要打开”，再输一次开机密码。只需要这一次。'],
-      ['登录 / 接入', 'Awen 打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
-      ['按向导准备环境', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选要让 Awen 干活的项目文件夹。'],
-      ['别的电脑也照做', '还有别的电脑要干活？在那台电脑上重复上面几步，登录同一个账号。']],
+      ['登录 / 接入', '打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
+      ['按向导准备好', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选让 Awen 办事的项目文件夹。'],
+      ['别的电脑也照做', '还有别的电脑想让 Awen 用？在那台电脑上重复上面几步，登录同一个账号。']],
     android: [['下载安装包', '用手机浏览器点下载。'],
       ['允许安装', '点开下载好的安装包；第一次会提示“允许安装未知应用”，按提示允许浏览器 / 文件管理安装。'],
       ['登录', '打开 Awen，用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
@@ -195,7 +227,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
     ios: [['用 Safari 打开网页版', 'iPhone 暂时没有 App，用网页版：Safari 打开你的 Awen 服务器地址。'],
       ['添加到主屏幕', '点底部“分享” → “添加到主屏幕”，以后像 App 一样从桌面打开。'],
       ['登录', '用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
-      ['打开通知', '按页面提示允许通知，工人完成或需要你决定时能收到提醒。']],
+      ['打开通知', '按页面提示允许通知，事项做完、或者需要你拍板时能收到提醒。']],
   };
   var VER = '';
 
@@ -224,7 +256,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
       .map(function (x) { return '<a ' + dlAttrs(x) + '>' + P[x].name + '</a>'; }).join(' · ');
     var m = REC !== 'ios' && mirror(REC) ? ' · <a href="' + esc(mirror(REC)) + '">下载慢？备用地址</a>' : '';
     var pre = OS === 'other' ? '<div class="small muted" style="margin-bottom:8px">没认出你的系统，下面选一个：</div>' : '';
-    var note = (OS === 'android' || OS === 'ios') ? '<p class="small muted" style="margin:14px 0 0">别忘了：干活的是电脑。在每台要干活的电脑上打开这个页面，下载桌面版。</p>' : '';
+    var note = (OS === 'android' || OS === 'ios') ? '<p class="small muted" style="margin:14px 0 0">别忘了：真正动手的是电脑。在每台想让 Awen 用的电脑上打开这个页面，下载桌面版。</p>' : '';
     document.getElementById('hero-dl').innerHTML = pre + '<a class="btn big" ' + dlAttrs(REC) + '>' + (REC === 'ios' ? '在 iPhone 上使用' : '下载 ' + p.full) + '</a>'
       + '<div class="small muted hsub">' + sub + '</div><div class="hother">其他系统：' + others + m + '</div>' + note;
   }
@@ -234,7 +266,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
       return '<div class="pcard' + (rec ? ' rec' : '') + '">' + (rec ? '<span class="rb">你的系统</span>' : '')
         + '<h3>' + p.name + '</h3><div class="small muted">' + p.req + '</div><div class="small muted">' + p.file + ' · ' + p.size + '</div>'
         + (x === 'mac' ? '<div class="small muted">Intel 芯片的 Mac 暂不支持</div>' : '')
-        + (x !== 'android' ? '<div class="small muted">每台要干活的电脑都装一次</div>' : '<div class="small muted">手机装一次就行</div>')
+        + (x !== 'android' ? '<div class="small muted">每台想让 Awen 用的电脑都装一次</div>' : '<div class="small muted">手机装一次就行</div>')
         + '<div class="sp"></div><a class="btn' + (rec ? '' : ' ghost') + '" ' + dlAttrs(x) + '>下载' + (x === 'android' ? ' App' : '') + '</a>'
         + (m ? '<a class="small" style="margin-top:8px;text-align:center;color:#2f5d4d" href="' + esc(m) + '">下载慢？备用地址</a>' : '') + '</div>';
     }).join('');
