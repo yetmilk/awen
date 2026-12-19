@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Awen：因为放心而来，因为懂你而留下</title>
-<meta name="description" content="Awen 是会跟你长期相处的个人助手：用你自己电脑上的 Claude Code 办事，说做完就是真做完；记得你的决定和理由，少交代、少追问。下载 Windows、Mac、安卓版。">
+<meta name="description" content="Awen 是会跟你长期相处的个人助手：用你自己电脑上的 Claude Code 办事，说做完就是真做完；记得你的决定和理由，少交代、少追问。下载 Windows、Mac、安卓版，iPhone 用 Safari 添加到主屏幕。">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 *{box-sizing:border-box}html,body{margin:0}
@@ -77,6 +77,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   .stwrap{grid-template-columns:1fr;gap:10px}.seg{display:flex}.seg button{flex:1;padding:6px 0}
   #pcards{gap:16px}
 }
+@media(min-width:861px){#pcards{grid-template-columns:repeat(4,1fr);gap:18px}}
 </style>
 <script src="config.js"></script>
 </head>
@@ -149,7 +150,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
         <li>开事项时可以指定电脑，不指定就由 Awen 挑一台空着的。</li>
         <li>几台电脑能同时办不同的事项，互不打扰。</li>
         <li>桌面版关掉窗口后在托盘（菜单栏）里待着，可以设成开机自动启动。</li>
-        <li>手机（安卓 App 或网页版）用来跟 Awen 说话、看进度、收成品，装一次就行。</li>
+        <li>手机（安卓 App，iPhone 添加到主屏幕）用来跟 Awen 说话、看进度、收成品，装一次就行。</li>
       </ul>
     </div>
     <div class="pcs" aria-hidden="true">
@@ -164,7 +165,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   <h2>下载 Awen</h2>
   <div class="muted">下载按钮永远指向 GitHub 上的最新版本；装好以后会自己更新，不用再回来。</div>
   <div class="grid3" id="pcards"></div>
-  <p class="small muted" style="margin-top:18px">用 iPhone？暂时没有 App，用 Safari 打开网页版并“添加到主屏幕”即可。· <a id="allrel" href="#" style="color:#2f5d4d">所有版本和更新说明</a></p>
+  <p class="small muted" style="margin-top:18px">iPhone 不用下载：点上面“看怎么装”，按步骤用 Safari 添加到主屏幕。· <a id="allrel" href="#" style="color:#2f5d4d">所有版本和更新说明</a></p>
 </section>
 
 <section id="start">
@@ -207,7 +208,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
     win: { name: 'Windows', full: 'Windows 版', req: 'Windows 10 / 11（64 位）', file: '安装程序（.exe）', size: '约 120 MB' },
     mac: { name: 'Mac', full: 'Mac 版', req: 'Apple 芯片（M1 及更新）· macOS 12+', file: '磁盘映像（.dmg）', size: '约 115 MB' },
     android: { name: '安卓', full: '安卓 App', req: 'Android 8.0 及以上', file: '安装包（.apk）', size: '约 4 MB' },
-    ios: { name: 'iPhone', full: 'iPhone 网页版', req: 'Safari 打开网页版，添加到主屏幕', file: '', size: '' },
+    ios: { name: 'iPhone', full: 'iPhone 版', req: 'iOS 16.4 及以上 · 用 Safari', file: '不用下载，添加到主屏幕', size: '' },
   };
   var STEPS = {
     win: [['下载并安装', '运行下载的安装程序，按提示点“下一步”。装在你自己的用户目录，不需要管理员权限。'],
@@ -224,10 +225,11 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
       ['允许安装', '点开下载好的安装包；第一次会提示“允许安装未知应用”，按提示允许浏览器 / 文件管理安装。'],
       ['登录', '打开 Awen，用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
       ['以后自动更新', '有新版本时 App 里会提示“更新”，点一下就装，不用再来这里。']],
-    ios: [['用 Safari 打开网页版', 'iPhone 暂时没有 App，用网页版：Safari 打开你的 Awen 服务器地址。'],
-      ['添加到主屏幕', '点底部“分享” → “添加到主屏幕”，以后像 App 一样从桌面打开。'],
-      ['登录', '用你的账号登录。还没有账号？向管理员要一个邀请链接注册。'],
-      ['打开通知', '按页面提示允许通知，事项做完、或者需要你拍板时能收到提醒。']],
+    ios: [['用 Safari 打开 Awen', 'iPhone 不用下载 App。用 Safari 打开你的 Awen 网页（地址找管理员要；微信、Chrome 里打开的要换到 Safari，不然添加不了）。'],
+      ['点底部的“分享”', '屏幕最下面中间那个方框加向上箭头的按钮（iPad 在右上角）。'],
+      ['选“添加到主屏幕”', '在分享菜单里往下滑就能看到，名字保持“Awen”，点右上角“添加”。桌面上就多了一个 Awen 图标。'],
+      ['从桌面图标打开，登录', '以后都从这个图标进，像 App 一样全屏打开；登录一次会一直保持。还没有账号？向管理员要一个邀请链接注册。'],
+      ['打开通知', '在 Awen 里点“设置 → 通知 → 打开通知”，系统问的时候选“允许”。事做完了、要你拍板时就会提醒你。要 iOS 16.4 及以上，而且必须是从桌面图标打开的才能收。']],
   };
   var VER = '';
 
@@ -251,7 +253,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
 
   function hero() {
     var p = P[REC];
-    var sub = REC === 'ios' ? 'iPhone 用网页版，不用下载' : verText() + ' · ' + p.size + ' · 来自 GitHub Releases';
+    var sub = REC === 'ios' ? '不用下载：Safari 添加到主屏幕，像 App 一样用，也能收通知' : verText() + ' · ' + p.size + ' · 来自 GitHub Releases';
     var others = ['mac', 'win', 'android', 'ios'].filter(function (x) { return x !== REC; })
       .map(function (x) { return '<a ' + dlAttrs(x) + '>' + P[x].name + '</a>'; }).join(' · ');
     var m = REC !== 'ios' && mirror(REC) ? ' · <a href="' + esc(mirror(REC)) + '">下载慢？备用地址</a>' : '';
@@ -261,13 +263,13 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
       + '<div class="small muted hsub">' + sub + '</div><div class="hother">其他系统：' + others + m + '</div>' + note;
   }
   function cards() {
-    document.getElementById('pcards').innerHTML = ['win', 'mac', 'android'].map(function (x) {
+    document.getElementById('pcards').innerHTML = ['win', 'mac', 'android', 'ios'].map(function (x) {
       var p = P[x], rec = x === REC, m = mirror(x);
       return '<div class="pcard' + (rec ? ' rec' : '') + '">' + (rec ? '<span class="rb">你的系统</span>' : '')
-        + '<h3>' + p.name + '</h3><div class="small muted">' + p.req + '</div><div class="small muted">' + p.file + ' · ' + p.size + '</div>'
+        + '<h3>' + p.name + '</h3><div class="small muted">' + p.req + '</div><div class="small muted">' + p.file + (p.size ? ' · ' + p.size : '') + '</div>'
         + (x === 'mac' ? '<div class="small muted">Intel 芯片的 Mac 暂不支持</div>' : '')
-        + (x !== 'android' ? '<div class="small muted">每台想让 Awen 用的电脑都装一次</div>' : '<div class="small muted">手机装一次就行</div>')
-        + '<div class="sp"></div><a class="btn' + (rec ? '' : ' ghost') + '" ' + dlAttrs(x) + '>下载' + (x === 'android' ? ' App' : '') + '</a>'
+        + (x === 'win' || x === 'mac' ? '<div class="small muted">每台想让 Awen 用的电脑都装一次</div>' : '<div class="small muted">手机装一次就行</div>')
+        + '<div class="sp"></div><a class="btn' + (rec ? '' : ' ghost') + '" ' + dlAttrs(x) + '>' + (x === 'ios' ? '看怎么装' : '下载' + (x === 'android' ? ' App' : '')) + '</a>'
         + (m ? '<a class="small" style="margin-top:8px;text-align:center;color:#2f5d4d" href="' + esc(m) + '">下载慢？备用地址</a>' : '') + '</div>';
     }).join('');
   }
@@ -283,7 +285,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   });
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('[data-ios]');
-    if (a) { stepOS = 'ios'; steps(); }
+    if (a) { stepOS = 'ios'; steps(); var st = document.getElementById('start'); if (st && st.scrollIntoView) { e.preventDefault(); st.scrollIntoView({ behavior: 'smooth' }); } }
   });
   ['gh-nav', 'gh-faq', 'gh-foot'].forEach(function (id) { document.getElementById(id).href = GH; });
   document.getElementById('allrel').href = GH + '/releases';
