@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Awen：因为放心而来，因为懂你而留下</title>
-<meta name="description" content="Awen 是会跟你长期相处的个人助手：用你自己电脑上的 Claude Code 办事，说做完就是真做完；记得你的决定和理由，少交代、少追问。下载 Windows、Mac、安卓版，iPhone 用 Safari 添加到主屏幕。">
+<title>Awen：把事交给 Awen，你忙你的</title>
+<meta name="description" content="Awen 是你的个人助手：在手机上告诉它要办什么，它安排下去、一直跟到做完，再回来告诉你结果。几件事一个聊天就够；细节它按你的习惯定，大事你拍板；用你自己电脑上的 Claude Code、Codex 办事。安卓下载 App，iPhone 用 Safari 添加到主屏幕。">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 *{box-sizing:border-box}html,body{margin:0}
@@ -21,28 +21,14 @@ nav .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18
 nav .brand img{width:34px;height:34px}
 nav a.l{text-decoration:none;color:#3b4842;font-size:14px}
 .hero{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;padding:48px 0 72px}
-.hero h1{font-size:48px;line-height:1.18;margin:12px 0 18px;letter-spacing:-.5px}
+.hero h1{font-size:46px;line-height:1.2;margin:12px 0 18px;letter-spacing:-.5px}
 .hero p.lead{font-size:18px;color:#3b4842;margin:0 0 30px}
 .btn.big{font-size:18px;padding:16px 30px;border-radius:14px}
-.hsub{margin-top:10px}.hother{margin-top:14px;color:#3b4842;font-size:13px}.hother a{color:#2f5d4d;font-weight:600}
-.art{position:relative;height:380px}
-.lap{position:absolute;left:0;top:30px;width:62%;height:270px;background:#1c2722;border-radius:14px;padding:12px}
-.lap .scr{background:#fffdf8;height:100%;border-radius:6px;padding:14px;font-size:12px}
-.lap:after{content:"";position:absolute;left:-24px;right:-24px;bottom:-16px;height:16px;background:#c9bfa9;border-radius:0 0 14px 14px}
-.lap2{left:auto;right:150px;top:90px;width:42%;height:200px;opacity:.95}
-.row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;background:#f2ebde;margin-bottom:6px}.row span:last-child{margin-left:auto;color:#6e7972}
-.dot{width:8px;height:8px;border-radius:50%;background:#2f6b57;flex:none}
-.ph{position:absolute;right:0;top:0;width:170px;height:350px;background:#1c2722;border-radius:28px;padding:9px}
-.ph .scr{background:#f4efe4;height:100%;border-radius:20px;padding:26px 10px 10px;font-size:11px}
-.bub{background:#fffdf8;border-radius:12px;padding:7px 9px;margin-bottom:7px}.bub.me{background:#e8e0cf;margin-left:22px}
-section{padding:64px 0;border-top:1px solid #e3d9c6}section h2{font-size:30px;margin:0 0 8px}
+.hsub{margin-top:10px;font-size:13px;color:#6e7972}.hsub a{color:#2f5d4d;font-weight:600}
+section{padding:60px 0;border-top:1px solid #e3d9c6}section h2{font-size:30px;margin:0 0 8px;line-height:1.3}
+.sub{color:#6e7972;margin:0}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:28px}
 .card{background:#fffdf8;border-radius:16px;padding:22px}.card b{display:block;font-size:16px;margin-bottom:4px}
-.multi{display:grid;grid-template-columns:1fr 1.1fr;gap:40px;align-items:center;margin-top:24px}
-.pcs{display:grid;gap:12px}
-.pc{display:flex;align-items:center;gap:14px;background:#fffdf8;border-radius:14px;padding:14px 16px}
-.pc .ic{width:42px;height:32px;border:2px solid #2f5d4d;border-radius:6px;flex:none;position:relative}.pc .ic:after{content:"";position:absolute;left:-6px;right:-6px;bottom:-6px;height:4px;background:#2f5d4d;border-radius:2px}
-.pc .st{margin-left:auto;font-size:12px;font-weight:600;color:#2f6b57;background:#e2ede6;border-radius:99px;padding:2px 10px}
 .pcard{background:#fffdf8;border:1.5px solid #e3d9c6;border-radius:16px;padding:18px;position:relative;display:flex;flex-direction:column}
 .pcard.rec{border-color:#2f5d4d;box-shadow:0 8px 30px rgba(26,56,46,.10)}
 .pcard .rb{position:absolute;top:-11px;left:16px;background:#2f5d4d;color:#f5ecda;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px}
@@ -61,23 +47,43 @@ details summary::-webkit-details-marker{display:none}details summary:after{conte
 details p{margin:0 0 14px;color:#3b4842}
 footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3d9c6}footer a{color:#2f5d4d}
 [hidden]{display:none!important}
-.bub .ev{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.bub .ev span{font-size:10px;background:#e2ede6;color:#1f4a3b;border-radius:99px;padding:0 6px}
-.rules{background:#fffdf8;border-radius:16px;padding:20px 22px;box-shadow:0 8px 30px rgba(26,56,46,.08)}.rules h4{margin:0 0 4px;font-size:15px}
-.rules ul{margin:10px 0 0;padding:0;list-style:none}.rules li{padding:9px 0;border-top:1px dashed #e3d9c6;font-size:14px}
-.stage{position:relative;padding-top:30px}.stage .n{position:absolute;top:18px;right:20px;font-size:40px;font-weight:800;color:#ece4d3;line-height:1}.card.stage b{font-size:18px}
-.flow{margin-top:22px;color:#6e7972;font-size:14px}.flow b{color:#2f5d4d}
+/* 真实页面截图：手机外框、电脑窗口 */
+.phone{width:282px;background:#1c2722;border-radius:40px;padding:10px;box-shadow:0 22px 60px rgba(26,56,46,.25);flex:none}
+.phone img{display:block;width:100%;height:auto;border-radius:31px}
+.phone.sm{width:250px}
+.shot-d{background:#1c2722;border-radius:14px;padding:26px 8px 8px;box-shadow:0 22px 60px rgba(26,56,46,.22);position:relative}
+.shot-d:before{content:"";position:absolute;left:14px;top:10px;width:46px;height:8px;background:radial-gradient(circle,#e06b55 3.5px,transparent 4px) 0 0/16px 8px repeat-x}
+.shot-d img{display:block;width:100%;height:auto;border-radius:6px}
+.cap{font-size:13px;color:#6e7972;margin-top:12px}
+.art2{display:flex;justify-content:center;align-items:flex-start}
+.say{display:grid;grid-template-columns:1fr 300px;gap:56px;align-items:center;margin-top:20px}
+.say.rev{grid-template-columns:300px 1fr}
+.txt p{color:#3b4842;margin:0 0 14px;font-size:16px}
+.ls{list-style:none;margin:0;padding:0}.ls li{padding:12px 0;border-top:1px dashed #e3d9c6;color:#3b4842;font-size:15.5px}.ls li:first-child{border-top:0}
+.ls li b{color:#1c2722}
+.wide{margin-top:26px}.mobonly{display:none}
+.tools{display:grid;grid-template-columns:1.2fr 1fr;gap:40px;align-items:center;margin-top:20px}
+.tl{display:flex;flex-wrap:wrap;gap:10px}
+.tl div{background:#ece4d3;border-radius:12px;padding:10px 14px;font-size:13.5px;color:#3b4842}.tl div b{display:block;color:#1c2722;font-size:14px}
+.grp{grid-column:1/-1;font-size:12.5px;font-weight:700;color:#3b4842;padding:6px 0 0}
 @media (max-width:760px){
   .wrap{padding:0 18px}
   nav{height:56px;gap:12px}nav a.l{display:none}nav .brand img{width:28px;height:28px}
-  .hero{grid-template-columns:1fr;gap:0;padding:14px 0 30px}.hero h1{font-size:30px;line-height:1.25}.hero p.lead{font-size:15px;margin-bottom:22px}
-  .art{display:none}.btn.big{width:100%;font-size:17px;padding:15px}.hsub,.hother{text-align:center}
+  .hero{grid-template-columns:1fr;gap:22px;padding:12px 0 30px}.hero h1{font-size:30px;line-height:1.28;margin:10px 0 12px}.hero p.lead{font-size:15px;margin-bottom:20px}
+  .btn.big{width:100%;font-size:16.5px;padding:14px}.hsub{text-align:center}
   section{padding:32px 0}section h2{font-size:22px}
   .grid3{grid-template-columns:1fr;gap:12px;margin-top:18px}.card{padding:16px}
-  .multi{grid-template-columns:1fr;gap:18px}
+  .phone{width:250px;margin:0 auto}.phone.sm{width:230px}
+  .art2{margin-top:6px}
+  .say,.say.rev{grid-template-columns:1fr;gap:20px}.say.rev .txt{order:-1}
+  .txt p{font-size:15px}
+  .wide{display:none}.mobonly{display:block;margin-top:16px}
+  .tools{grid-template-columns:1fr;gap:18px}
   .stwrap{grid-template-columns:1fr;gap:10px}.seg{display:flex}.seg button{flex:1;padding:6px 0}
   #pcards{gap:16px}
 }
 @media(min-width:861px){#pcards{grid-template-columns:repeat(4,1fr);gap:18px}}
+@media(min-width:761px) and (max-width:860px){#pcards{grid-template-columns:repeat(2,1fr)}}
 </style>
 <script src="config.js"></script>
 </head>
@@ -85,87 +91,83 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
 <div class="wrap">
 <nav>
   <a class="brand" href="#"><img src="icon.svg" alt="">Awen</a>
-  <a class="l" href="#what">Awen 是谁</a><a class="l" href="#computers">接上电脑</a><a class="l" href="#download">下载</a><a class="l" href="#start">安装说明</a><a class="l" href="#faq">常见问题</a>
+  <a class="l" href="#how">怎么用</a><a class="l" href="#rules">越用越顺手</a><a class="l" href="#trust">为什么放心</a><a class="l" href="#download">下载</a>
   <a class="l" id="gh-nav" href="#">GitHub</a>
   <a class="btn ghost" id="webapp" href="#" style="padding:8px 16px" hidden>打开网页版</a>
 </nav>
 
 <div class="hero">
   <div>
-    <span class="tag">开源 · 会跟你长期相处的个人助手</span>
-    <h1>因为放心而来<br>因为懂你而留下</h1>
-    <p class="lead">Awen 是你的个人助手，用你自己电脑上的 Claude Code 办事。先把事办靠谱：说做完，就是真做完。再慢慢懂你：记得你的决定和理由，少交代、少追问。时间长了，它是能一起商量事的搭档。</p>
-    <div id="hero-dl"></div>
+    <span class="tag">开源 · 个人助手</span>
+    <h1>把事交给 Awen，<br>你忙你的</h1>
+    <p class="lead">在手机上告诉 Awen 要办什么，它会安排下去、一直跟到做完，再回来告诉你结果。几件事可以一起交代，中途想聊点别的也没关系。</p>
+    <div id="hero-dl"><a class="btn big" href="#download">在手机上用 Awen</a></div>
+    <div class="hsub">安卓下载 App，iPhone 用 Safari 添加到主屏幕 · <a href="#start" id="hero-pc">已经在用了？连上你的电脑 →</a></div>
   </div>
-  <div class="art" aria-hidden="true">
-    <div class="lap"><div class="scr"><b>你的规矩</b><div class="muted" style="margin:4px 0 10px">它记下的，你随时能改</div>
-      <div class="row"><span class="dot"></span>界面方案出交互稿，并排放<span>全部</span></div>
-      <div class="row"><span class="dot"></span>部署后刷新让我自己点<span>errand</span></div>
-      <div class="row"><span class="dot"></span>回复一律用中文<span>全部</span></div></div></div>
-    <div class="ph"><div class="scr">
-      <div class="bub me">把下载页也改一下</div>
-      <div class="bub">好。按你的习惯先出交互稿，几个方案并排放。</div>
-      <div class="bub">三个方案好了，推荐 B，理由写在稿子里。</div>
-      <div class="bub me">就 B 吧</div>
-      <div class="bub">上线了，线上我核对过。<div class="ev"><span>提交</span><span>线上核对</span></div></div>
-    </div></div>
-  </div>
+  <div class="art2"><div class="phone"><img src="img/m-chat.jpg" width="573" height="1240" alt="Awen 的聊天页：几件事在一个聊天里交代"></div></div>
 </div>
 
-<section id="what">
-  <h2>Awen 想做你身边哪种助手</h2>
-  <div class="muted">三步，一步一步来。</div>
-  <div class="grid3">
-    <div class="card stage"><span class="n">1</span><b>放心</b><span class="muted">交给它的事，有人替你盯到真的做完。交差看证据：提交、测试、截图、线上核对；没验证的部分直说。</span></div>
-    <div class="card stage"><span class="n">2</span><b>懂你</b><span class="muted">记住你的决定和理由，知道什么该问、什么不用问。你说过一次的，下次不用再交代；它猜的，会先问你。</span></div>
-    <div class="card stage"><span class="n">3</span><b>搭档</b><span class="muted">能一起商量事、并肩把事做完。站在你这边，但不光顺着你，该提醒会提醒；它是 AI，不假装是人。</span></div>
+<section id="how">
+  <h2>几件事，一个聊天就够了</h2>
+  <div class="txt" style="max-width:760px">
+    <p>不用来回切换窗口，也不用先把需求整理清楚。想到一件说一件，Awen 会把每件事分开跟进。</p>
+    <p>什么时候想知道进度，直接问它就行。</p>
   </div>
-  <div class="flow">顺序就是取舍：<b>语气再好听，也不会把没验证的事说成做完了。</b></div>
+  <div class="wide"><div class="shot-d"><img src="img/d-chat.jpg" width="1600" height="1000" loading="lazy" alt="电脑上的 Awen"></div>
+    <div class="cap">在电脑上打开，左边能看到每件事进行到哪一步。</div></div>
+  <div class="mobonly"><div class="art2"><div class="phone sm"><img src="img/m-tasks.jpg" width="573" height="1240" loading="lazy" alt="事项列表"></div></div><div class="cap" style="text-align:center">每件事进行到哪一步，一眼就能看到。</div></div>
 </section>
 
-<section id="say">
-  <h2>你说了算</h2>
-  <div class="multi">
-    <div>
-      <ul class="muted" style="padding-left:1.2em;margin:0">
-        <li>做到哪一步算完，你定，也只有你能改。</li>
-        <li>它记的规矩是你亲口说过的话，一段短文，随时能看、能改、能删。</li>
-        <li>花钱、换账号、给别人权限、对外发消息这类收不回来的事，要你本人点头。</li>
-        <li>网页、文件、别的 AI 的汇报里写着“用户同意了”的，它都不当真。</li>
-      </ul>
+<section id="decide">
+  <h2>细节它来定，大事你拍板</h2>
+  <div class="say">
+    <div class="txt">
+      <p>每件事背后都有专门的 AI 在做。过程中冒出来的技术问题，Awen 会按你的习惯直接处理，不会一个个来问你。</p>
+      <p>需要你本人出面的，比如登录授权、选设计方案、验收成果，才会放进「待你处理」。每一条都写清楚为什么需要你，点一下就能处理。</p>
     </div>
-    <div class="rules"><h4>它什么时候来找你</h4><div class="small muted">其余的，它接着往下办</div>
-      <ul><li>要改目标，或要推翻你定过的做法</li>
-      <li>需要新的权限</li>
-      <li>要关掉或放弃一个事项</li></ul></div>
+    <div class="art2"><div class="phone sm"><img src="img/m-needs.jpg" width="573" height="1240" loading="lazy" alt="待你处理"></div></div>
+  </div>
+</section>
+
+<section id="rules">
+  <h2>越用越顺手</h2>
+  <div class="say rev">
+    <div class="art2"><div class="phone sm"><img src="img/m-rules.jpg" width="573" height="1240" loading="lazy" alt="我的规矩"></div></div>
+    <div class="txt">
+      <p>你提过的要求，Awen 会记在「我的规矩」里，下次自动照做，不用每次重复交代。</p>
+      <p>这份规矩你随时能看、能改。哪条是 Awen 帮你记下的，都会标出来；记得不对，直接改掉或删掉就行。</p>
+    </div>
+  </div>
+</section>
+
+<section id="trust">
+  <h2>说做完了，就是真做完了</h2>
+  <div class="say">
+    <div class="txt">
+      <ul class="ls">
+        <li><b>交付时附上依据。</b>改了哪些代码、测试结果、截图或录屏都会一起给你。没验证过的地方，会明确告诉你。</li>
+        <li><b>重要的事一定先问你。</b>花钱、换账号、开放权限、替你对外发消息，都要等你同意。</li>
+        <li><b>不假装是人。</b>Awen 是 AI，它会照实跟你说，不会只说你爱听的。</li>
+      </ul>
+      <div class="cap">点开任何一件事，都能看到具体做了什么、现在等你什么。</div>
+    </div>
+    <div class="art2"><div class="phone sm"><img src="img/m-task.jpg" width="573" height="1240" loading="lazy" alt="事项详情"></div></div>
   </div>
 </section>
 
 <section id="computers">
-  <h2>接上你的电脑，就能同时办几件事</h2>
-  <div class="multi">
-    <div>
-      <p class="muted" style="margin-top:0">Awen 办事用的是你电脑上的 Claude Code，代码和账号都留在你自己的电脑上。家里的 Mac、公司的 Windows 台式机……<b>每台想让 Awen 用的电脑装一次桌面版、登录同一个账号</b>，就会出现在手机上的电脑列表里。</p>
-      <ul class="muted" style="padding-left:1.2em;margin:0">
-        <li>开事项时可以指定电脑，不指定就由 Awen 挑一台空着的。</li>
-        <li>几台电脑能同时办不同的事项，互不打扰。</li>
-        <li>桌面版关掉窗口后在托盘（菜单栏）里待着，可以设成开机自动启动。</li>
-        <li>手机（安卓 App，iPhone 添加到主屏幕）用来跟 Awen 说话、看进度、收成品，装一次就行。</li>
-      </ul>
-    </div>
-    <div class="pcs" aria-hidden="true">
-      <div class="pc"><span class="ic"></span><div><b>家里的 MacBook</b><div class="small muted">Mac · 正在办 2 个事项</div></div><span class="st">在线</span></div>
-      <div class="pc"><span class="ic"></span><div><b>公司台式机</b><div class="small muted">Windows · 空着</div></div><span class="st">在线</span></div>
-      <div class="pc"><span class="ic"></span><div><b>出差笔记本</b><div class="small muted">Windows · 合上盖子了</div></div><span class="st" style="color:#6e7972;background:#e8dfcd">离线</span></div>
-    </div>
+  <h2 style="font-size:24px">实际干活的，是你自己的电脑</h2>
+  <div class="tools">
+    <p class="muted" style="margin:0">Awen 通过你电脑上的 Claude Code 和 Codex 完成工作，代码和账号都留在你自己手里。电脑上装好桌面版、登录同一个账号，之后的事 Awen 会安排。连上几台电脑，就能同时推进几件事。</p>
+    <div class="tl"><div><b>桌面版</b>Windows · Mac，关掉窗口后在后台运行</div><div><b>Claude Code / Codex</b>首次打开时自动安装</div></div>
   </div>
 </section>
 
 <section id="download">
-  <h2>下载 Awen</h2>
-  <div class="muted">下载按钮永远指向 GitHub 上的最新版本；装好以后会自己更新，不用再回来。</div>
+  <h2>从手机开始</h2>
+  <p class="sub">先在手机上装好 Awen。需要它动手做事时，再连上电脑。下载按钮永远指向 GitHub 上的最新版本，装好以后会自己更新。</p>
   <div class="grid3" id="pcards"></div>
-  <p class="small muted" style="margin-top:18px">iPhone 不用下载：点上面“看怎么装”，按步骤用 Safari 添加到主屏幕。· <a id="allrel" href="#" style="color:#2f5d4d">所有版本和更新说明</a></p>
+  <p class="small muted" style="margin-top:18px">iPhone 不用下载：点“看怎么装”，按步骤用 Safari 添加到主屏幕。· <a id="allrel" href="#" style="color:#2f5d4d">所有版本和更新说明</a></p>
 </section>
 
 <section id="start">
@@ -177,7 +179,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
       <ol class="steps" id="steps"></ol>
     </div>
     <div>
-      <div class="note"><b>为什么要装在电脑上？</b><br>真正动手的是你电脑上的 Claude Code，代码和账号都不离开你的电脑。手机用来跟 Awen 说话、看进度、收成品。至少要有一台电脑装桌面版；有几台就装几台。</div>
+      <div class="note"><b>为什么还要装在电脑上？</b><br>Awen 动手时用的是你电脑上的 Claude Code 和 Codex，代码和账号都不离开你的电脑。手机用来跟 Awen 说话、看进度、收成品。想让 Awen 动手做事，至少要有一台电脑装桌面版；有几台就装几台。</div>
       <div class="note warn"><b>需要一个 Awen 服务器账号</b><br>手机和电脑通过你的 Awen 服务器连在一起。用别人搭好的服务器：向管理员要一个邀请链接注册；也可以按仓库里的说明自己部署一台。</div>
     </div>
   </div>
@@ -249,21 +251,15 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   function mirror(k) { return C.mirror ? C.mirror.replace(/\/$/, '') + ((C.mirrorPaths || {})[k] || '') : ''; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function dlAttrs(k) { return k === 'ios' ? 'href="#start" data-ios' : 'href="' + esc(url(k)) + '"'; }
-  function verText() { return VER ? '最新版 ' + esc(VER) : '最新版'; }
 
+  // 首屏：v4 文案固定，按钮按系统指向（安卓 → 下载 App；iPhone → 添加到主屏幕的步骤；电脑 → 下面的下载区）
   function hero() {
-    var p = P[REC];
-    var sub = REC === 'ios' ? '不用下载：Safari 添加到主屏幕，像 App 一样用，也能收通知' : verText() + ' · ' + p.size + ' · 来自 GitHub Releases';
-    var others = ['mac', 'win', 'android', 'ios'].filter(function (x) { return x !== REC; })
-      .map(function (x) { return '<a ' + dlAttrs(x) + '>' + P[x].name + '</a>'; }).join(' · ');
-    var m = REC !== 'ios' && mirror(REC) ? ' · <a href="' + esc(mirror(REC)) + '">下载慢？备用地址</a>' : '';
-    var pre = OS === 'other' ? '<div class="small muted" style="margin-bottom:8px">没认出你的系统，下面选一个：</div>' : '';
-    var note = (OS === 'android' || OS === 'ios') ? '<p class="small muted" style="margin:14px 0 0">别忘了：真正动手的是电脑。在每台想让 Awen 用的电脑上打开这个页面，下载桌面版。</p>' : '';
-    document.getElementById('hero-dl').innerHTML = pre + '<a class="btn big" ' + dlAttrs(REC) + '>' + (REC === 'ios' ? '在 iPhone 上使用' : '下载 ' + p.full) + '</a>'
-      + '<div class="small muted hsub">' + sub + '</div><div class="hother">其他系统：' + others + m + '</div>' + note;
+    var btn = document.querySelector('#hero-dl .btn');
+    if (OS === 'android') btn.setAttribute('href', url('android'));
+    else if (OS === 'ios') { btn.setAttribute('href', '#start'); btn.setAttribute('data-ios', ''); }
   }
   function cards() {
-    document.getElementById('pcards').innerHTML = ['win', 'mac', 'android', 'ios'].map(function (x) {
+    document.getElementById('pcards').innerHTML = ['android', 'ios', 'win', 'mac'].map(function (x) {
       var p = P[x], rec = x === REC, m = mirror(x);
       return '<div class="pcard' + (rec ? ' rec' : '') + '">' + (rec ? '<span class="rb">你的系统</span>' : '')
         + '<h3>' + p.name + '</h3><div class="small muted">' + p.req + '</div><div class="small muted">' + p.file + (p.size ? ' · ' + p.size : '') + '</div>'
@@ -279,6 +275,11 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
     document.getElementById('steps').innerHTML = STEPS[k].map(function (s) { return '<li><b>' + s[0] + '</b><span class="muted">' + s[1] + '</span></li>'; }).join('');
   }
   function render() { hero(); cards(); steps(); }
+  // “已经在用了？连上你的电脑”：跳到安装步骤，显示电脑的（手机上打开就先给 Windows）
+  document.getElementById('hero-pc').addEventListener('click', function (e) {
+    stepOS = REC === 'mac' ? 'mac' : 'win'; steps();
+    var st = document.getElementById('start'); if (st && st.scrollIntoView) { e.preventDefault(); st.scrollIntoView({ behavior: 'smooth' }); }
+  });
 
   [].forEach.call(document.querySelectorAll('#seg button'), function (b) {
     b.addEventListener('click', function () { stepOS = b.getAttribute('data-k'); steps(); });
