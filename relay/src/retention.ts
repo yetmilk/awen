@@ -2,7 +2,10 @@
 // - 成品图片 / 视频、交互稿：所在事项关闭满 N 天（默认 30）就删（事项一直开着的另有 180 天上限，见 deliver.ts / artifacts.ts）；
 // - 用户上传的附件：上传满 N 天、而且最近 N 天里没有事项（还开着的，或者 N 天内才关闭的）提到它，才删；
 // - 删之前查引用：还开着的事项（附件还包括 N 天内关闭的）的聊天记录、工人会话记录和事项本身里提到了它的 id / 路径，就不删；
-// - 很久没动的会话（默认 14 天，不属于还开着的事项、不在跑）：历史 events/<id>.jsonl 压缩成 .jsonl.gz，打开时照样读得回来；
+// - 很久没动的会话（默认 3 天，不属于还开着的事项、不在跑）：历史 events/<id>.jsonl 压缩成 .jsonl.gz，打开时照样读得回来；
+// - 事项关闭满 N 天（默认 90）、会话也 N 天没动的：删掉会话历史 events/<id>.jsonl(.gz)（会话本身留在 sessions.json，打开是空历史）；
+//   只删属于已关闭事项的执行 / 负责 AI 会话（或用户收起了满 N 天、不属于任何事项的会话），总管会话、在跑 / 排队的、
+//   还开着或 N 天内才关闭的事项用到的、还在别的事项（没满 N 天的）里被提到 id 的，都不删；
 // - dry-run（RETENTION_DRY_RUN=1）：只在日志里列出要删 / 要压缩的，不动文件。
 // 每次的结果写日志（[retention] 开头，进 journald），最近一次的明细存 data/retention-last.json。
 // 以后换对象存储（R2 等）：新存储实现 RetentionSource（列出到期的、删一件）接上就行，查引用和调度不用改。
@@ -25,6 +28,8 @@ export interface RetentionConfig {
   keepAfterCloseMs: number;
   /** RETENTION_ARCHIVE_DAYS：会话多少天没动就压缩历史，默认 14；0 = 不压缩 */
   archiveAfterMs: number;
+  /** RETENTION_PURGE_DAYS：事项关闭满多少天（会话也这么久没动）删会话历史，默认 90；0 = 不删 */
+  purgeAfterMs: number;
   /** RETENTION_INTERVAL_HOURS：多久跑一次，默认 24 */
   intervalMs: number;
   /** RETENTION_START_DELAY_SEC：启动后等多久跑第一次（不和启动、部署健康检查抢资源），默认 60 */
@@ -49,7 +54,8 @@ export function retentionConfig(env: NodeJS.ProcessEnv = process.env): Retention
     enabled: envBool(env, 'RETENTION_ENABLED', true),
     dryRun: envBool(env, 'RETENTION_DRY_RUN', false),
     keepAfterCloseMs: envNum(env, 'RETENTION_KEEP_DAYS', 30) * DAY,
-    archiveAfterMs: envNum(env, 'RETENTION_ARCHIVE_DAYS', 14) * DAY,
+    archiveAfterMs: envNum(env, 'RETENTION_ARCHIVE_DAYS', 3) * DAY,
+    purgeAfterMs: envNum(env, 'RETENTION_PURGE_DAYS', 90) * DAY,
     intervalMs: Math.max(60_000, envNum(env, 'RETENTION_INTERVAL_HOURS', 24) * 3600_000),
     startDelayMs: envNum(env, 'RETENTION_START_DELAY_SEC', 60) * 1000,
     logMax: 200,
@@ -96,6 +102,8 @@ export interface RetentionDeps {
     all(): Iterable<SessionMeta>;
     eventsText(id: string): string;
     archiveEvents(id: string, dryRun?: boolean): { before: number; after: number } | null;
+    /** 删会话历史，返回删掉的字节数；没有历史 null（没接上就不做这一步） */
+    purgeEvents?(id: string, dryRun?: boolean): number | null;
   };
   sources: RetentionSource[];
   /** relay 认为会话在跑 / 正要开始（这种不压缩） */
@@ -111,6 +119,10 @@ export interface RetentionReport {
   /** 到期了但还被引用、没删的 */
   kept: { kind: string; acc: string; id: string; label: string; by: string }[];
   archived: { id: string; title: string; before: number; after: number }[];
+  /** 删掉的会话历史（事项关闭满 purgeAfter 天） */
+  purged: { id: string; title: string; taskId: string; closedAt: number; bytes: number }[];
+  /** 到期了但还在别的事项里被提到、没删的会话历史 */
+  purgeKept: { id: string; title: string; by: string }[];
   orphans: { kind: string; files: string[] }[];
   freedBytes: number;
   errors: string[];
@@ -131,7 +143,7 @@ const jsonForm = (s: string) => JSON.stringify(s).slice(1, -1);
 export async function runRetention(deps: RetentionDeps, cfg: RetentionConfig, now = Date.now()): Promise<RetentionReport> {
   const t0 = Date.now();
   const log = deps.log ?? ((l: string) => console.log(l));
-  const report: RetentionReport = { at: now, dryRun: cfg.dryRun, ms: 0, deleted: [], kept: [], archived: [], orphans: [], freedBytes: 0, errors: [] };
+  const report: RetentionReport = { at: now, dryRun: cfg.dryRun, ms: 0, deleted: [], kept: [], archived: [], purged: [], purgeKept: [], orphans: [], freedBytes: 0, errors: [] };
   const tag = cfg.dryRun ? '[retention][dry-run]' : '[retention]';
 
   // 事项：账号 → 列表；会话 → 所在事项
@@ -217,20 +229,85 @@ export async function runRetention(deps: RetentionDeps, cfg: RetentionConfig, no
     } catch {}
   }
 
-  // 4. 压缩很久没动的会话历史
-  if (cfg.archiveAfterMs > 0) {
-    const openSessions = new Set<string>();
-    for (const list of taskLists.values())
-      for (const t of list) {
-        if (t.status === 'closed') continue;
-        for (const sid of t.sessionIds ?? []) openSessions.add(sid);
-        if (t.leadId) openSessions.add(t.leadId);
+  // 会话 → 用到它的事项
+  const openSessions = new Set<string>();
+  const tasksOf = new Map<string, { acc: string; t: TaskInfo }[]>();
+  for (const [acc, list] of taskLists)
+    for (const t of list) {
+      for (const sid of new Set([...(t.sessionIds ?? []), ...(t.leadId ? [t.leadId] : [])])) {
+        if (t.status !== 'closed') openSessions.add(sid);
+        const arr = tasksOf.get(sid) ?? [];
+        arr.push({ acc, t });
+        tasksOf.set(sid, arr);
       }
+    }
+  const idle = (s: SessionMeta) => !(s.state === 'running' || s.queued?.length || s.autoResume || openSessions.has(s.id) || deps.busy?.(s));
+
+  // 4. 删事项关闭满 purgeAfter 天的会话历史（先于压缩：要删的就不用再压缩）
+  const purgedIds = new Set<string>();
+  if (cfg.purgeAfterMs > 0 && deps.sessions.purgeEvents) {
+    const cut = now - cfg.purgeAfterMs;
+    type Cand = { s: SessionMeta; taskId: string; closedAt: number };
+    const cands: Cand[] = [];
     for (const s of deps.sessions.all()) {
+      if (s.type === 'supervisor') continue;
+      if ((s.updatedAt ?? 0) > cut || (s.finishedAt ?? 0) > cut) continue;
+      if (!idle(s)) continue;
+      const owners = [...(tasksOf.get(s.id) ?? [])];
+      if (s.type === 'lead' && s.taskId && !owners.some((o) => o.t.id === s.taskId)) {
+        const t = taskLists.get(s.accountId ?? '')?.find((x) => x.id === s.taskId);
+        if (!t) continue; // 事项不在了：不知道关了多久，留着
+        owners.push({ acc: s.accountId ?? '', t });
+      }
+      let closed = 0;
+      if (owners.length) {
+        // 用到它的事项都得关闭满期限
+        if (owners.some((o) => o.t.status !== 'closed' || (o.t.closedAt ?? o.t.updatedAt ?? now) > cut)) continue;
+        closed = Math.max(...owners.map((o) => o.t.closedAt ?? o.t.updatedAt));
+      } else {
+        // 不属于任何事项：只有用户收起（archivedAt）满期限的才删
+        const at = s.archivedAt;
+        if (!at || at > cut || s.type === 'lead') continue;
+        closed = at;
+      }
+      cands.push({ s, taskId: owners[0]?.t.id ?? '', closedAt: closed });
+    }
+    // 引用检查：没满期限的事项（还开着的、关闭不到 purgeAfter 天的）里提到了会话 id 就留着
+    const refs = new Map<string, string>();
+    if (cands.length)
+      for (const list of taskLists.values())
+        for (const t of list) {
+          if (t.status === 'closed' && (t.closedAt ?? t.updatedAt) <= cut) continue;
+          const text = JSON.stringify(t);
+          for (const c of cands) if (!refs.has(c.s.id) && text.includes(c.s.id)) refs.set(c.s.id, `「${t.title}」${t.status === 'closed' ? '（关闭不久）' : '（还在办）'}`);
+        }
+    for (const c of cands) {
+      const by = refs.get(c.s.id);
+      const title = (c.s.title ?? '').slice(0, 60);
+      if (by) {
+        report.purgeKept.push({ id: c.s.id, title, by });
+        continue;
+      }
+      try {
+        const bytes = deps.sessions.purgeEvents(c.s.id, cfg.dryRun);
+        if (bytes == null) continue;
+        purgedIds.add(c.s.id);
+        report.purged.push({ id: c.s.id, title, taskId: c.taskId, closedAt: c.closedAt, bytes });
+        report.freedBytes += bytes;
+      } catch (err) {
+        report.errors.push(`删除会话「${c.s.title}」的历史失败：${(err as Error).message}`);
+      }
+      await tick();
+    }
+  }
+
+  // 5. 压缩很久没动的会话历史
+  if (cfg.archiveAfterMs > 0) {
+    for (const s of deps.sessions.all()) {
+      if (purgedIds.has(s.id)) continue;
       if (now - (s.updatedAt ?? 0) <= cfg.archiveAfterMs) continue;
-      if (s.state === 'running' || s.queued?.length || s.autoResume || openSessions.has(s.id)) continue;
+      if (!idle(s)) continue;
       if (s.type === 'lead' && s.taskId && closedAt(s.accountId ?? '', s.taskId) === undefined) continue;
-      if (deps.busy?.(s)) continue;
       try {
         const r = deps.sessions.archiveEvents(s.id, cfg.dryRun);
         if (!r) continue;
@@ -243,7 +320,7 @@ export async function runRetention(deps: RetentionDeps, cfg: RetentionConfig, no
     }
   }
 
-  // 5. 日志
+  // 6. 日志
   report.ms = Date.now() - t0;
   let n = 0;
   for (const d of report.deleted) {
@@ -254,10 +331,13 @@ export async function runRetention(deps: RetentionDeps, cfg: RetentionConfig, no
   for (const o of report.orphans) log(`${tag} ${cfg.dryRun ? '会删' : '删了'} ${o.kind} 目录里没登记的文件 ${o.files.length} 个`);
   const arch = report.archived.reduce((a, x) => ({ before: a.before + x.before, after: a.after + x.after }), { before: 0, after: 0 });
   if (report.archived.length) log(`${tag} ${cfg.dryRun ? '会压缩' : '压缩了'} ${report.archived.length} 个会话的历史：${fmtBytes(arch.before)} → ${fmtBytes(arch.after)}`);
+  if (report.purged.length)
+    log(`${tag} ${cfg.dryRun ? '会删' : '删了'} ${report.purged.length} 个事项关闭满 ${Math.round(cfg.purgeAfterMs / DAY)} 天的会话历史，共 ${fmtBytes(report.purged.reduce((a, x) => a + x.bytes, 0))}`);
+  for (const k of report.purgeKept.slice(0, cfg.logMax)) log(`${tag} 会话历史到期但还被提到，没删：「${k.title}」← ${k.by}`);
   for (const e of report.errors) log(`${tag} 出错：${e}`);
   log(
     `${tag} 完成（${report.ms}ms）：${cfg.dryRun ? '会删' : '删了'} ${report.deleted.length} 件、${report.kept.length} 件到期但还在用、` +
-      `${report.archived.length} 个会话历史${cfg.dryRun ? '会' : '已'}压缩，${cfg.dryRun ? '能' : '共'}腾出 ${fmtBytes(report.freedBytes)}`,
+      `${report.archived.length} 个会话历史${cfg.dryRun ? '会' : '已'}压缩、${report.purged.length} 个${cfg.dryRun ? '会' : '已'}删除，${cfg.dryRun ? '能' : '共'}腾出 ${fmtBytes(report.freedBytes)}`,
   );
   try {
     const f = path.join(deps.dataDir, 'retention-last.json');

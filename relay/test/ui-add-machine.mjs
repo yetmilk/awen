@@ -1,4 +1,4 @@
-// 真浏览器检查（本机 Chrome，无头，390 宽，触摸事件真点）：设置 → 添加电脑（装桌面 App + 配对）。
+// 真浏览器检查（本机 Chrome，无头，390 宽，触摸事件真点）：设置 → 电脑 → 添加电脑（装桌面 App + 配对）。
 // - 下载按钮指向 /download/mac|win，点了有提示；“第一次打开被拦”说明能展开
 // - 电脑出码（假电脑调 /api/pair/start）→ 手机输入 6 位码 → 点“下一步”发出 /api/pair/info、显示电脑信息
 //   → 改名 → 点“确认添加”发出 /api/pair/confirm → 电脑取到令牌
@@ -145,7 +145,7 @@ try {
   chrome.kill();
   try { process.kill(-relay.pid, 'SIGKILL'); } catch {} // 整个进程组（npx 里面的 node 也杀掉）
   fs.rmSync(data, { recursive: true, force: true });
-  fs.rmSync(prof, { recursive: true, force: true });
+  fs.rmSync(prof, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(`\n${ok} 通过，${bad} 失败`);
 process.exit(bad ? 1 : 0);

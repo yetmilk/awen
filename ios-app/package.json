@@ -1,0 +1,17 @@
+{
+  "name": "awen-ios",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Awen iOS shell (Capacitor) loading the remote Awen web UI",
+  "scripts": {
+    "sync": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0"
+  }
+}

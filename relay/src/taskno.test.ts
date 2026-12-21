@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { TaskInfo } from '../../shared/protocol';
 import { TaskStore, parseTaskNo } from './tasks';
-import { searchClosed } from './closedtasks';
 import { taskLine } from './secretary';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'taskno-'));
@@ -77,17 +76,28 @@ test('find：按 id 或编号找；不是这个账号的找不到', () => {
   assert.equal(ts.find('other', '2'), undefined);
 });
 
-test('searchClosed：查编号只列那个事项（不限时间），没有这个编号就照关键词查', () => {
-  const now = 1000 * 86400_000;
-  const list = [old('A', 1, { no: 7, title: '很久以前的登录', status: 'closed', closedAt: 1 }), old('B', 2, { no: 8, title: '登录 2025', status: 'closed', closedAt: now - 1 })];
-  assert.deepEqual(searchClosed(list, { now, query: '#7' }).map((x) => [x.id, x.no]), [['A', 7]]);
-  // 编号是自己（排除了）：当普通查询，单个数字不算关键词，列最近关闭的
-  assert.deepEqual(searchClosed(list, { now, query: '7', exclude: 'A' }).map((x) => x.id), ['B']);
-  assert.deepEqual(searchClosed(list, { now, query: '2025' }).map((x) => x.id), ['B']);
-});
-
-test('秘书输入里事项那一行带编号', () => {
+test('Awen 输入里事项那一行带编号', () => {
   const line = taskLine(old('t1', 1, { no: 12, title: '短信登录' }), 'n', 'Asia/Taipei', 0);
   assert.match(line, /^- \[task:t1\]（编号 12） /);
   assert.doesNotMatch(taskLine(old('t2', 1), 'n', 'Asia/Taipei', 0), /编号/);
+});
+
+test('旧事项的单独指定与运行记录分开，清理旧等待不改排序或固定型号', () => {
+  const dir = tmp();
+  const ts = new TaskStore(dir);
+  fs.writeFileSync(path.join(dir, 'tasks', 'acc.json'), JSON.stringify([
+    old('manual', 1, { leadModel: 'gpt-6.2' }),
+    old('automatic', 2, { takeoverModel: 'gpt-6.2' }),
+    old('follow', 3, { fixedModel: false, leadModel: 'sonnet' }),
+    old('fixed', 4, { fixedModel: true, leadModel: 'sonnet' }),
+  ]));
+  assert.equal(ts.get('acc', 'manual')?.fixedModel, true);
+  assert.equal(ts.get('acc', 'automatic')?.fixedModel, undefined);
+  assert.equal(ts.get('acc', 'follow')?.leadModel, undefined);
+  assert.ok(ts.resetLeadWaits('acc'));
+  const reload = new TaskStore(dir);
+  assert.equal(reload.get('acc', 'automatic')?.takeoverModel, undefined);
+  assert.equal(reload.get('acc', 'automatic')?.updatedAt, 2);
+  assert.equal(reload.get('acc', 'manual')?.leadModel, 'gpt-6.2');
+  assert.equal(reload.get('acc', 'fixed')?.leadModel, 'sonnet');
 });

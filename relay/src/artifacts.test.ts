@@ -170,7 +170,7 @@ test('按这版实现：带看稿链接（raw）、这一版全部意见（之�
   assert.match(text, /^请按交互稿「记账首页」v2 实现/);
   assert.match(text, /共 2 版，我选的是 v2）：换成深色/);
   assert.match(text, new RegExp(`https://errand\\.example\\.com/api/artifact/${rec.id}/2\\?s=[\\w.-]+&raw=1`), '带对外看稿链接，原样页面');
-  assert.match(text, /交这一版的工人会话：w2，工作目录里的文件 out\/ledger\.html/);
+  assert.match(text, /交这一版的会话：w2，工作目录里的文件 out\/ledger\.html/);
   assert.match(text, /这一版的标注意见（2 条/);
   assert.match(text, /1\. 数字再大一点\n   位置：「¥265」这段文字（选择器 #total）/);
   assert.match(text, /2\. 加号放右下角\n   位置：「记一笔」按钮（选择器 #add）/);
@@ -190,4 +190,25 @@ test('按这版实现：带看稿链接（raw）、这一版全部意见（之�
   await assert.rejects(call(rec.id, { v: 7 }), /没有 v7/);
   const r4 = await call('nope-nope-nope', { v: 1 });
   assert.equal(r4.out.status, 404);
+});
+
+test('入口列表：按会话查到所属事项的全部稿，含归入事项之前交的；别的事项、别的账号的不给；单会话事项不叫它派工人', async () => {
+  const { handleArtifactApi } = await import('./artifacts');
+  const { Readable } = await import('node:stream');
+  const s = new ArtifactStore(tmp());
+  const early = s.add({ acc: 'u', sessionId: 'w1', title: '早稿', html: '1', now: 1 }).rec;
+  s.add({ acc: 'u', taskId: 't', sessionId: 'w1', title: '方案·手机', html: '2', now: 2 });
+  s.add({ acc: 'u', taskId: 't2', sessionId: 'w9', title: '别的事项', html: '3' });
+  s.add({ acc: 'v', sessionId: 'w1', title: '别人的', html: '4' });
+  const t = { id: 't', sessionIds: ['w1'], direct: true };
+  const taskOf = (q: { taskId?: string; sessionId?: string }) => (q.taskId === 't' || q.sessionId === 'w1' ? t : undefined);
+  const call = async (p: string, body?: unknown) => {
+    let out: any;
+    const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method: body ? 'POST' : 'GET', headers: {} }) as never;
+    await handleArtifactApi(req, {} as never, new URL(`http://x/api/artifacts${p}`), 'u', s, 'k', (_r, _s, b) => (out = b), '', taskOf);
+    return out;
+  };
+  for (const q of ['?session=w1', '?task=t']) assert.deepEqual((await call(q)).artifacts.map((a: any) => [a.title, a.taskId]), [['方案·手机', 't'], ['早稿', 't']], q);
+  assert.deepEqual((await call('?session=w9')).artifacts, [], '事项里的稿不会从不相干的会话漏出来');
+  assert.match((await call(`/${early.id}/implement`, { v: 1 })).text, /把这一版做进项目里。/);
 });

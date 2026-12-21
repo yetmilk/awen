@@ -5,6 +5,7 @@
 
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { withLongPaths } from './longpath';
 
 /** 把 shell 命令拆成若干条简单命令的参数列表（处理引号和反斜杠；遇到 ; & | 换行 括号 反引号 就断开） */
 export function splitShell(command: string): string[][] {
@@ -146,7 +147,7 @@ export function gitCommitResolver(cwd: string): RefResolver {
       const where = dir ? path.resolve(cwd, dir) : cwd;
       execFile(
         'git',
-        ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`],
+        withLongPaths(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]),
         { cwd: where, windowsHide: true, timeout: 5000 },
         (err) => resolve(!err),
       );

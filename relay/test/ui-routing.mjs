@@ -91,16 +91,12 @@ async function tap(sel, text) {
   await tapXY(r.x, r.y);
   return r;
 }
-// 分工表显示友好名（modelpick.js 的 mpName）：比较时把原始 ID 换成友好名
-const NAME = { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5', 'gpt-6.2': 'GPT-6.2', 'gpt-6.2-mini': 'GPT-6.2 Mini', 'gpt-image-2': 'GPT Image 2' };
-const chip = async (role) => { const t = await ev(`document.querySelector('[data-action=rt-pick][data-role=${role}] code')?.textContent`); return Object.keys(NAME).find((k) => NAME[k] === t) ?? t; };
-// 选型号面板（方案 C）：先在当前页找卡片，没有就换到 OpenAI 页，再没有就展开“更多型号”
-const cardIds = (sel = '.mpc-card') => ev(`[...document.querySelectorAll('dialog[open] ${sel}')].filter(b => !b.disabled).map(b => b.dataset.id).join('|')`);
+const chip = role => ev(`document.querySelector('button[data-role=${role}] code')?.textContent.replace(/^默认 · /,'')`);
+const cardIds = (sel = '.mpc-raw') => ev(`[...document.querySelectorAll('dialog[open] ${sel}')].filter(b => !b.disabled).map(b => b.dataset.id).join('|')`);
 const pick = async (role, id) => {
   await tap(`[data-action=rt-pick][data-role=${role}]`);
   const has = () => ev(`!!document.querySelector('dialog[open] [data-id="${id}"]')`);
   if (!(await has())) await tap('dialog[open] [data-tab=openai]');
-  if (!(await has())) await tap('dialog[open] [data-more]');
   await tap(`dialog[open] [data-id="${id}"]`); await sleep(500);
 };
 const closeSheet = () => ev(`(() => { const d = document.querySelector('dialog[open]'); d?.dispatchEvent(new Event('cancel', { cancelable: true })); return 1; })()`).then(() => sleep(400));
@@ -112,25 +108,22 @@ const waitFor = async (re, ms = 8000) => { for (let t = 0; t < ms; t += 250) { i
 
 try {
   // 1. 设置首页的入口
-  check(await waitFor(/按能力分工/), '设置首页有“按能力分工”一行');
-  check(/出厂默认（调研于 2026-12-12）/.test(await body()), '入口摘要写出厂默认和调研日期');
-  await tap('a.sg-row', '按能力分工');
-  check(await waitFor(/什么活交给谁/), '进入分工设置页');
+  await tap('a.sg-row', 'AI 模型');
+  check(await waitFor(/各类活默认模型/), '进入分工设置页');
   let t = await body();
   check(/当前来源：出厂默认/.test(t) && /依据 2026-12-12 的调研/.test(t), '来源框：出厂默认 + 调研日期');
   check(/会用你自己连上的模型联网查/.test(t), '首次进来有一句提示');
-  check(/写代码 \/ 修 bug/.test(t) && /美术 \/ 画图/.test(t) && /秘书（和你聊天）/.test(t), '分工表各行都在');
+  check(/写代码 \/ 修 bug/.test(t) && /美术 \/ 画图/.test(t) && /角色默认模型/.test(t) && /整理记忆/.test(t), '分工表各行都在');
   check(/Claude[\s\S]*ChatGPT \/ OpenAI/.test(t) && /MacBook Pro/.test(t) && /家里台式机/.test(t), '已连接的模型账号：两家、在哪台电脑');
   check(!/只连了/.test(t), '两家都有时没有“只连了一家”的提示');
-  check((await chip('code')) === 'claude-opus-5-5' && (await chip('art')) === 'gpt-image-2' && (await chip('light')) === 'claude-sonnet-5-5', '分工表显示友好名（出厂推荐按各电脑的列表现算）', [await chip('code'), await chip('art'), await chip('light')].join());
+  check((await chip('code')) === 'claude-opus-5-5' && (await chip('art')) === 'gpt-image-2' && (await chip('light')) === 'claude-haiku-5-5', '分工表显示原始编号（出厂推荐按各电脑的列表现算）', [await chip('code'), await chip('art'), await chip('light')].join());
   check(!/旗舰|Opus（|GPT（/.test(t), '没有加工过的名字');
   await tap('[data-action=rt-pick][data-role=code]');
   let pk = await sheetText();
   check(/Claude/.test(pk) && /OpenAI（Codex）/.test(pk) && !(await ev(`!!document.querySelector('dialog[open] input')`)), '选型号面板：按 Claude / OpenAI 分页，没有输入框', pk.slice(0, 400));
-  check((await cardIds()) === '|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5' && /Opus 5\.5[\s\S]*最强/.test(pk), 'Claude 页：出厂推荐 + 友好名卡片（带一句话说明）', await cardIds());
+  check((await cardIds()) === '|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5' && /claude-opus-5-5/.test(pk), 'Claude 页：出厂推荐 + 原始编号卡片（带一句话说明）', await cardIds());
   await tap('dialog[open] [data-tab=openai]');
   check((await cardIds()) === 'gpt-6.2|gpt-6.2-mini', 'OpenAI 页：只列能写代码的文字型号', await cardIds());
-  await tap('dialog[open] [data-more]');
   const raws = await ev(`[...document.querySelectorAll('dialog[open] .mpc-raw')].map(b => b.dataset.id + (b.disabled ? '-' : '+')).join('|')`);
   check(raws === 'gpt-6.2+|gpt-6.2-mini+|gpt-image-2-|whisper-1-', '“更多型号”里列原始 ID，画图 / 其他的灰掉', raws);
   await shot('routing-picker', false);
@@ -139,7 +132,7 @@ try {
   const artC = await cardIds();
   await tap('dialog[open] [data-tab=openai]');
   const artO = await cardIds();
-  check(artC === '|svg' && artO === 'gpt-image-2', '画图那行只有出厂推荐、SVG 和画图型号', `${artC} / ${artO}`);
+  check(artC === 'svg' && artO === '|svg|gpt-image-2', '画图那行只有出厂推荐、SVG 和画图型号', `${artC} / ${artO}`);
   await closeSheet();
   await tap('.rt-fac-h');
   check(/调研于 2026-12-12/.test(await body()) && /arena\.ai/.test(await body()), '出厂参考展开：带日期和来源');
@@ -158,7 +151,7 @@ try {
   check(await waitFor(/调研结果|和现在不同/, 12000), '做完自动显示结果');
   t = await body();
   check(/由 claude-opus-5-5 \+ gpt-6.2 调研/.test(t), '结果写明谁调研的', t.slice(0, 300));
-  check(/几家意见不同/.test(t) && /同样好、便宜一半/.test(t), '秘书那行：两家意见不同，列出各自理由');
+  check(/几家意见不同/.test(t) && /同样好、便宜一半/.test(t), 'Awen 那行：两家意见不同，列出各自理由');
   check(/可信度 中/.test(t) && /可信度 高/.test(t), '每条带可信度');
   await tap('.rt-lk');
   check(/arena\.ai WebDev 榜/.test(await body()), '点“来源”展开看来源');
@@ -184,10 +177,12 @@ try {
 
   // 5. 恢复出厂（先确认）
   await tap('[data-action=rt-factory]');
-  check(/恢复出厂默认？/.test(await sheetText()), '恢复出厂先弹确认');
+  check(/恢复出厂推荐？/.test(await sheetText()), '恢复出厂先弹确认');
   await tap('dialog[open] .sheet-item.danger');
   check(await waitFor(/当前来源：出厂默认/), '确认后回到出厂默认');
   check((await chip('code')) === 'claude-opus-5-5', '写代码回到出厂的 claude-opus-5-5');
+
+  check((await chip('secretary')) === 'gpt-6.2' && (await chip('light')) === 'gpt-6.2-mini', '工人恢复出厂不动角色默认模型');
 
   // 6. 只有一家：ChatGPT 那台断开
   pc.close();

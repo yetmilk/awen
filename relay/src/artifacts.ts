@@ -138,6 +138,13 @@ export class ArtifactStore {
     return undefined;
   }
 
+  /** 入口列表用：这个事项的稿，加上这些会话在归入事项之前交的稿（没有 taskId），新的在前 */
+  listFor(acc: string, taskId: string | undefined, sessionIds: string[]): ArtifactRec[] {
+    return [...this.recs.values()]
+      .filter((r) => r.acc === acc && (r.taskId ? r.taskId === taskId : sessionIds.includes(r.sessionId)))
+      .sort((a, b) => (b.versions.at(-1)?.at ?? b.at) - (a.versions.at(-1)?.at ?? a.at));
+  }
+
   /** 这个事项（会话）里的全部稿，新的在前 */
   list(acc: string, taskId: string | undefined, sessionId?: string): ArtifactRec[] {
     return [...this.recs.values()]
@@ -501,16 +508,16 @@ export const implMarker = (artifactId: string, v: number, n: number) => `[[交�
  * 交给负责 AI 的文字：哪一版、去哪取这一版的页面、这一版的全部标注意见（之前发过的 + 这次一起带上的）、补充说明，
  * 以及怎么做（派工人做进项目，不是再改稿）。
  */
-export function implementText(rec: ArtifactRec, v: number, batches: NotesRec[], o: { link?: string; extra?: string }): string {
+export function implementText(rec: ArtifactRec, v: number, batches: NotesRec[], o: { link?: string; extra?: string; direct?: boolean }): string {
   const ver = rec.versions.find((x) => x.v === v)!;
   const items = batches.flatMap((n) => n.items);
   const overalls = batches.map((n) => n.overall).filter(Boolean) as string[];
   const lines = [
-    `请按交互稿「${rec.title}」v${v} 实现：把这一版做进项目里（派工人去做）。`,
+    `请按交互稿「${rec.title}」v${v} 实现：把这一版做进项目里${o.direct ? '' : '（安排执行 AI 去做）'}。`,
     `- 这一版${rec.versions.length > 1 ? `（共 ${rec.versions.length} 版，我选的是 v${v}）` : ''}${ver.caption ? `：${ver.caption}` : ''}`,
   ];
-  if (o.link) lines.push(`- 这一版的页面（单文件 HTML，24 小时内有效，工人可以直接下载对照）：${o.link}`);
-  lines.push(`- 交这一版的工人会话：${ver.sessionId}${ver.name ? `，工作目录里的文件 ${ver.name}（可能已被后来的版本覆盖，以上面的页面为准）` : ''}`);
+  if (o.link) lines.push(`- 这一版的页面（单文件 HTML，24 小时内有效，执行 AI 可以直接下载对照）：${o.link}`);
+  lines.push(`- 交这一版的会话：${ver.sessionId}${ver.name ? `，工作目录里的文件 ${ver.name}（可能已被后来的版本覆盖，以上面的页面为准）` : ''}`);
   if (items.length) {
     lines.push(`这一版的标注意见（${items.length} 条，实现时一并改掉）：`);
     items.forEach((it, i) => {
@@ -522,6 +529,13 @@ export function implementText(rec: ArtifactRec, v: number, batches: NotesRec[], 
   if (o.extra) lines.push(`补充：${o.extra}`);
   lines.push('（这一版是要做成的样子：照它的布局、交互和文字实现到项目里，标注意见一并改掉；不用再交新版本的交互稿。做完照常交截图给我看。）', implMarker(rec.id, v, items.length));
   return lines.join('\n');
+}
+
+/** 按这版实现的整段话（带这一版的全部标注、看稿链接）：预览器的接口和事项里的定稿按钮（draftgate.ts）都用这个 */
+export function implementFor(store: ArtifactStore, secret: string, rec: ArtifactRec, v: number, base: string, direct: boolean, extra?: string) {
+  const batches = (rec.notes ?? []).map((id) => store.readNotes(rec, id)).filter((n): n is NotesRec => !!n && n.v === v);
+  const link = base ? `${base}${artifactUrl(secret, rec, v)}&raw=1` : undefined;
+  return { text: implementText(rec, v, batches, { link, extra, direct }), count: batches.reduce((s, n) => s + n.items.length, 0) };
 }
 
 // ---------- 看稿链接（签名） ----------
@@ -548,7 +562,7 @@ export const artifactUrl = (secret: string, r: Pick<ArtifactRec, 'acc' | 'id'>, 
 /**
  * 网页的交互稿接口（已登录，只能看自己账号的）。处理了返回 true。
  * - GET  /api/artifacts/<id>                 一份稿：标题、各版本（带看稿链接）
- * - GET  /api/artifacts?task=<事项>          这个事项的全部稿
+ * - GET  /api/artifacts?task=<事项>          这个事项的全部稿（?session=<会话>：会话所属事项的；不属于事项的就是这个会话的）
  * - POST /api/artifacts/<id>/notes           存一批标注意见 → { notes: { id }, text }（text 是发进聊天的消息，网页再按 lead_send / sup_send 发）
  * - GET  /api/artifacts/<id>/notes/<批 id>   一批意见（带元素缩略图），聊天里画意见卡片用
  * - POST /api/artifacts/<id>/implement       按这版实现 → { text, count }（text 网页再按 lead_send / sup_send 发给负责 AI）
@@ -563,13 +577,20 @@ export async function handleArtifactApi(
   json: (res: http.ServerResponse, status: number, body: unknown) => void,
   /** 对外地址（PUBLIC_URL）；没配就按请求的 Host 拼 */
   publicUrl = '',
+  /** 查事项 / 会话所属的事项（只查这个账号的） */
+  taskOf: (q: { taskId?: string; sessionId?: string }) => { id: string; sessionIds: string[]; direct?: boolean } | undefined = () => undefined,
 ): Promise<boolean> {
   if (!url.pathname.startsWith('/api/artifacts')) return false;
   const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [id, 'notes', 批 id]
+  // 会话后来才归入事项的稿没存 taskId：按会话现在的事项补上，意见才发得到对的地方
+  const view = (r: ArtifactRec) => ({ ...artifactView(secret, r, Date.now(), store), ...(r.taskId ? {} : { taskId: taskOf({ sessionId: r.sessionId })?.id }) });
   if (req.method === 'GET' && !parts[0]) {
     const taskId = url.searchParams.get('task') ?? '';
-    if (!taskId) return false;
-    json(res, 200, { artifacts: store.list(acc, taskId).map((r) => artifactView(secret, r, Date.now(), store)) });
+    const sessionId = url.searchParams.get('session') ?? '';
+    if (!taskId && !sessionId) return false;
+    const task = taskOf(taskId ? { taskId } : { sessionId });
+    const recs = store.listFor(acc, task?.id ?? (taskId || undefined), task?.sessionIds ?? (sessionId ? [sessionId] : []));
+    json(res, 200, { artifacts: recs.map(view) });
     return true;
   }
   const rec = store.get(parts[0] ?? '');
@@ -577,7 +598,7 @@ export async function handleArtifactApi(
     json(res, 404, { error: '没有这份稿（可能已经清理了）' });
     return true;
   }
-  if (req.method === 'GET' && parts.length === 1) json(res, 200, { artifact: artifactView(secret, rec, Date.now(), store) });
+  if (req.method === 'GET' && parts.length === 1) json(res, 200, { artifact: view(rec) });
   else if (req.method === 'POST' && parts.length === 2 && parts[1] === 'notes') {
     const n = store.addNotes(rec, cleanNotes(await readJsonBody(req)));
     json(res, 200, { notes: { id: n.id, v: n.v, count: n.items.length }, text: notesText(rec, n) });
@@ -589,10 +610,8 @@ export async function handleArtifactApi(
     const o = cleanImplement(await readJsonBody(req));
     if (!rec.versions.some((x) => x.v === o.v)) throw Object.assign(new Error(`「${rec.title}」没有 v${o.v}`), { status: 400 });
     if (o.notes) store.addNotes(rec, o.notes); // 这次一起带上的标注也存成一批（和“发给生成者”的一样）
-    const batches = (rec.notes ?? []).map((id) => store.readNotes(rec, id)).filter((n): n is NotesRec => !!n && n.v === o.v);
-    const base = publicUrl || publicBase(req);
-    const link = base ? `${base}${artifactUrl(secret, rec, o.v)}&raw=1` : undefined;
-    json(res, 200, { text: implementText(rec, o.v, batches, { link, extra: o.extra }), count: batches.reduce((s, n) => s + n.items.length, 0) });
+    const r = implementFor(store, secret, rec, o.v, publicUrl || publicBase(req), !!taskOf(rec.taskId ? { taskId: rec.taskId } : { sessionId: rec.sessionId })?.direct, o.extra);
+    json(res, 200, r);
   } else return false;
   return true;
 }

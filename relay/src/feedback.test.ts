@@ -107,7 +107,7 @@ function hub(opts: { dev?: boolean; admin?: string; url?: string; fetchImpl?: ty
   return { h, sup };
 }
 
-test('AI 起草：秘书聊天里出反馈卡（内容原样、【发送】【不发】），点发送才发，管理员收到（不带账号名）', () => {
+test('AI 起草：Awen 聊天里出反馈卡（内容原样、【发送】【不发】），点发送才发，管理员收到（不带账号名）', () => {
   const { h, sup } = hub();
   const r = h.aiReport('u1', 'lead', { summary: 'shop 项目里 check_commit 一直报系统错误', error: 'Error: agent 没回复' }, '修登录');
   assert.equal(r.ok, true);
@@ -124,7 +124,7 @@ test('AI 起草：秘书聊天里出反馈卡（内容原样、【发送】【�
   assert.equal(listed.items.length, 1);
   h.option('u1', opts[0].feedback as { id: string; act: 'send' });
   const admin = sup.find((x) => x.acc === 'admin');
-  assert.ok(admin, '管理员的秘书聊天收到');
+  assert.ok(admin, '管理员的 Awen 聊天收到');
   assert.ok(!String(admin!.body.text).includes('u1') && !String(admin!.body.text).includes('修登录'));
   assert.match(String(sup.at(-1)!.body.text), /反馈已发出，编号 FB-/);
   assert.throws(() => h.option('u1', opts[1].feedback as { id: string; act: 'skip' }), /已经发过/);

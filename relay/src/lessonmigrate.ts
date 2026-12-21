@@ -7,7 +7,7 @@
 import { LESSONS, LessonStore, SECRETARY_SCOPE, projectScope } from './lessons';
 import { similarity } from './friction';
 
-export const DUP_SECRETARY_RULE = '求助时写清要什么、给谁、做完怎么回报；秘书及时把求助分派给能办的事项或开新事项';
+export const DUP_SECRETARY_RULE = '求助时写清要什么、给谁、做完怎么回报；Awen 及时把求助分派给能办的事项或开新事项';
 
 /** 手动关联的项目（别名 → 正名）：只有两份规则都在（或者已经关联过）才动，别的账号没有这两个项目名的不受影响 */
 export const PROJECT_LINKS: { from: string; to: string }[] = [{ from: 'Remote Claude', to: 'errand' }];
@@ -24,21 +24,21 @@ export const RULE_MERGES: { scope: string; ids: string[]; rule: string; problem:
 
 /**
  * 4. 用户纠正过秘书的理解（2026-12），作为初始秘书规则写进去。只写进我们自己的账号（errand 和 Remote Claude 关联成一份的）：
- *    这是我们自己的用户纠正出来的，别的账号不加（通用的做法已经写进秘书的输入，见 secunderstand.ts）。
+ *    这是我们自己的用户纠正出来的，别的账号不加。
  *    已经有差不多的（含用户改写过的）、或用户删过的，不再加；每次启动都跑也不会重复计数。
  */
 export const SECRETARY_SEEDS: { rule: string; problem: string }[] = [
   {
     rule: '用户说过“不需要用户确认的停住一律自动继续、不设额度 / 轮数上限”：事项停着而不需要用户拍板时，主动用 relay_to_task 让负责 AI 直接接着做，不要让它停着或汇报成等用户。',
-    problem: '用户要求自动推进不设上限，秘书仍让事项停着、没有主动推进',
+    problem: '用户要求自动推进不设上限，Awen 仍让事项停着、没有主动推进',
   },
   {
-    rule: '“选模型”这类功能词指产品里所有出现它的地方（秘书、负责 AI、工人等），开事项 / 转话时按全产品范围写，不窄化成其中一处。',
-    problem: '用户说“选模型”指所有选模型的地方，秘书只理解成其中一处',
+    rule: '“选模型”这类功能词指产品里所有出现它的地方（Awen、负责 AI、工人等），开事项 / 转话时按全产品范围写，不窄化成其中一处。',
+    problem: '用户说“选模型”指所有选模型的地方，Awen 只理解成其中一处',
   },
   {
     rule: '用户说“之前那个……事项里提到的……”时，先 list_tasks（filter all）找候选、read_task 读聊天记录，确认内容真在那个事项里再办，不能凭事项名对号入座。',
-    problem: '用户指代“查台式机掉线的事项里提到的内存保护”，秘书按事项名去查，查错了对象',
+    problem: '用户指代“查台式机掉线的事项里提到的内存保护”，Awen 按事项名去查，查错了对象',
   },
   {
     rule: '“统一 / 所有 / 全部”这类范围词按最宽的合理范围理解（如“统一内存保护”指所有场景，不只 Unity）；先一两句说清理解的范围再办，有明显歧义才问。',
@@ -56,7 +56,7 @@ export function seedSecretaryRules(lessons: LessonStore, acc: string): number {
     if (lessons.wasRemoved(acc, seed.rule)) continue;
     const have = lessons.scope(acc, SECRETARY_SCOPE)?.rules ?? [];
     if (have.some((r) => r.rule === seed.rule || similarity(r.rule, seed.rule) >= LESSONS.similar)) continue;
-    if (lessons.add(acc, SECRETARY_SCOPE, '秘书', { ...seed, by: 'user' }).result === 'added') n++;
+    if (lessons.add(acc, SECRETARY_SCOPE, 'Awen', { ...seed, by: 'user' }).result === 'added') n++;
   }
   return n;
 }
@@ -91,7 +91,7 @@ export function migrateLessons(lessons: LessonStore, accs = lessons.accounts()):
       }
       // 4. 用户纠正过的理解，作为初始秘书规则（放在关联之后：关联完才认得出 errand）
       const seeded = seedSecretaryRules(lessons, acc);
-      if (seeded) log.push(`${acc}：加了 ${seeded} 条初始秘书规则`);
+      if (seeded) log.push(`${acc}：加了 ${seeded} 条初始 Awen 规则`);
     } catch (err) {
       log.push(`${acc}：迁移出错 ${(err as Error).message}`);
     }

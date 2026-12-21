@@ -63,7 +63,7 @@ const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { f
 const sev = (sid, event) => agent.send(JSON.stringify({ t: 'event', sessionId: sid, event }));
 async function quick(text, q) {
   csend({ t: 'sup_send', text });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const r = await call(sec.roundId, 'quick_query', { question: q, project: 'proj' });
   done(sec.roundId);
   const run = await waitFor((m) => m.t === 'run', '只读工人 run');
@@ -114,7 +114,7 @@ try {
 
   // 2. 负责 AI mark_done 带 nextSteps：事项结果卡片带按钮，点【不用】只收起
   csend({ t: 'sup_send', text: '查下磁盘还剩多少' });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书轮');
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
   const ct = await call(sec.roundId, 'create_task', { title: '查磁盘', text: '查下磁盘还剩多少' });
   done(sec.roundId);
   const run5 = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === ct.data.taskId, '事项负责 AI');

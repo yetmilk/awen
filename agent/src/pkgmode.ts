@@ -1,5 +1,6 @@
 // 安装包版（Awen 桌面 App / 一行命令安装）里的 agent：不在 git 仓库里，版本和更新都不靠 git。
-// - 由桌面 App 的守护（desktop-app/src/agenthost.js）启动：环境变量 ERRAND_PACKAGED=1、ERRAND_HOME=数据目录，
+// - 由桌面 App 的守护（desktop-app/src/agenthost.js）启动：环境变量 ERRAND_PACKAGED=1、ERRAND_HOME=App 的 agent-home
+//   （用户另选了数据目录时 App 还传 ERRAND_DATA_DIR，datahome.ts 把 agent-home 挪到 ERRAND_PKG_HOME，下面的 awenHome() 用它），
 //   agent 程序是打包好的单个 agent.mjs（agent/scripts/build-package.mjs 打的），放在 <ERRAND_HOME>/agent/versions/<版本>/ 或 App 自带的目录里。
 // - 版本：构建时写进 package.json 旁边的 build.json（version、commit）。
 // - 更新：读 relay 的 /releases/agent/latest.json（{version, commit, files: {<平台-架构>: {file, sha256, size}}}），
@@ -112,8 +113,9 @@ export function takePkgRevertNotice(): string | undefined {
 /** 最近一次查到的最新版本号（给 App 的托盘显示） */
 export const latestKnown = () => lastRelease?.version;
 
+/** 安装包版的 agent-home（版本、pending、reverted 都在这，和 App 的守护对得上）：用户另选了数据目录时 ERRAND_HOME 是数据目录，这个在 ERRAND_PKG_HOME（见 datahome.ts） */
 export function awenHome(): string {
-  const h = process.env.ERRAND_HOME;
+  const h = process.env.ERRAND_PKG_HOME || process.env.ERRAND_HOME;
   if (!h) throw new Error('没有 ERRAND_HOME（安装包版由桌面 App 启动时设置）');
   return h;
 }

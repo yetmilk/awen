@@ -1,7 +1,9 @@
 // 端到端：提醒记录落盘，relay 重启（部署）后不漏、不重复。真 relay（同一个 DATA_DIR 起两次）+ 假 agent / 假网页。
 // 用法（在仓库根目录）：node relay/test/e2e-remind-restart.mjs relay
 // 测：开着秘书聊天时新问题马上提醒且带 alert（网页据此弹横幅）；你不在时出现的问题不提醒；
-//     重启后：提醒过的不再提醒，重启前没提醒到的你一回来就提醒（汇总），不重复刷
+//     重启后：提醒过的不再提醒，重启前没提醒到的你一回来就提醒（汇总），不重复刷。
+// 12-19 起：事项 / 会话在等你的只在“待你处理”里（推送照发），在场、回来、重启后都不往 Awen 聊天里发（chatroute.ts）；
+//     聊天里只剩电脑端故障这类提醒，记录照旧写盘、重启后不重复。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -39,7 +41,7 @@ async function connectAgent() {
     else if (m.reqId && m.t !== 'sup_run') a.ws.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
   };
   await new Promise((r) => (a.ws.onopen = r));
-  a.ws.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree'] }));
+  a.ws.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree'] }));
   a.call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; a.replies.set(reqId, r); a.ws.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
   a.done = (roundId) => a.ws.send(JSON.stringify({ t: 'sup_done', roundId, ok: true, text: '' }));
   a.waitFor = async (pred, what, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = a.msgs.find(pred); if (m) { a.msgs.splice(a.msgs.indexOf(m), 1); return m; } await sleep(30); } throw new Error('等不到 ' + what + '\n' + log.slice(-1500)); };
@@ -53,7 +55,7 @@ async function connectClient(token) {
   await sleep(200);
   c.send = (m) => c.ws.send(JSON.stringify(m));
   c.reply = async (m) => { const reqId = `r${++rq}`; c.send({ ...m, reqId }); for (let i = 0; i < 100; i++) { const x = c.msgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
-  c.reminds = (id) => c.msgs.filter((m) => m.t === 'events').flatMap((m) => m.events).filter((e) => e.kind === 'sup_msg' && e.alert && (!id || e.taskCards?.includes(id)));
+  c.reminds = (id) => c.msgs.filter((m) => m.t === 'events').flatMap((m) => m.events).filter((e) => e.kind === 'sup_msg' && e.alert && (!id || e.cards?.includes(id)));
   return c;
 }
 
@@ -65,26 +67,28 @@ try {
   web.send({ t: 'sup_presence', present: true });
   await sleep(200);
 
+  /** 开一个事项，返回它的执行会话 id（提醒卡片上挂的是会话） */
   const newTask = async (title) => {
-    const c = await web.reply({ t: 'task_create', title, lead: true, text: title });
-    const id = c.data?.task?.id ?? c.task?.id;
-    const r = await agent.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id, `${title} 第一轮`);
-    agent.done(r.roundId);
+    const c = await web.reply({ t: 'task_create', title, text: title, projectId: 'mac/p1', machineId: 'mac' });
+    const sid = c.data?.task?.sessionIds?.[0] ?? c.task?.sessionIds?.[0];
+    await agent.waitFor((m) => m.t === 'run' && m.sessionId === sid, `${title} 第一轮`);
     await sleep(150);
-    return id;
+    return sid;
   };
-  const ask = async (id, q) => {
-    web.send({ t: 'lead_send', taskId: id, text: '继续' });
-    const r = await agent.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id && m.trigger === 'user', '负责 AI 用户轮');
-    await agent.call(r.roundId, 'say', { text: q, awaitUser: true });
-    agent.done(r.roundId);
+  /** 执行会话停下来要你决定 */
+  const ask = async (sid, q) => {
+    const ev = (event) => agent.ws.send(JSON.stringify({ t: 'event', sessionId: sid, event }));
+    ev({ kind: 'status', state: 'running' });
+    ev({ kind: 'report', status: 'needs_decision', text: q, options: ['方案一', '方案二'] });
+    ev({ kind: 'status', state: 'idle' });
     await sleep(600);
   };
 
   // 1. 开着秘书聊天：新问题马上提醒，带 alert
   const A = await newTask('事项A');
   await ask(A, 'A 用远程还是近战？');
-  check(web.reminds(A).length === 1, '在场时新问题马上提醒（带 alert，网页弹横幅）', JSON.stringify(web.reminds(A)).slice(0, 300));
+  check(web.reminds(A).length === 0, '在场时新问题：不往 Awen 聊天里发（在待你处理里）', JSON.stringify(web.reminds(A)).slice(0, 300));
+  check(web.msgs.some((m) => m.t === 'session' && m.session.id === A && m.session.pending?.kind === 'decision'), '待你处理里有 A');
 
   // 2. 离开秘书聊天后出现的问题：先不提醒
   web.send({ t: 'sup_presence', present: false });
@@ -106,8 +110,8 @@ try {
   web.send({ t: 'sup_presence', present: true });
   await sleep(800);
   const after = web.reminds();
-  check(after.some((e) => e.taskCards?.includes(B)), '重启前没提醒到的 B：回来就提醒', JSON.stringify(after).slice(0, 400));
-  check(!after.some((e) => e.taskCards?.includes(A)), '重启前提醒过的 A：不再提醒');
+  check(!after.some((e) => e.cards?.includes(B)), '重启前没提醒到的 B：回来也不往聊天里补发（在待你处理里）', JSON.stringify(after).slice(0, 400));
+  check(!after.some((e) => e.cards?.includes(A)), '重启前的 A：不往聊天里发');
   // 4. 再来一次变化：不重复刷
   const n = web.reminds().length;
   web.send({ t: 'sup_presence', present: false });

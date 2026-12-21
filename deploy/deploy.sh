@@ -6,12 +6,17 @@
 #   deploy/deploy.sh --force    线上版本不在 HEAD 的历史里（会冲掉别人更新的部署）时也部署，要再输入 overwrite 确认
 #   deploy/deploy.sh --skip-apk 安卓 App 的原生部分改了，但这次只部署服务器、不发新安装包（手机上的 App 不会提示更新）
 #   deploy/deploy.sh --skip-desktop  这次不打电脑端（Mac / Windows App、接活程序）的更新包
+#   deploy/deploy.sh --oss      部署成功后把这个提交同步到公开仓（scripts/oss-sync.mjs，开 PR，提交说明带这次的版本号 YYYY.MM.DD.N）；
+#                               DEPLOY_OSS_ARGS="--merge" 同时直接合并并打 v<版本号> 标签触发公开仓的 GitHub Release，版本号和线上一致
+#   --status 会顺带显示公开仓同步到哪个提交、落后几个（DEPLOY_OSS_STATUS=0 不看）
 #
 # 它做的事：检查工作区干净、HEAD 已经在 origin/main 上 → 在服务器上拿部署锁 → 线上版本必须是 HEAD 的祖先 →
 # 备份代码和数据 → 上传这个提交的 git archive（relay/src、relay/public、shared、relay 的 package 文件）→
 # 依赖变了才 npm ci → 写 VERSION（提交号 + 版本号 YYYY.MM.DD.N，北京时间当天第几次部署）→ 重启 → 健康检查（服务在跑、/api/version 是这个提交、首页 200）→ 失败自动回滚。
 # 安卓 App：android-app 里会打进安装包的文件和服务器上那个安装包打包时不一样，就要求 versionCode 已经加过、在本机打包（android-app/build-apk.sh），
 # 部署成功后把安装包放到服务器的 $DEPLOY_ROOT/android/，App 里会提示“有新版本”。这台电脑打不了包（没有 SDK / 签名密钥）就不部署，说明原因。
+# iPhone App：本机有 ~/.config/errand/ios.json（APNs 推送密钥、TestFlight 链接；ERRAND_IOS_CONFIG 可换路径）且和服务器上的不一样，就一起带上去，
+# 部署成功后放到服务器的 $DEPLOY_ROOT/ios/ios.json（只有 relay 能读）。iPhone App 本身走 TestFlight（ios-app/build-ipa.sh），不经服务器。
 # 电脑端（安装包版）：接活程序（agent/src、shared…）或桌面 App（desktop-app）和服务器上那份更新包打包时不一样，就在本机打包
 # （desktop-app/scripts/release.mjs，版本号就是这次的 YYYY.MM.DD.N），部署成功后放到服务器的 $DEPLOY_ROOT/desktop/，装了 App 的电脑会自己更新。
 # 电脑端打包失败（缺依赖等）不拦服务器部署：服务器照常部署，最后提示电脑端没发布、退出码 12，下次部署会再试。git 方式接入的电脑不受影响。
@@ -22,7 +27,7 @@
 # 环境变量（一般不用改）：
 #   DEPLOY_HOST=root@<服务器>  DEPLOY_SSH_KEY=~/.ssh/id_ed25519  DEPLOY_ROOT=/opt/remote-claude
 #   DEPLOY_SERVICE=remote-claude    DEPLOY_REMOTE=origin              DEPLOY_BRANCH=main
-#   DEPLOY_BACKUP_KEEP=3（部署备份各留几份；数据备份不含 relay 存的图片 / 附件副本）  DEPLOY_DESKTOP_KEEP=3（电脑端安装包留几个版本）
+#   DEPLOY_BACKUP_KEEP=2（部署备份各留几份；数据备份不含 relay 存的图片 / 附件副本）  DEPLOY_DESKTOP_KEEP=1（电脑端安装包留几个版本；自动更新、下载页只用最新版）
 #   DEPLOY_JOURNAL_MAX=200M（系统日志 journald 总量上限）
 # 只给测试用（不连服务器，把本机的 DEPLOY_ROOT 当成服务器）：
 #   DEPLOY_LOCAL=1  DEPLOY_SYSTEMCTL=<假 systemctl>  DEPLOY_NPM=<假 npm>  DEPLOY_RUNAS=  DEPLOY_HEALTH_URL=http://127.0.0.1:<端口>
@@ -42,17 +47,19 @@ FORCE=0
 STATUS_ONLY=0
 SKIP_APK=0
 SKIP_DESKTOP=0
+OSS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --status) STATUS_ONLY=1 ;;
     --skip-apk) SKIP_APK=1 ;;
     --skip-desktop) SKIP_DESKTOP=1 ;;
+    --oss) OSS=1 ;;
     -h | --help)
-      sed -n '2,29p' "$0"
+      sed -n '2,32p' "$0"
       exit 0
       ;;
-    *) die 1 "不认识的参数：$1（只有 --status、--force、--skip-apk、--skip-desktop）" ;;
+    *) die 1 "不认识的参数：$1（只有 --status、--force、--skip-apk、--skip-desktop、--oss）" ;;
   esac
   shift
 done
@@ -112,6 +119,15 @@ TOP=$(git rev-parse --show-toplevel 2>/dev/null) || die 1 '要在 Awen 的 git �
 cd "$TOP"
 [ -f deploy/deploy-remote.sh ] && [ -f relay/src/server.ts ] || die 1 "$TOP 不是 Awen 仓库"
 
+# --oss：把 HEAD 同步到公开仓（版本号 $1 写进提交说明）。同步失败只提示，不改部署的结果
+oss_sync() {
+  [ "$OSS" = 1 ] || return 0
+  say "== 同步到公开仓${1:+（版本 $1）}"
+  # shellcheck disable=SC2086
+  ${DEPLOY_OSS_SYNC:-node scripts/oss-sync.mjs} --ref "$HEAD" ${1:+--version "$1"} ${DEPLOY_OSS_ARGS:-} ||
+    say "警告：同步到公开仓没成功（原因见上面），线上部署不受影响。修好后手动跑：node scripts/oss-sync.mjs --ref $SHORT${1:+ --version $1}"
+}
+
 # ---------- 1. 本地检查：干净、已推送 ----------
 say "== 拉取 $REMOTE/$BRANCH"
 retry git fetch --quiet "$REMOTE" "$BRANCH" || die 1 "git fetch $REMOTE $BRANCH 失败（已重试 $RETRY_TRIES 次，网络/代理问题？过一会儿再来）"
@@ -168,6 +184,7 @@ APK_LIVE_VC=$(printf '%s\n' "$STATUS" | sed -n 's/^APK_VC=//p')
 APK_LIVE_NAME=$(printf '%s\n' "$STATUS" | sed -n 's/^APK_NAME=//p')
 APK_LIVE_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^APK_SRC=//p')
 DESK_LIVE_AGENT_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_AGENT_SRC=//p')
+IOS_LIVE_SHA=$(printf '%s\n' "$STATUS" | sed -n 's/^IOS_SHA=//p')
 DESK_LIVE_APP_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_APP_SRC=//p')
 DESK_LIVE_AGENT_VER=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_AGENT_VER=//p')
 DESK_LIVE_APP_VER=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_APP_VER=//p')
@@ -183,9 +200,16 @@ else
   say '安卓安装包：服务器上还没有'
 fi
 say "电脑端更新包：接活程序 ${DESK_LIVE_AGENT_VER:-还没有}，桌面 App ${DESK_LIVE_APP_VER:-还没有}"
+say "iPhone App 配置（APNs、TestFlight）：$([ -n "$IOS_LIVE_SHA" ] && echo "服务器上有（$(printf '%.8s' "$IOS_LIVE_SHA")）" || echo '服务器上还没有')"
 [ -n "$LOCKED" ] && say "部署锁：被占用 —— $LOCKED"
 [ -n "$LEFTOVER" ] && say "上次部署被打断，服务器上留下了：$LEFTOVER"
-[ "$STATUS_ONLY" = 1 ] && exit 0
+if [ "$STATUS_ONLY" = 1 ]; then
+  # 公开仓同步到哪了（读不到只提示一句，不影响 --status）；本机测试（DEPLOY_LOCAL）默认不看
+  if [ "${DEPLOY_OSS_STATUS:-$([ -n "$LOCAL" ] && echo 0 || echo 1)}" != 0 ] && { [ -n "${DEPLOY_OSS_SYNC:-}" ] || [ -f scripts/oss-sync.mjs ]; }; then
+    ${DEPLOY_OSS_SYNC:-node scripts/oss-sync.mjs} --status --brief 2>/dev/null || say '公开仓：读不到同步状态（node scripts/oss-sync.mjs --status 看原因）'
+  fi
+  exit 0
+fi
 [ -n "$LOCKED" ] && die 4 "部署锁被占用：$LOCKED 的部署还在跑（等了 $LOCK_WAIT 秒还没结束）。这是正常的互斥，不是出错：过几分钟用 deploy/deploy.sh --status 看锁放了没有、线上是不是已经包含你的提交（包含就不用再部署），再重新运行。锁是 flock，部署进程没了会自动释放，一般不要手动删锁文件（真卡住的处理见 deploy/DEPLOY.md「部署锁卡住了」）。"
 [ -n "$LEFTOVER" ] && die 8 "上次部署被打断，$ROOT 下留下了 ${LEFTOVER}，不知道线上现在是新代码还是旧代码。到服务器上看一下：服务正常就删掉这些 .prev；不正常就把 X.prev 换回 X 再 systemctl restart ${SERVICE}。处理好再部署。"
 
@@ -194,6 +218,8 @@ NEED_FORCE=''
 # 别人（比如刚才等的那个部署）已经部署了包含 HEAD 的更新版本：HEAD 已经在线上，不用再部署
 if [ "$FORCE" != 1 ] && [ -n "$LIVE" ] && [ "$LIVE" != "$HEAD" ] && git cat-file -e "$LIVE^{commit}" 2>/dev/null && git merge-base --is-ancestor HEAD "$LIVE"; then
   say "== 线上版本 $(printf '%.12s' "$LIVE") 已经包含 HEAD ${SHORT}，不用再部署。"
+  # 线上比 HEAD 新：不拿旧的 HEAD 同步公开仓（会把公开仓倒回去），让部署了新版本的那次去同步
+  [ "$OSS" = 1 ] && say "（--oss：HEAD 不是线上最新，这次不同步公开仓；要同步就在 $REMOTE/$BRANCH 最新的提交上跑 node scripts/oss-sync.mjs）"
   exit 0
 fi
 if [ -z "$LIVE" ]; then
@@ -219,8 +245,13 @@ fi
 # ---------- 4. 打包上传，在服务器上部署 ----------
 BY=$( (git config user.name || whoami) 2>/dev/null | tr -d '"\\' | tr -d '\000-\037')@$(hostname 2>/dev/null | tr -d '"\\' | tr -d '\000-\037')
 case "$BY" in *\'*) BY=$(printf '%s' "$BY" | tr -d "'") ;; esac
+# 本机以前被 kill -9 之类留下的打包目录（一天以上没动过的）顺手清掉
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'errand-deploy.*' -type d -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/errand-deploy.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT INT TERM
+# Ctrl-C / 被杀：先退出，退出时删掉本次的打包目录（只在 INT 里删不退出的话脚本会接着往下跑）
+trap 'rm -rf "$TMP"' EXIT
+trap 'exit 130' INT HUP
+trap 'exit 143' TERM
 git archive --format=tar.gz -o "$TMP/payload.tgz" HEAD -- relay/src relay/public relay/package.json relay/package-lock.json relay/tsconfig.json shared
 cp deploy/deploy-remote.sh "$TMP/deploy-remote.sh"
 # Caddy 配置（服务器上 /etc/caddy/Caddyfile）：和这个提交里的不一样才换，换之前先校验，reload 失败换回原来的
@@ -244,11 +275,23 @@ else
   [ -f "$TMP/android/android.json" ] || die 10 '打包脚本没有生成 android.json'
 fi
 
+# ---------- iPhone App 配置：本机的 ios.json 和服务器上的不一样才带上去 ----------
+IOS_CFG=${ERRAND_IOS_CONFIG:-$HOME/.config/errand/ios.json}
+if [ -f "$IOS_CFG" ]; then
+  IOS_SHA=$({ sha256sum "$IOS_CFG" 2>/dev/null || shasum -a 256 "$IOS_CFG"; } | cut -c1-64)
+  if [ "$IOS_SHA" != "$IOS_LIVE_SHA" ]; then
+    node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(typeof j!=="object"||!j)process.exit(1)' "$IOS_CFG" 2>/dev/null ||
+      die 1 "$IOS_CFG 不是合法的 JSON（格式见 ios-app/README.md“服务器配置”）"
+    mkdir -p "$TMP/ios" && cp "$IOS_CFG" "$TMP/ios/ios.json" && chmod 600 "$TMP/ios/ios.json"
+    say "iPhone App 配置（$IOS_CFG）和服务器上的不一样：这次一起带上去"
+  fi
+fi
+
 # ---------- 电脑端更新包：打包用到的文件变了才打，打不出来只警告（服务器照常部署） ----------
 # 指纹 = 这些路径在 HEAD 里的 git 树哈希合起来再哈希一次（路径不存在就当空）
 fp() { for p in "$@"; do git rev-parse "HEAD:$p" 2>/dev/null || echo "-"; done | git hash-object --stdin; }
 DESK_AGENT_FP=$(fp agent/src shared agent/package.json agent/package-lock.json agent/scripts/build-package.mjs)
-DESK_APP_FP=$(fp desktop-app/src desktop-app/package.json desktop-app/package-lock.json desktop-app/scripts agent/scripts/build-package.mjs)
+DESK_APP_FP=$(fp desktop-app/src desktop-app/package.json desktop-app/package-lock.json desktop-app/scripts desktop-app/build desktop-app/assets agent/scripts/build-package.mjs)
 DESK_WHAT=''
 [ "$DESK_LIVE_AGENT_SRC" = "$DESK_AGENT_FP" ] || DESK_WHAT="--agent"
 [ "$DESK_LIVE_APP_SRC" = "$DESK_APP_FP" ] || DESK_WHAT="$DESK_WHAT --app"
@@ -300,15 +343,15 @@ fi
   printf "CADDYFILE='%s'\n" "${DEPLOY_CADDYFILE-$([ -n "$LOCAL" ] || echo /etc/caddy/Caddyfile)}"
   printf "CADDY='%s'\n" "${DEPLOY_CADDY:-}"
   # 保留期限：部署备份留几份、电脑端安装包留几个版本、系统日志（journald）总量上限（本机测试默认不动 journald）
-  printf "BACKUP_KEEP='%s'\n" "$(printf '%s' "${DEPLOY_BACKUP_KEEP:-3}" | tr -cd '0-9')"
-  printf "DESK_KEEP='%s'\n" "$(printf '%s' "${DEPLOY_DESKTOP_KEEP:-3}" | tr -cd '0-9')"
+  printf "BACKUP_KEEP='%s'\n" "$(printf '%s' "${DEPLOY_BACKUP_KEEP:-2}" | tr -cd '0-9')"
+  printf "DESK_KEEP='%s'\n" "$(printf '%s' "${DEPLOY_DESKTOP_KEEP:-1}" | tr -cd '0-9')"
   printf "JOURNAL_MAX='%s'\n" "$(printf '%s' "${DEPLOY_JOURNAL_MAX:-200M}" | tr -cd '0-9KMGkmg')"
   printf "JOURNALD_CONF='%s'\n" "${DEPLOY_JOURNALD_CONF-$([ -n "$LOCAL" ] || echo /etc/systemd/journald.conf.d/errand.conf)}"
 } >"$TMP/params.sh"
 say "== 部署 $SHORT${NEXT_VERSION:+（版本 ${NEXT_VERSION}）}到服务器"
 set +e
 # 上传到服务器的临时目录，在那里后台启动部署（脱离 ssh），再跟着打印它的日志直到结束
-STARTED=$(tar -czf - -C "$TMP" . | on_server 'd=$(mktemp -d "${TMPDIR:-/tmp}/errand-deploy.XXXXXX") && tar -xzf - -C "$d" && sh "$d/deploy-remote.sh" start "$d"')
+STARTED=$(tar -czf - -C "$TMP" . | on_server 'd=$(mktemp -d "${TMPDIR:-/tmp}/errand-deploy.XXXXXX") || exit 1; trap "rm -rf \"\$d\"; exit 1" HUP INT TERM PIPE; tar -xzf - -C "$d" || { rm -rf "$d"; exit 1; }; trap - HUP INT TERM PIPE; sh "$d/deploy-remote.sh" start "$d"')
 RC=$?
 RUN_DIR=$(printf '%s\n' "$STARTED" | sed -n 's/^RUN_DIR=//p')
 if [ "$RC" != 0 ] || [ -z "$RUN_DIR" ]; then
@@ -319,6 +362,8 @@ case "$RUN_DIR" in *\'*) die 1 "服务器上的临时目录名不对：$RUN_DIR"
 on_server "sh '$RUN_DIR/deploy-remote.sh' follow '$RUN_DIR'"
 RC=$?
 set -e
+# --oss：服务器部署成功（含只是安卓 / 电脑端包没放上去的 11、12）就把这个提交同步到公开仓
+case $RC in 0 | 11 | 12) oss_sync "$NEXT_VERSION" ;; esac
 case $RC in
   0)
     say "== 完成：线上现在是 ${SHORT}（版本号见上面“部署成功”那行）"

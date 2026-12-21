@@ -23,7 +23,7 @@ fs.mkdirSync(path.join(data, 'lessons'), { recursive: true });
 const lessonsFile = path.join(data, 'lessons', `${acc}.json`);
 const linksFile = path.join(data, 'lessons', `${acc}.links.json`);
 fs.writeFileSync(lessonsFile, JSON.stringify({
-  secretary: { key: 'secretary', name: '秘书', rules: [R('s1111111-aaaa', '用户说“先别做”时立刻停下手头的事项', { by: 'secretary', problem: '用户叫停后还在跑' }), R('s2222222-bbbb', '回复用户先说结论再说细节', { by: 'secretary', hits: 3 })] },
+  secretary: { key: 'secretary', name: 'Awen', rules: [R('s1111111-aaaa', '用户说“先别做”时立刻停下手头的事项', { by: 'secretary', problem: '用户叫停后还在跑' }), R('s2222222-bbbb', '回复用户先说结论再说细节', { by: 'secretary', hits: 3 })] },
   [P('errand')]: { key: P('errand'), name: 'errand', rules: [
     R('e1111111-aaaa', '改安卓原生代码时同时把 versionCode 加 1', { problem: '部署被 versionCode 拦住', taskTitle: '修重启-更新完成通知丢失', hits: 2 }),
     R('e2222222-bbbb', '手机端的关键操作入口要醒目，首次打开给一句提示', { taskTitle: '交互稿批注入口' }),
@@ -62,7 +62,7 @@ await cmd('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; An
 await cmd('Page.navigate', { url: `${base}/` }); await sleep(500);
 await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); 1`);
 const reload = async () => { await cmd('Page.reload', { ignoreCache: true }); await sleep(2200); };
-await cmd('Page.navigate', { url: `${base}/#/settings` }); await sleep(300); await reload();
+await cmd('Page.navigate', { url: `${base}/#/settings/mem` }); await sleep(300); await reload();
 async function tapXY(x, y) { await cmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(600); }
 async function tap(sel, text) {
   const r = await ev(`(() => { const els = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.getClientRects().length && (${text ? `e.innerText.includes(${JSON.stringify(text)})` : 'true'})); const e = els[0]; if (!e) return null; e.scrollIntoView({block:'center'}); const b = e.getBoundingClientRect(); const x = b.left + b.width/2, y = b.top + b.height/2; const top = document.elementFromPoint(x, y); return { x, y, h: b.height, covered: top && !e.contains(top) && !top.contains(e) ? (top.className || top.tagName) : '' }; })()`);
@@ -84,16 +84,16 @@ const diskLinks = () => JSON.parse(fs.readFileSync(linksFile, 'utf8'));
 const typeInto = async (sel, value) => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.focus(); e.select?.(); return 1; })()`); await cmd('Input.insertText', { text: value }); await sleep(200); };
 
 // 1. 入口
-check(await waitFor(`[...document.querySelectorAll('#settings-page .sg-row')].some(e => e.innerText.includes('规则') && e.innerText.includes('秘书 2 条 · 项目 4 条'))`), '设置首页有“规则”入口，带条数和“新”', await body());
+check(await waitFor(`[...document.querySelectorAll('#settings-page .sg-row')].some(e => e.innerText.includes('学到的规矩') && e.innerText.includes('Awen 2 条 · 项目 4 条'))`), '设置首页有“规则”入口，带条数和“新”', await body());
 await shot('rules-1-settings');
 if (bad) { console.log(relayLog.slice(-3000)); console.log(JSON.stringify(events.filter(e=>/exception|console/i.test(e.method)).slice(0,5)).slice(0,2000)); }
 let m = mark();
-let r = await tap('#settings-page .sg-tap', '秘书 2 条');
+let r = await tap('#settings-page .sg-tap', 'Awen 2 条');
 check(r && r.h >= 44, `入口点击区够高（${r?.h | 0}）`);
 check(await ev('location.hash') === '#/settings/rules', '点“规则”进规则页');
 check(wsSent(m, /"rules_get"/) || (await body()).includes('用户说“先别做”'), '读规则（rules_get）');
 check(await waitFor(`document.querySelector('.rl-hint')`), '首次打开有一句提示');
-check((await ev(`document.querySelector('#rl-tab-sec').textContent`)) === '秘书规则 2' && (await ev(`document.querySelector('#rl-tab-proj').textContent`)) === '项目规则 4', '分段标签带条数', await ev(`document.querySelector('.rl-seg').outerHTML`));
+check((await ev(`document.querySelector('#rl-tab-sec').textContent`)) === 'Awen 规则 2' && (await ev(`document.querySelector('#rl-tab-proj').textContent`)) === '项目规则 4', '分段标签带条数', await ev(`document.querySelector('.rl-seg').outerHTML`));
 await shot('rules-2-secretary');
 await tap('.rl-hint button');
 check(!(await ev(`!!document.querySelector('.rl-hint')`)) && (await ev(`localStorage.getItem('rules_hint_seen')`)) === '1', '点“知道了”提示消失，下次不再出现');
@@ -101,7 +101,7 @@ check(!(await ev(`!!document.querySelector('.rl-hint')`)) && (await ev(`localSto
 // 2. 展开看起因、来源
 await tap('.rl-main', '先别做');
 let t = await body();
-check(t.includes('起因') && t.includes('用户叫停后还在跑') && t.includes('来源') && t.includes('秘书'), '点一条展开：起因、来源、时间', t.slice(0, 400));
+check(t.includes('起因') && t.includes('用户叫停后还在跑') && t.includes('来源') && t.includes('Awen'), '点一条展开：起因、来源、时间', t.slice(0, 400));
 
 // 3. 行内改写
 await tap('.rl-acts .small-btn', '改写');
@@ -125,7 +125,7 @@ m = mark();
 await tap('dialog[open] .sheet-item.danger');
 check(wsSent(m, /"rule_delete"/), '确认删除：发出 rule_delete');
 check(await waitFor(`![...document.querySelectorAll('.rl-text')].some(e => e.innerText.includes('先说结论'))`), '页面上这条没了');
-check((await ev(`document.querySelector('#rl-tab-sec').textContent`)) === '秘书规则 1', '条数跟着变');
+check((await ev(`document.querySelector('#rl-tab-sec').textContent`)) === 'Awen 规则 1', '条数跟着变');
 check(await ev(`[...document.querySelectorAll('.toast .toast-act')].some(b => b.innerText === '撤销')`), '出现“撤销”');
 await shot('rules-4-deleted-undo');
 m = mark();
@@ -136,7 +136,7 @@ check(disk().secretary.rules.length === 2 && !diskLinks().removed.length, '服�
 // 再删一次不撤销，刷新后还是没了
 await tap('.rl-main', '先说结论'); await tap('.rl-acts .rl-del'); await tap('dialog[open] .sheet-item.danger');
 await sleep(500); await reload();
-check(await waitFor(`document.querySelector('#rl-tab-sec')?.textContent === '秘书规则 1'`) && !(await body()).includes('先说结论'), '删掉后刷新还是没了');
+check(await waitFor(`document.querySelector('#rl-tab-sec')?.textContent === 'Awen 规则 1'`) && !(await body()).includes('先说结论'), '删掉后刷新还是没了');
 
 // 5. 项目规则：分段切换、折叠卡片、别名
 await tap('#rl-tab-proj');

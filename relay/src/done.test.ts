@@ -1,11 +1,12 @@
-// “做完了，待关闭”：秘书聊天里的卡片怎么写、事项存储。npx tsx --test src/done.test.ts（在 relay 目录下）
+// 去掉“待关闭”之后（12-21）：Awen 看到的状态、事项存储清旧标记、升级时收尾旧的待关闭。npx tsx --test src/done.test.ts（在 relay 目录下）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { TaskInfo } from '../../shared/protocol';
-import { doneLine, doneNotice, taskLine, taskStateText } from './secretary';
+import { taskLine, taskStateText } from './secretary';
+import { legacyClosedNote, legacyClosing } from './noclosing';
 import { TaskStore } from './tasks';
 
 const task = (id: string, extra: Partial<TaskInfo> = {}): TaskInfo => ({
@@ -21,53 +22,40 @@ const task = (id: string, extra: Partial<TaskInfo> = {}): TaskInfo => ({
 });
 const done = (text: string, extra: Partial<NonNullable<TaskInfo['done']>> = {}) => ({ id: 'd', text, since: 1, ...extra });
 
-test('doneLine：结果，后面跟保留原因（⚠）或没核对', () => {
-  assert.equal(doneLine(task('A', { done: done('已上线') })), '已上线');
-  assert.equal(doneLine(task('A', { done: done('已上线', { leftover: '试验版' }) })), '已上线（⚠ 留着没合并的改动：试验版）');
-  assert.equal(doneLine(task('A', { done: done('已上线', { unchecked: ['家里Mac'] }) })), '已上线（没核对：家里Mac 不在线或查不了）');
-  assert.equal(doneLine(task('A')), '');
-});
-
-test('doneNotice：一件是“「X」做完了：结果”，带做完了的卡片和事项卡片，不算要你处理', () => {
-  const m = doneNotice([task('A', { title: '短信登录', done: done('已合并上线') })])!;
-  assert.equal(m.title, '「短信登录」做完了');
-  assert.equal(m.text, '「短信登录」做完了：已合并上线');
-  assert.deepEqual(m.doneCards, ['A']);
-  assert.deepEqual(m.taskCards, ['A']);
-  assert.ok(!m.needsYou && !m.remind);
-});
-
-test('doneNotice：几件合成一条，你不在时开头加“你不在时，”；关了的、没标的不算；没有就不说话', () => {
-  const l = [task('A', { done: done('a') }), task('B', { done: done('b') }), task('C', { status: 'closed', done: done('c') }), task('D')];
-  const m = doneNotice(l)!;
-  assert.equal(m.title, '2 件做完了，等你关闭');
-  assert.deepEqual(m.doneCards, ['A', 'B']);
-  assert.match(m.text, /- 「事项A」：a\n- 「事项B」：b/);
-  assert.equal(doneNotice(l, true)!.title, '你不在时，2 件做完了，等你关闭');
-  assert.equal(doneNotice([task('D')]), undefined);
-  // 最多 8 件
-  assert.equal(doneNotice(Array.from({ length: 12 }, (_, i) => task(String(i), { done: done('x') })))!.doneCards!.length, 8);
-});
-
-test('秘书看到的状态：做完了待关闭，不用再提醒关闭', () => {
-  const t = task('A', { done: done('已上线') });
-  assert.equal(taskStateText(t), '做完了，等用户关闭');
-  assert.match(taskLine(t, 'N', 'Asia/Shanghai', 1), /做完了待关闭：.*已上线.*不用再提醒用户关闭/);
+test('Awen 看到的状态：不再写“系统已经问过用户要不要关闭”这种没核对过的话', () => {
+  const t = task('A', { done: done('已上线') }); // 旧数据里残留的标记
+  assert.doesNotMatch(taskLine(t, 'N', 'Asia/Shanghai', 1), /待关闭|问过用户要不要关闭|不用再提醒用户关闭/);
+  assert.doesNotMatch(taskStateText(t), /待关闭|等用户关闭/);
   assert.equal(taskStateText({ ...t, status: 'closed' }), '已关闭');
 });
 
-test('TaskStore：关闭 / 重新打开清掉待关闭；已经关了再关不再通知；记下发过卡片不改更新时间', () => {
+test('升级兼容：开着的做完待关闭收尾关掉；暂停的、已关的、确认关闭卡只清标记；没标的不动', () => {
+  const l = [
+    task('A', { direct: true, done: done('a') }),
+    task('B', { direct: true, done: done('b'), pauseState: { at: 1 } as TaskInfo['pauseState'] }),
+    task('C', { direct: true, status: 'closed', done: done('c') }),
+    task('D', { direct: true, closeRequest: { id: 'x' } }),
+    task('E', { direct: true }),
+  ];
+  const r = legacyClosing(l);
+  assert.deepEqual(r.close.map(t => t.id), ['A']);
+  assert.deepEqual(r.clear.map(t => t.id), ['B', 'C', 'D']);
+  assert.equal(legacyClosedNote([]), undefined);
+  const one = legacyClosedNote([{ id: 'A', title: '短信登录' }])!;
+  assert.equal(one.title, '「短信登录」已经做完，帮你收尾关掉了');
+  assert.deepEqual(one.taskCards, ['A']);
+  const two = legacyClosedNote([{ id: 'A', title: '短信登录' }, { id: 'B', title: '看板' }])!;
+  assert.equal(two.title, '2 件做完的事项帮你收尾关掉了');
+  assert.match(two.text, /- 「短信登录」\n- 「看板」/);
+  assert.doesNotMatch(two.text, /工人|派活/);
+});
+
+test('TaskStore：关闭 / 重新打开清掉旧的待关闭标记；已经关了再关不再通知', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'done-test-'));
   try {
     const s = new TaskStore(dir);
     const t = s.create('acc', { title: '短信登录' }, 'user');
     s.lead('acc', t.id, { done: done('已上线') });
-    const before = s.get('acc', t.id)!.updatedAt;
-    s.markDoneAnnounced('acc', [t.id], 123);
-    assert.equal(s.get('acc', t.id)!.done!.announcedAt, 123);
-    assert.equal(s.get('acc', t.id)!.updatedAt, before);
-    // 重新读文件也在（重启后不重发）
-    assert.equal(new TaskStore(dir).get('acc', t.id)!.done!.announcedAt, 123);
     let closed = 0;
     s.onClosed = () => closed++;
     s.setStatus('acc', t.id, 'closed');

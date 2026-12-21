@@ -3,12 +3,15 @@
 // 快照 commit 挂在 refs/remote-claude/snapshots/ 下，防止被 git gc 清掉。
 // （改名为 Awen 后仍保留这个 ref 路径，以免已有快照失联。）
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { DiffFile } from '../../shared/protocol';
+import { IdleWatch } from './idlewatch';
+import { killTree } from './killtree';
+import { withLongPaths } from './longpath';
 
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 'errand',
@@ -22,6 +25,17 @@ export interface GitRunOpts {
   timeoutMs?: number;
   /** 会话停止 / 放弃启动时杀掉 git */
   signal?: AbortSignal;
+  /**
+   * 多久没有进展就杀掉（不填不看）：进展 = git 有输出，或 progress() 的值变了（例如检出目录里的文件数）。
+   * 电脑睡眠的那段时间不算（见 idlewatch.ts），笔记本合盖一夜醒来不会立刻判超时。
+   */
+  idleMs?: number;
+  /** 进展探针：返回一个会随进展变大的数（文件数 + 字节数之类）；抛错当作没变 */
+  progress?: () => number | Promise<number>;
+  /** 多久看一次进展（默认 30 秒） */
+  progressEveryMs?: number;
+  /** 有进展时回调（runner 用来给启动看门狗续命） */
+  onProgress?: () => void;
 }
 
 export function gitRun(cwd: string, args: string[], env?: Record<string, string>, opts?: GitRunOpts): Promise<string> {
@@ -37,26 +51,29 @@ function git(cwd: string, args: string[], env?: Record<string, string>, opts: Gi
     let settled = false;
     let killedWhy: Error | undefined;
     const timers: NodeJS.Timeout[] = [];
+    let idle: IdleWatch | undefined;
     const finish = (err: Error | undefined, out = '') => {
       if (settled) return;
       settled = true;
       for (const t of timers) clearTimeout(t);
+      idle?.stop();
       opts.signal?.removeEventListener('abort', onAbort);
       if (err) reject(err);
       else resolve(out);
     };
-    const child = execFile(
-      'git',
-      ['-c', 'core.quotePath=false', ...args],
-      { cwd, env: { ...process.env, ...env }, maxBuffer: 256 * 1024 * 1024, windowsHide: true },
-      (err, stdout, stderr) => finish(killedWhy ?? (err ? new Error(stderr.trim() || err.message) : undefined), stdout),
-    );
+    // 可能要中途杀掉的（有超时 / 能取消）：Mac / Linux 上单独一个进程组，杀的时候连 git 自己拉起的子进程一起杀
+    // （git worktree add 会再起一个 git reset --hard 去检出，只杀父进程的话它变成孤儿继续写文件，Windows 上还占着目录删不掉）
+    const killable = !!(opts.signal || opts.timeoutMs || opts.idleMs);
+    // Windows 上一律开 core.longpaths（Unity 工程的深路径放进 AppData 下的工作目录会超过 260，见 longpath.ts）
+    const gitArgs = ['-c', 'core.quotePath=false', ...withLongPaths(args)];
+    const childOpts = { cwd, env: { ...process.env, ...env }, maxBuffer: 256 * 1024 * 1024, windowsHide: true };
+    const done = (err: Error | null, stdout: string, stderr: string) => finish(killedWhy ?? (err ? new Error(stderr.trim() || err.message) : undefined), stdout);
+    // execFile 不认 detached（会被丢掉），要单独进程组只能用 spawn
+    const child = killable && process.platform !== 'win32' ? spawnCollect('git', gitArgs, childOpts, done) : execFile('git', gitArgs, childOpts, (err, stdout, stderr) => done(err, stdout, stderr));
     const kill = (why: Error) => {
       if (settled || killedWhy) return;
       killedWhy = why;
-      try {
-        child.kill('SIGKILL');
-      } catch {}
+      killTree(child);
       const t = setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
@@ -69,6 +86,19 @@ function git(cwd: string, args: string[], env?: Record<string, string>, opts: Gi
       kill(abortError(opts.signal!, args));
     }
     opts.signal?.addEventListener('abort', onAbort, { once: true });
+    if (opts.idleMs && opts.idleMs > 0) {
+      const idleMs = opts.idleMs;
+      idle = new IdleWatch({
+        idleMs,
+        everyMs: opts.progressEveryMs,
+        probe: opts.progress,
+        onProgress: opts.onProgress,
+        onIdle: () => kill(new Error(`git ${args[0]} 已经 ${Math.max(1, Math.round(idleMs / 60_000))} 分钟没有进展（没有新文件写出来），已终止`)),
+      });
+      const bump = () => idle?.bump();
+      child.stdout?.on('data', bump);
+      child.stderr?.on('data', bump);
+    }
     if (opts.timeoutMs && opts.timeoutMs > 0) {
       const t = setTimeout(
         () => kill(new Error(`git ${args[0]} 超过 ${Math.max(1, Math.round(opts.timeoutMs! / 60_000))} 分钟没完成，已终止`)),
@@ -78,6 +108,50 @@ function git(cwd: string, args: string[], env?: Record<string, string>, opts: Gi
       timers.push(t);
     }
   });
+}
+
+/** 像 execFile 一样收集输出，但用 spawn + detached 起（自己一个进程组，killTree 能连子进程一起杀） */
+function spawnCollect(
+  cmd: string,
+  args: string[],
+  o: { cwd: string; env: NodeJS.ProcessEnv; maxBuffer: number; windowsHide: boolean },
+  cb: (err: Error | null, stdout: string, stderr: string) => void,
+): ChildProcess {
+  const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, windowsHide: o.windowsHide, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  let size = 0;
+  let over: Error | undefined;
+  let called = false;
+  const call = (e: Error | null) => {
+    if (called) return;
+    called = true;
+    cb(e, Buffer.concat(out).toString('utf8'), Buffer.concat(err).toString('utf8'));
+  };
+  const take = (list: Buffer[]) => (b: Buffer) => {
+    size += b.length;
+    if (size > o.maxBuffer) {
+      if (!over) {
+        over = new Error(`${cmd} 输出超过 ${o.maxBuffer} 字节`);
+        try {
+          process.kill(-child.pid!, 'SIGKILL');
+        } catch {}
+      }
+      return;
+    }
+    list.push(b);
+  };
+  child.stdout!.on('data', take(out));
+  child.stderr!.on('data', take(err));
+  child.on('error', (e) => call(e));
+  child.on('close', (code, signal) => {
+    if (over) return call(over);
+    if (code === 0) return call(null);
+    const e = new Error(`Command failed: ${cmd} ${args.join(' ')}${signal ? `（${signal}）` : ''}\n${Buffer.concat(err).toString('utf8')}`) as Error & { code?: number | null };
+    e.code = code;
+    call(e);
+  });
+  return child;
 }
 
 function abortError(signal: AbortSignal, args: string[]): Error {

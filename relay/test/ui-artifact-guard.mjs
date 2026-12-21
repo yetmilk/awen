@@ -62,7 +62,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
 };
 await new Promise((r) => (agent.onopen = r));
-send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); send({ t: 'sup_call', reqId, roundId, tool, args }); });
 const waitFor = async (pred, what, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = agentMsgs.find(pred); if (m) { agentMsgs.splice(agentMsgs.indexOf(m), 1); return m; } await sleep(30); } throw new Error('等不到 ' + what + '\n' + log.slice(-2000)); };
@@ -121,12 +121,12 @@ const STATUS_LAYOUT = `(() => {
 fs.mkdirSync('out', { recursive: true });
 
 try {
-  const c = await creply({ t: 'task_create', title: '火炮指引', lead: true, text: '出个动画稿' });
+  // 事项直接绑一个执行会话，稿子由它交
+  const c = await creply({ t: 'task_create', title: '火炮指引', text: '出个动画稿', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  const W = (await call(r.roundId, 'create_worker', { project: 'app', text: '做动画稿' })).data?.sessionId;
-  send({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' });
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
+  send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
   send({ t: 'event', sessionId: W, event: { kind: 'deliver', items: [{ kind: 'html', name: 'out/s.html', title: '静态稿', html: STATIC }] } });
   await sleep(300);
@@ -151,11 +151,11 @@ try {
   await cmd('Page.navigate', { url: `${base}/` });
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/t/${A}'; location.reload(); 1`);
-  check(await until(`document.querySelectorAll('.task-page .art-slot .ad-card:not(.ad-missing)').length >= 2`), '事项聊天里有两张交互稿卡片');
-  await ev(`[...document.querySelectorAll('.task-page .ad-card')].forEach((c) => c.scrollIntoView()); [...document.querySelectorAll('.task-page .ad-card')].at(-1).scrollIntoView({ block: 'center' }); 1`);
+  check(await until(`document.querySelectorAll('#timeline .art-slot .ad-card:not(.ad-missing)').length >= 2`), '执行会话里有两张交互稿卡片');
+  await ev(`[...document.querySelectorAll('#timeline .ad-card')].forEach((c) => c.scrollIntoView()); [...document.querySelectorAll('#timeline .ad-card')].at(-1).scrollIntoView({ block: 'center' }); 1`);
 
   // ---- 缩略图：画完首屏就暂停 ----
-  const thumb = await frameOf('.task-page .ad-card[data-art-title="动画稿"] .ad-thumb iframe');
+  const thumb = await frameOf('#timeline .ad-card[data-art-title="动画稿"] .ad-thumb iframe');
   await sleep(3500);
   const t1 = await ev('window.__frames', thumb);
   await sleep(1000);
@@ -164,7 +164,7 @@ try {
   await shot('out/artifact-guard-chat.png');
 
   // ---- 打开动画稿：负半径、循环里的错误都不会让画面停住或变黑 ----
-  await ev(`document.querySelector('.task-page .ad-card[data-art-title="动画稿"]').click(); 1`);
+  await ev(`document.querySelector('#timeline .ad-card[data-art-title="动画稿"]').click(); 1`);
   check(await until(`!!document.querySelector('.ad-viewer .ad-stage iframe')`), '点卡片全屏打开');
   let sid = await frameOf('.ad-viewer .ad-stage iframe');
   check(await until(`window.__frames > 120`, 10000, sid), '动画一直在跑（循环里抛了错也没断）', await ev('window.__frames', sid));
@@ -185,15 +185,15 @@ try {
   const bright = await ev(BRIGHT, sid);
   check((await ev('window.__frames', sid)) > f1 && bright > 100, '尺寸变化、画布重建后画面还在（不黑），动画还在跑', `亮度 ${bright}`);
   await shot('out/artifact-guard-error.png');
-  // 让 AI 修：把报错发给负责 AI
+  // 让 AI 修：把报错发给事项的执行会话
   await ev(`[...document.querySelectorAll('.ad-status.err button')].find((b) => b.textContent === '让 AI 修').click(); 1`);
   check(await until(`!document.querySelector('.ad-viewer .ad-status:not([hidden])')`), '发出去后报错条收起');
-  check(/手机上打开 v1 时稿子报错：.*undefinedThing/.test(JSON.stringify(cmsgs)), '报错原因作为意见发给负责 AI', JSON.stringify(cmsgs).slice(-400));
+  check(/手机上打开 v1 时稿子报错：.*undefinedThing/.test(JSON.stringify(cmsgs)), '报错原因作为意见发给执行会话', JSON.stringify(cmsgs).slice(-400));
   await ev(`history.back(); 1`);
   await until(`!document.querySelector('.ad-viewer')`);
 
   // ---- 静态稿：点开预览器用的是缩略图下载过的缓存 ----
-  await ev(`document.querySelector('.task-page .ad-card[data-art-title="静态稿"]').click(); 1`);
+  await ev(`document.querySelector('#timeline .ad-card[data-art-title="静态稿"]').click(); 1`);
   sid = await frameOf('.ad-viewer .ad-stage iframe');
   const nav = await ev(`(() => { const e = performance.getEntriesByType('navigation')[0]; return { t: e.transferSize, b: e.decodedBodySize }; })()`, sid);
   check(nav && nav.b > 5000 && nav.t < 1000, '点开预览器不再重新下载（用缩略图下载过的缓存）', JSON.stringify(nav));

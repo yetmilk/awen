@@ -13,21 +13,20 @@ const B = ctx.AwenBoard;
 /** vm 里出来的对象 / 数组换成本地的（deepStrictEqual 会比原型） */
 const J = (x: unknown) => JSON.parse(JSON.stringify(x));
 
-test('分组：已停 > 等你 > 在干活 > 在等条件 > 观察中 > 做完；按 relay 算的状态分', () => {
-  assert.deepEqual(J(B.GROUPS.map((g: any) => g.key)), ['stopped', 'ask', 'running', 'waiting', 'observing', 'done']);
+test('分组：已停 > 等你 > 在干活 > 在等条件 > 观察中（没有“做完待关闭”）；按 relay 算的状态分', () => {
+  assert.deepEqual(J(B.GROUPS.map((g: any) => g.key)), ['stopped', 'ask', 'running', 'waiting', 'observing']);
   assert.deepEqual(J(B.GROUPS.filter((g: any) => g.open).map((g: any) => g.key)), ['stopped', 'ask']);
   assert.equal(B.groupOf(null), null);
   assert.equal(B.groupOf({ kind: 'stopped', reason: 'idle' }), 'stopped');
   assert.equal(B.groupOf({ kind: 'working' }), 'running');
   assert.equal(B.groupOf({ kind: 'observing' }), 'observing');
   assert.equal(B.groupOf({ kind: 'waiting', on: 'user' }), 'ask');
-  assert.equal(B.groupOf({ kind: 'waiting', on: 'close' }), 'done');
   assert.equal(B.groupOf({ kind: 'waiting', on: 'resource' }), 'waiting');
   assert.equal(B.groupOf({ kind: 'waiting', on: 'parked' }), 'waiting');
   // 旧 relay 没给状态时的退回分法
   assert.equal(B.group({ closed: true, needs: true }), null);
   assert.equal(B.group({ needs: true, done: true, stuck: true }), 'ask');
-  assert.equal(B.group({ done: true, stuck: true }), 'done');
+  assert.equal(B.group({ done: true, stuck: true }), 'stopped', '旧数据里的 done 不再单独成组');
   assert.equal(B.group({ stuck: true }), 'stopped');
   assert.equal(B.group({}), 'running');
 });

@@ -2,10 +2,11 @@
 // 先 origin，没有就取第一个远程；归一化后只留“主机/路径”（用户名、token 不出电脑），本地路径的远程不报。
 import { execFile } from 'node:child_process';
 import { normRemote } from '../../shared/gitremote';
+import { withLongPaths } from './longpath';
 
 const run = (cwd: string, args: string[]) =>
   new Promise<string>((resolve) => {
-    execFile('git', args, { cwd, timeout: 5000, windowsHide: true }, (err, out) => resolve(err ? '' : String(out).trim()));
+    execFile('git', withLongPaths(args), { cwd, timeout: 5000, windowsHide: true }, (err, out) => resolve(err ? '' : String(out).trim()));
   });
 
 export async function gitRemote(dir: string): Promise<string | undefined> {

@@ -67,7 +67,7 @@ const waitSup = async (pred, what, ms = 4000) => { const t0 = Date.now(); while 
 /** 别的设备（假网页）上说一句，秘书回几条 */
 async function secSays(text, lines) {
   csend({ t: 'sup_send', text });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', `秘书轮（${text}）`);
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', `Awen 轮（${text}）`);
   for (const [title, detail] of lines) { const r = await call(sec.roundId, 'post_message', { title, ...(detail ? { detail } : {}) }); if (!r.ok) throw new Error('post_message ' + r.error); }
   done(sec.roundId);
   await sleep(600);
@@ -83,6 +83,7 @@ async function longPress(sel) {
 }
 try {
   await cmd('Runtime.enable');
+  await cmd('Emulation.setFocusEmulationEnabled', { enabled: true });
   const errs = [];
   cdp.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.method === 'Runtime.exceptionThrown') errs.push(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text); });
   // ===== 手机：先在「事项」页 =====
@@ -94,29 +95,41 @@ try {
   await secSays('早上好', [['早，先说下今天的情况'], ['#1 还在跑测试', LONG]]);
   await secSays('还有呢', Array.from({ length: 6 }, (_, i) => [`第 ${i + 3} 条消息`, LONG]));
   const s0 = await waitSup((s) => s.unread === 8, '8 条未读');
-  check(await badge('.mtabs .sup-n') === '8', '手机「秘书」入口显示红色 8', await badge('.mtabs .sup-n'));
+  check(await badge('.dr-btn .sup-n') === '8', '手机「Awen」入口显示红色 8', await badge('.dr-btn .sup-n'));
   await shot('out/supread-phone-badge.png');
   // 长按入口：菜单里有“全部标为已读”，松手不跳页
-  await longPress('.mtab[data-sup-ent]');
-  check(await visible('#sup-entmenu') && /全部标为已读（8 条）/.test(await ev(`document.querySelector('#sup-entmenu').textContent`)), '长按「秘书」出菜单：全部标为已读（8 条）');
-  check(await ev(`location.hash`) === '#/tasks', '长按松手不跳到秘书聊天', await ev(`location.hash`));
+  await ev(`document.querySelector('.dr-btn').click(); 1`);
+  await sleep(450);
+  await longPress('#side [data-sup-ent]');
+  check(await visible('#sup-entmenu') && /全部标为已读（8 条）/.test(await ev(`document.querySelector('#sup-entmenu').textContent`)), '长按「Awen」出菜单：全部标为已读（8 条）');
+  check(await ev(`location.hash`) === '#/tasks', '长按松手不跳到 Awen 聊天', await ev(`location.hash`));
   await shot('out/supread-phone-menu.png');
   await ev(`document.body.click(); 1`);
   await sleep(200);
   check(!(await visible('#sup-entmenu')), '点别处菜单收起');
-  // 打开秘书聊天：读到最新、插分隔线、右上“↑ 8 条新消息”
-  await ev(`document.querySelector('.mtab[data-sup-ent]').click(); 1`);
+  // 打开秘书聊天：先滚到第一条没读的（“以下为新消息”在顶上），看到了的才算读；没看到的带红点，“↓ N 条未读”
+  await ev(`document.querySelector('#side [data-sup-ent]').click(); 1`);
   await sleep(1500);
-  const s1 = await waitSup((s) => s.unread === 0, '打开聊天后清零');
-  check(s1.readSeq === s0.lastSeq, '打开秘书聊天 = 读到最新（relay 记下）', JSON.stringify({ readSeq: s1.readSeq, last: s0.lastSeq }));
-  const div = await ev(`(() => { const d = document.getElementById('sup-newline'); const n = d && d.nextElementSibling; return d ? { text: d.textContent, next: n?.textContent.slice(0, 40), prevIsUser: !!d.previousElementSibling?.classList.contains('user') } : null; })()`);
+  const s1 = await waitSup((s) => s.unread > 0 && s.unread < 8, '打开聊天后读掉看到的几条');
+  check(s1.readSeq > s0.readSeq && s1.readSeq < s0.lastSeq, '打开 Awen 聊天：只读到看到的那条（relay 记下）', JSON.stringify({ readSeq: s1.readSeq, unread: s1.unread, last: s0.lastSeq }));
+  const div = await ev(`(() => { const d = document.getElementById('sup-newline'); const n = d && d.nextElementSibling; const t = document.getElementById('timeline').getBoundingClientRect(); const r = d?.getBoundingClientRect(); return d ? { text: d.textContent, next: n?.textContent.slice(0, 40), top: r.top >= t.top - 2 && r.bottom <= t.bottom } : null; })()`);
   check(div && div.text === '以下为新消息' && /早，先说下今天的情况/.test(div.next), '第一条新消息前插“以下为新消息”', JSON.stringify(div));
-  check(await visible('.sup-newpill') && (await ev(`document.querySelector('.sup-newpill').textContent`)) === '↑ 8 条新消息', '右上角“↑ 8 条新消息”', await ev(`document.querySelector('.sup-newpill')?.outerHTML`));
+  check(div?.top, '打开时滚到第一条没读的（分隔线在屏幕上）', JSON.stringify(div));
+  const dots = await ev(`document.querySelectorAll('#timeline > .sup-msg.sup-unread:not([data-read])').length`);
+  check(dots > 0 && dots < 8, '没看到的消息带红点', dots);
+  check(await visible('.sup-newpill') && /^↓ ?\d+ 条未读$/.test(await ev(`document.querySelector('.sup-newpill').textContent`)), '下面浮条“↓ N 条未读”', await ev(`document.querySelector('.sup-newpill')?.outerHTML`));
+  check(await badge('.dr-btn .sup-n') === String(s1.unread), '☰ 上是还没看到的条数', await badge('.dr-btn .sup-n'));
+  check((await ev(`document.querySelector('.sup-newpill').textContent`)).match(/\d+/)?.[0] === (await badge('.dr-btn .sup-n')), '手机 ☰ 上的数字和箭头上的条数一样');
   await shot('out/supread-phone-open.png');
-  await ev(`document.querySelector('.sup-newpill').click(); 1`);
-  await sleep(900);
-  const inView = await ev(`(() => { const t = document.getElementById('timeline').getBoundingClientRect(); const d = document.getElementById('sup-newline').getBoundingClientRect(); return d.top >= t.top - 2 && d.bottom <= t.bottom; })()`);
-  check(inView && !(await visible('.sup-newpill')), '点了跳到分隔线，浮条收起');
+  // 一路点浮条往下看：全看完 = 读到最新
+  for (let i = 0; i < 10 && (await visible('.sup-newpill')); i++) {
+    await ev(`document.querySelector('.sup-newpill').click(); 1`);
+    await sleep(700);
+  }
+  await ev(`(() => { const t = document.getElementById('timeline'); t.scrollTop = t.scrollHeight; return 1; })()`);
+  await sleep(800);
+  const s2 = await waitSup((s) => s.unread === 0, '看完后清零');
+  check(s2.readSeq === s0.lastSeq && !(await visible('.sup-newpill')), '往下看完：读到最新，浮条收起', JSON.stringify({ readSeq: s2.readSeq, last: s0.lastSeq }));
   await shot('out/supread-phone-divider.png');
   // 开着聊天时来的新消息：直接算读（不加分隔线、入口不亮）
   await secSays('嗯', [['收到']]);
@@ -127,12 +140,14 @@ try {
   await sleep(800);
   await secSays('再来两条', [['第十二条'], ['第十三条']]);
   await waitSup((s) => s.unread === 2, '2 条未读');
-  check(await badge('.mtabs .sup-n') === '2', '回到事项页：入口显示 2');
-  await longPress('.mtab[data-sup-ent]');
+  check(await badge('.dr-btn .sup-n') === '2', '回到事项页：入口显示 2');
+  await ev(`document.querySelector('.dr-btn').click(); 1`);
+  await sleep(450);
+  await longPress('#side [data-sup-ent]');
   await ev(`document.querySelector('[data-sup-menu="all"]').click(); 1`);
   await waitSup((s) => s.unread === 0, '全部标为已读');
   await sleep(200);
-  check(await badge('.mtabs .sup-n') === '', '菜单里“全部标为已读”：入口数字消失、relay 清零');
+  check(await badge('.dr-btn .sup-n') === '', '菜单里“全部标为已读”：入口数字消失、relay 清零');
   await ev(`location.hash = '#/'; 1`);
   await sleep(1200);
   check(await ev(`!document.getElementById('sup-newline')`), '都读过了再打开：没有分隔线');
@@ -143,13 +158,13 @@ try {
   await sleep(2200);
   await secSays('电脑上看看', [['#1 做完了，结果在卡片上'], ['另外 #2 在等你回答']]);
   await waitSup((s) => s.unread === 2, '电脑：2 条未读');
-  check(await badge('#side .side-link[data-sup-ent] .sup-n') === '2', '电脑左栏「秘书」显示红色 2', await badge('#side .side-link[data-sup-ent] .sup-n'));
-  check(await visible('#sup-notify') && /另外 #2 在等你回答/.test(await ev(`document.getElementById('sup-notify').textContent`)), '不在秘书页：右下角弹新消息卡片');
+  check(await badge('#side .side-link[data-sup-ent] .sup-n') === '2', '电脑左栏「Awen」显示红色 2', await badge('#side .side-link[data-sup-ent] .sup-n'));
+  check(await visible('#sup-notify') && /另外 #2 在等你回答/.test(await ev(`document.getElementById('sup-notify').textContent`)), '不在 Awen 页：右下角弹新消息卡片');
   await shot('out/supread-desk-badge.png');
   // 右键入口出菜单
   await ev(`(() => { const e = document.querySelector('#side .side-link[data-sup-ent]'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 10 })); return 1; })()`);
   await sleep(200);
-  check(await visible('#sup-entmenu'), '右键「秘书」出菜单');
+  check(await visible('#sup-entmenu'), '右键「Awen」出菜单');
   await ev(`document.body.click(); 1`);
   // 悬停 ✓：全部已读
   check(await ev(`!document.querySelector('#side .sup-allread').hidden`), '有未读时有 ✓（悬停显示）');
@@ -167,12 +182,47 @@ try {
   check(await badge('#side .side-link[data-sup-ent] .sup-n') === '', '别的设备读了：电脑上的数字跟着消失');
   // 在电脑上打开秘书聊天
   await secSays('最后', [['最后一条']]);
-  await ev(`document.querySelector('#side .side-link[data-sup-ent]').click(); 1`);
+  await ev(`(() => { const e = document.querySelector('#side .side-link[data-sup-ent]'); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); e.click(); return 1; })()`);
   await sleep(1500);
-  await waitSup((s) => s.unread === 0, '电脑上打开聊天清零');
+  await waitSup((s) => s.unread === 0, '电脑上打开聊天清零（一屏放得下）');
   check(await ev(`!!document.getElementById('sup-newline')`), '电脑上打开聊天：有“以下为新消息”');
   await shot('out/supread-desk-open.png');
-  check(!errs.length, '页面没有脚本报错', errs.join('\n'));
+  // 窗口不在前面（在用别的窗口）：开着聊天也不算读，消息滚上去了留着红点；回来点“↑ N 条未读”跳过去
+  await ev(`document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); 1`);
+  await secSays('切走了', Array.from({ length: 5 }, (_, i) => [`切走时第 ${i + 1} 条`, LONG]));
+  await ev(`(() => { const t = document.getElementById('timeline'); t.scrollTop = t.scrollHeight; t.dispatchEvent(new Event('scroll')); return 1; })()`);
+  await sleep(500);
+  const away = await waitSup((s) => s.unread >= 5, '窗口不在前面：不算读');
+  check(away.unread >= 5 && (await badge('#side .side-link[data-sup-ent] .sup-n')) !== '', '窗口不在前面：新消息不算读，左栏有数字', JSON.stringify({ unread: away.unread }));
+  await ev(`delete document.hasFocus; window.dispatchEvent(new Event('focus')); 1`);
+  await sleep(300);
+  check((await waitSup((s) => s.unread >= 5, '切回窗口、还没动鼠标')).unread >= 5, '切回窗口但还没动鼠标：还不算读');
+  await ev(`document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })); 1`); // 人回来了，动了一下鼠标
+  await sleep(600);
+  const pillTxt = await ev(`(() => { const p = document.querySelector('.sup-newpill'); return p && !p.hidden ? p.textContent : ''; })()`);
+  check(/^↑ ?\d+ 条未读$/.test(pillTxt), '回到窗口：上面有“↑ N 条未读”箭头', pillTxt);
+  const sideN = await badge('#side .side-link[data-sup-ent] .sup-n');
+  check(pillTxt.match(/\d+/)?.[0] === sideN, '左栏数字和箭头上的条数一样', JSON.stringify({ pillTxt, sideN }));
+  await shot('out/supread-desk-uparrow.png');
+  for (let i = 0; i < 10 && (await visible('.sup-newpill')); i++) {
+    await ev(`document.querySelector('.sup-newpill').click(); 1`);
+    await sleep(700);
+  }
+  await waitSup((s) => s.unread === 0, '点箭头一路看完');
+  check(!(await visible('.sup-newpill')), '点箭头跳过去看完：读到最新、箭头收起');
+  // 窗口在前面，但人走开了（2 分钟没动鼠标键盘，比如拿手机看 Awen）：电脑不替你读，手机上照样有未读
+  await ev(`window.dispatchEvent(new Event('blur')); 1`); // 测试里用 blur 把“上次动过”清零，焦点仍在（无头浏览器模拟焦点）
+  await secSays('人走开了', Array.from({ length: 3 }, (_, i) => [`人不在电脑前第 ${i + 1} 条`, LONG]));
+  await ev(`(() => { const t = document.getElementById('timeline'); t.scrollTop = t.scrollHeight; t.dispatchEvent(new Event('scroll')); return 1; })()`);
+  await sleep(500);
+  const idle = await waitSup((s) => s.unread >= 3, '人不在电脑前：不算读');
+  check(idle.unread >= 3, '窗口在前面但人不在（没动鼠标键盘）：电脑不把新消息算读', JSON.stringify({ unread: idle.unread }));
+  await ev(`document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })); 1`);
+  await sleep(600);
+  const backN = Number(await badge('#side .side-link[data-sup-ent] .sup-n'));
+  const backPill = await ev(`document.querySelector('.sup-newpill')?.textContent ?? ''`);
+  check(backN > 0 && backN < idle.unread && /^[↑↓] ?\d+ 条未读$/.test(backPill) && backPill.includes(String(backN)), '回来动一下鼠标：屏幕上的算读，没露出来的留着“N 条未读”箭头', JSON.stringify({ backN, backPill }));
+  check(!errs.length, "页面没有脚本报错", errs.join("\n---\n"));
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);
 chrome.kill(); relay.kill();

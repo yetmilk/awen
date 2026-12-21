@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>投进收件箱</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fffdf8; color: #1c2722; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { display: flex; flex-direction: column; padding: 14px 16px; box-sizing: border-box; border: 1px solid #e3d9c6; border-radius: 14px; overflow: hidden; -webkit-app-region: drag; }
+  .h { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+  .h span { margin-left: auto; font-weight: 400; font-size: 12px; color: #6e7972; }
+  .clip { display: flex; gap: 8px; align-items: center; background: #f2ebde; border-radius: 10px; padding: 6px 8px; font-size: 12.5px; color: #3b4842; margin-bottom: 8px; -webkit-app-region: no-drag; }
+  .clip .t { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .clip img { height: 40px; border-radius: 6px; }
+  .clip.off { opacity: .45; text-decoration: line-through; }
+  button { font: inherit; border: 0; border-radius: 99px; padding: 5px 13px; cursor: pointer; -webkit-app-region: no-drag; }
+  .lnk { background: none; color: #2f5d4d; font-weight: 600; padding: 0 4px; font-size: 12px; }
+  textarea { flex: 1; width: 100%; border: 0; outline: 0; resize: none; background: transparent; font: inherit; font-size: 15px; -webkit-app-region: no-drag; color: inherit; }
+  .f { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6e7972; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid #e3d9c6; border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
+  .sp { flex: 1; }
+  .go { background: #2f5d4d; color: #f5ecda; font-weight: 600; }
+  .no { background: #f2ebde; color: #3b4842; }
+  .err { color: #b3412e; font-size: 12.5px; min-height: 18px; }
+</style>
+</head>
+<body>
+  <div class="h">投进收件箱<span id="sc"></span></div>
+  <div class="clip" id="clip" hidden><img id="img" alt="" hidden><div class="t" id="ct"></div><button class="lnk" id="tog">不带</button></div>
+  <textarea id="note" placeholder="补一句（可以不写），比如：这是郝季要的那张表"></textarea>
+  <div class="err" id="err"></div>
+  <div class="f"><kbd>Enter</kbd>投进去<kbd>Shift+Enter</kbd>换行<kbd>Esc</kbd>关掉<span class="sp"></span><button class="no" id="cancel">取消</button><button class="go" id="go">投进去</button></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let noClip = false, busy = false;
+  window.capture.onInit((d) => {
+    noClip = false; busy = false;
+    $('err').textContent = '';
+    $('note').value = '';
+    $('sc').textContent = '快捷收集 ' + (d.shortcut || '').replace('Alt+Command+', '⌥⌘').replace('Control+Alt+', 'Ctrl+Alt+');
+    const has = !!(d.text || d.thumb);
+    $('clip').hidden = !has;
+    $('clip').classList.remove('off');
+    $('tog').textContent = '不带';
+    $('ct').textContent = d.text ? '剪贴板：「' + d.text.slice(0, 200) + '」' : '剪贴板里的图片';
+    $('img').hidden = !d.thumb;
+    if (d.thumb) $('img').src = d.thumb;
+    setTimeout(() => $('note').focus(), 30);
+  });
+  $('tog').onclick = () => { noClip = !noClip; $('clip').classList.toggle('off', noClip); $('tog').textContent = noClip ? '带上' : '不带'; };
+  async function go() {
+    if (busy) return;
+    busy = true;
+    $('err').textContent = '';
+    $('go').textContent = '正在投…';
+    const r = await window.capture.submit({ note: $('note').value, noClip });
+    busy = false;
+    $('go').textContent = '投进去';
+    if (!r.ok) $('err').textContent = r.error || '没投进去';
+  }
+  $('go').onclick = go;
+  $('cancel').onclick = () => window.capture.close();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') window.capture.close();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); }
+  });
+</script>
+</body>
+</html>

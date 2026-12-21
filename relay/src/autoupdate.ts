@@ -1,6 +1,6 @@
 // 电脑端落后于 origin/main 时自动更新（不再推“更新电脑端 · 某电脑，落后 N 个提交，点卡片去更新”）：
 // relay 定期看每台电脑，落后了就替你发一键更新（self_update）。电脑端自己拉代码（git merge --ff-only）、
-// 等空闲（没有运行中的工人 / 总管轮次）再退出，由 launchd / start.ps1 拉起新版本——绝不在工人干活中途重启（见 agent/src/selfupdate.ts）。
+// 按账号设置的时机（autowhen.ts：立即 / 等空闲 / 不自动更新，Awen 用 set_auto_update 改）退出，由 launchd / start.ps1 拉起新版本（见 agent/src/selfupdate.ts）。
 //
 // 成功：静默，只在电脑卡片（update 状态）和 relay 日志里留痕。
 // 失败（不受 launchd / start.ps1 管不能自己重启、电脑端太旧、拉代码冲突 / 有没提交的改动、重启后没连上、重启后版本没变）：
@@ -41,6 +41,8 @@ export interface AutoUpdateState {
   fail?: AutoFail;
   /** 要提醒你的失败（key 一样的只提醒一次；成功后清掉） */
   notify?: { key: string; text: string; at: number };
+  /** 最近一次自动发起更新的时间（立即重启的两次之间至少隔一段，见 autowhen.ts） */
+  lastAt?: number;
 }
 
 export const newAutoState = (): AutoUpdateState => ({ attempts: 0 });
@@ -91,6 +93,7 @@ export function autoDecide(st: AutoUpdateState, m: AutoMachineView, now: number)
 /** 发出自动更新了 */
 export function autoStarted(st: AutoUpdateState, target: string, from: string | undefined, now: number) {
   st.target = target;
+  st.lastAt = now;
   st.inflight = { target, ...(from ? { from } : {}), at: now };
 }
 

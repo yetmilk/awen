@@ -10,7 +10,7 @@
     "start": "electron .",
     "dev": "ERRAND_DEBUG=1 electron .",
     "icons": "node scripts/make-icons.mjs",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/local.js && node --check src/local-preload.js && node --check src/local-ui.js && node --check src/agenthost.js && node --check src/appupdater.js && node --check src/agentpath.js && node --check src/proctree.js && node --check src/autostart.js",
+    "check": "node --check src/main.js && node --check src/capture.js && node --check src/capture-preload.js && node --check src/preload.js && node --check src/local.js && node --check src/local-preload.js && node --check src/local-ui.js && node --check src/local-update.js && node --check src/update-menu.js && node --check src/local-models.js && node --check src/agenthost.js && node --check src/appupdater.js && node --check src/appupdate-core.js && node --check src/agentpath.js && node --check src/proctree.js && node --check src/autostart.js && node --check src/gitagent.js && node --check src/datadir.js && node --check src/local-datadir.js",
     "build": "npm run icons && npm run agent -- darwin-arm64 && electron-builder --mac --arm64",
     "build:dir": "npm run icons && npm run agent -- darwin-arm64 && electron-builder --mac --arm64 --dir",
     "build:win": "npm run icons && npm run agent -- win32-x64 && electron-builder --win --x64",

@@ -2,9 +2,12 @@
 // 分工表按账号存在 DATA_DIR/routing/<账号>.json；调研时挑能联网调研的电脑，用用户自己的每家模型各跑一遍（research_run），
 // 全部交回后合并（shared/routing.ts 的 mergeResearch），等用户采纳 / 逐条改 / 先不用。server.ts 里只有几行接线。
 // 第 3 步（按分工派活、画图）还没接：派活时用 hub.modelFor(acc, role)。
+import { cleanPlanUsage } from './quotas';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { rawModelId } from './leadmodel';
+import { cleanGeminiQuota } from '../../shared/gemini';
 import type { RelayToAgent } from '../../shared/protocol';
 import {
   FACTORY,
@@ -40,7 +43,7 @@ export const ROUTING_REQUESTS = ['routing_get', 'routing_set', 'routing_adopt', 
 const DAY = 86_400_000;
 const JOB_TIMEOUT_MS = 20 * 60_000;
 /** 调研前还不知道用哪个型号：先写家名，交回时换成实际用的型号 ID */
-const RESEARCH_BY: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI' };
+const RESEARCH_BY: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', google: 'Gemini' };
 
 /** relay 里一台电脑（server.ts 的 Machine 的一部分） */
 export interface RoutingMachine {
@@ -81,6 +84,15 @@ interface Saved {
   history?: ResearchResult[];
 }
 
+// 这三项由实际启动设置管理。旧版逐行保存和采纳调研也经同一入口写入。
+const DEFAULT_ROLES = ['secretary', 'lead', 'light'] as const;
+type DefaultRole = typeof DEFAULT_ROLES[number];
+type DefaultPatch = Partial<Record<DefaultRole, string>>;
+interface RoleDefaults {
+  read(acc: string): Record<DefaultRole, { selected?: string; fallback: string }>;
+  write(acc: string, patch: DefaultPatch): void;
+}
+
 export class RoutingHub {
   private providers = new Map<string, ProviderInfo[]>();
   private jobs = new Map<string, Job>();
@@ -90,6 +102,7 @@ export class RoutingHub {
     dataDir: string,
     private machines: (acc: string) => RoutingMachine[],
     private now: () => number = Date.now,
+    private defaults?: RoleDefaults,
   ) {
     this.dir = path.join(dataDir, 'routing');
   }
@@ -99,7 +112,7 @@ export class RoutingHub {
   /** 电脑上报了它连了哪几家（providers 消息） */
   noteProviders(machineKey: string, list: unknown) {
     const clean = (Array.isArray(list) ? list : [])
-      .filter((p) => p && (p.id === 'claude' || p.id === 'openai'))
+      .filter((p) => p && (p.id === 'claude' || p.id === 'openai' || p.id === 'google'))
       .map((p) => ({
         id: p.id as ProviderId,
         label: String(p.label ?? p.id).slice(0, 40),
@@ -109,6 +122,8 @@ export class RoutingHub {
         ...(p.canImage ? { canImage: true } : {}),
         ...(p.note ? { note: String(p.note).slice(0, 80) } : {}),
         models: cleanModelLists(p.models),
+        ...(p.id === 'google' && cleanGeminiQuota(p.quota) ? { quota: cleanGeminiQuota(p.quota) } : {}),
+        ...(p.id === 'openai' && cleanPlanUsage(p.usage) ? { usage: cleanPlanUsage(p.usage) } : {}),
       }));
     this.providers.set(machineKey, clean);
   }
@@ -186,6 +201,8 @@ export class RoutingHub {
   private save(acc: string, s: Saved) {
     fs.mkdirSync(this.dir, { recursive: true });
     const f = this.file(acc);
+    // 只持久化工人分工，防止旧记录在清空默认值后重新生效。
+    if (this.defaults) for (const role of DEFAULT_ROLES) delete (s.table.rows as Partial<RoutingTable['rows']>)[role];
     fs.writeFileSync(f + '.tmp', JSON.stringify(s, null, 2));
     fs.renameSync(f + '.tmp', f);
   }
@@ -203,6 +220,17 @@ export class RoutingHub {
       choices[r.id] = modelChoices(r.id, pv.avail);
       const f = FACTORY[r.id];
       factoryRows[r.id] = { model: factoryModel(r.id, pv.avail), reason: f.reason, confidence: f.confidence, sources: f.sources };
+    }
+    if (this.defaults) {
+      const defaults = this.defaults.read(acc);
+      const claudeIds = pv.avail.lists.filter(l => l.provider === 'claude').flatMap(l => l.models.map(m => m.id));
+      for (const role of DEFAULT_ROLES) {
+        const { selected, fallback } = defaults[role];
+        s.table.rows[role] = { model: selected || '', origin: selected ? 'user' : 'factory' };
+        // 调研结果使用原始编号，先解析别名再比较，避免把相同推荐误当成型号变更。
+        effective[role] = { model: rawModelId(selected || fallback, claudeIds), fallback: false };
+        factoryRows[role].model = rawModelId(fallback, claudeIds);
+      }
     }
     const t = s.table;
     const stale = t.remindDays > 0 && t.meta.kind === 'ai' && this.now() - t.meta.at > t.remindDays * DAY;
@@ -381,7 +409,8 @@ export class RoutingHub {
           if (!usable(this.providerView(acc).avail, role, model)) throw new Error(`选不了「${model}」：在线的电脑上没有这个型号，或者这一行用不了它`);
           s.table.rows[role] = { model, origin: 'user' };
         }
-        this.save(acc, s);
+        if (this.defaults && (role === 'secretary' || role === 'lead' || role === 'light')) this.defaults.write(acc, { [role]: model });
+        else this.save(acc, s);
         return this.view(acc);
       }
       case 'routing_reset': {
@@ -418,12 +447,19 @@ export class RoutingHub {
         if (!s.pending?.recs.length) throw new Error('没有可以采纳的调研结果');
         const picks = (msg.picks && typeof msg.picks === 'object' ? msg.picks : {}) as Partial<Record<RoutingRole, string>>;
         // 采纳的模型那家后来断开了：照样记下（表里存的是想用的），用的时候自动退回
-        const av = this.providerView(acc).avail;
-        const current = Object.fromEntries(ROUTING_ROLES.map((r) => [r.id, resolveModel(s.table, r.id, av).model]));
+        const { effective } = this.view(acc);
+        const current = Object.fromEntries(ROUTING_ROLES.map((r) => [r.id, effective[r.id].model]));
         const { table, changed } = adoptResearch(s.table, s.pending, picks, msg.all === true, current);
+        const patch: DefaultPatch = {};
+        for (const role of DEFAULT_ROLES) {
+          // adoptResearch 也会给未勾选的同型号标来源，不能因此将动态默认锁为具体版本。
+          const row = table.rows[role];
+          if (row !== s.table.rows[role] && row.model !== current[role]) patch[role] = row.model;
+        }
         s.table = table;
         delete s.pending;
         this.save(acc, s);
+        if (Object.keys(patch).length) this.defaults?.write(acc, patch);
         return { ...this.view(acc), changed };
       }
     }

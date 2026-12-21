@@ -3,7 +3,7 @@ import path from 'node:path';
 import webpush, { type PushSubscription } from 'web-push';
 import { config } from './env';
 import { getAccount, legacyAccountId } from './accounts';
-import { clearOnDevices, sendToDevices } from './devicepush'; // [app-push]
+import { clearOnDevices, sendToDevices, type PushExtra } from './devicepush'; // [app-push]
 
 const keysFile = path.join(config.dataDir, 'vapid.json');
 const subsFile = path.join(config.dataDir, 'push-subscriptions.json');
@@ -15,7 +15,11 @@ const keys: { publicKey: string; privateKey: string } = fs.existsSync(keysFile)
   : webpush.generateVAPIDKeys();
 if (!fs.existsSync(keysFile)) fs.writeFileSync(keysFile, JSON.stringify(keys));
 
-webpush.setVapidDetails(config.pushContact, keys.publicKey, keys.privateKey);
+// 苹果的网页推送（iPhone 主屏幕网页版）要求 VAPID 的 sub 是真实可用的联系方式，示例地址会被拒（BadJwtToken）：
+// 没设 PUSH_CONTACT 时用这台服务器的公开地址
+const vapidSubject =
+  process.env.PUSH_CONTACT || !config.publicUrl.startsWith('https://') ? config.pushContact : config.publicUrl;
+webpush.setVapidDetails(vapidSubject, keys.publicKey, keys.privateKey);
 
 /** 推送订阅按账号区分 */
 interface Sub {
@@ -58,7 +62,7 @@ function ntfyTopic(accountId: string): string {
 }
 
 /** 通过 ntfy 推送。用 JSON 方式发布，标题里的中文和表情不会有编码问题。 */
-async function sendNtfy(accountId: string, title: string, body: string, url: string): Promise<string> {
+async function sendNtfy(accountId: string, title: string, body: string, url: string, ask = false): Promise<string> {
   const topic = ntfyTopic(accountId);
   if (!ntfyEnabled || !topic) return '未配置';
   try {
@@ -69,6 +73,7 @@ async function sendNtfy(accountId: string, title: string, body: string, url: str
         topic,
         title,
         message: body || ' ',
+        ...(ask ? { priority: 4 } : {}),
         ...(config.publicUrl ? { click: config.publicUrl + url } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
@@ -88,6 +93,7 @@ async function sendWebPush(accountId: string, title: string, body: string, url: 
   if (!mine.length) return '没有订阅';
   const payload = JSON.stringify({ title, body, url, ...(tag ? { tag } : {}) });
   const dead: string[] = [];
+  const fails: string[] = [];
   let ok = 0;
   await Promise.all(
     mine.map(async (s) => {
@@ -96,7 +102,8 @@ async function sendWebPush(accountId: string, title: string, body: string, url: 
         ok++;
       } catch (err: any) {
         if (err?.statusCode === 404 || err?.statusCode === 410) dead.push(s.endpoint);
-        else console.warn('[push] 网页推送失败', err?.statusCode ?? err);
+        else fails.push(`${err?.statusCode ?? ''} ${String(err?.body ?? err?.message ?? '').slice(0, 80)}`.trim()),
+          console.warn('[push] 网页推送失败', err?.statusCode ?? err, String(err?.body ?? '').slice(0, 200), String(s.endpoint).slice(0, 40));
       }
     }),
   );
@@ -104,7 +111,7 @@ async function sendWebPush(accountId: string, title: string, body: string, url: 
     subs = subs.filter((s) => !dead.includes(s.sub.endpoint));
     saveSubs();
   }
-  return `${ok}/${mine.length} 个设备已发送`;
+  return `${ok}/${mine.length} 个设备已发送${fails.length ? `（失败：${[...new Set(fails)].join('；')}）` : ''}`;
 }
 
 /**
@@ -163,12 +170,12 @@ export function clearNotify(accountId: string, tag: string): boolean {
  * 给一个账号同时发网页推送、ntfy 和 App 原生推送，返回各渠道的结果。url 是站内路径，如 /#/s/<id>。
  * tag：同一件事的推送用同一个 tag，手机上新的替换旧的（网页推送、新版 App；旧版 App 忽略它，照旧一条条显示）
  */
-export async function notify(accountId: string, title: string, body: string, url: string, tag?: string) {
+export async function notify(accountId: string, title: string, body: string, url: string, tag?: string, extra?: PushExtra) {
   if (tag) markPushed(accountId, tag);
-  const app = sendToDevices(accountId, title, body, url, tag); // [app-push]
+  const app = sendToDevices(accountId, title, body, url, tag, extra); // [app-push]
   const [webPush, ntfy] = await Promise.all([
     sendWebPush(accountId, title, body, url, tag),
-    sendNtfy(accountId, title, body, url),
+    sendNtfy(accountId, title, body, url, extra?.level === 'ask'),
   ]);
   return { webPush, ntfy, app };
 }

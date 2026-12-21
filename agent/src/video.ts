@@ -264,7 +264,7 @@ export function buildTimeline(o: {
     `# 视频时间线：${o.name}`,
     '',
     `- 时长 ${clock(o.duration)}（${o.duration.toFixed(1)} 秒）；逐帧比较了 ${o.scanned} 帧画面。`,
-    `- 帧：存了 ${o.frames.length} 张，和本文件在同一个文件夹（用 Read 看）；标 ★ 的 ${models} 张已经直接给秘书 / 事项负责 AI 看过。`,
+    `- 帧：存了 ${o.frames.length} 张，和本文件在同一个文件夹（用 Read 看）；标 ★ 的 ${models} 张已经直接给 Awen / 事项负责 AI 看过。`,
     `- 旁白：${TRANSCRIPT_TEXT[o.transcript]}。`,
     '- 说明：“画面变化”是变了之后停稳的样子；“闪动”是画面短暂变了又变回原样；“静止”是这段时间画面完全没变（可能在等待 / 卡住，也可能只是停留，要结合旁白判断）；比一帧还短的闪烁录不下来，鼠标的小移动不算变化。',
     '',
@@ -391,7 +391,7 @@ async function extractFrames(file: string, fps: number, picks: FrameEvent[], dir
 
 // 只放 Awen 界面上人人会说到的词；不放我们开发 Awen 时的术语（relay、agent…）和机器名，免得把别人的讲解往这些词上带（审计 D12）
 const ASR_PROMPT =
-  '这是一段软件操作录屏的讲解，普通话为主。常用词：Awen、秘书、事项、事项页、负责 AI、工人、会话、派活、提醒、电脑端、Claude、合并、推送、部署。';
+  '这是一段软件操作录屏的讲解，普通话为主。常用词：Awen、事项、事项页、负责 AI、工人、会话、派活、提醒、电脑端、Claude、合并、推送、部署。';
 
 export interface Whisper {
   python: string;
@@ -521,13 +521,13 @@ export function warmWhisper(): void {
   if (w) worker(w).start().catch((err) => console.warn('[video] 转文字预热失败', (err as Error).message));
 }
 
-export function transcribe(file: string, duration: number, w: Whisper): Promise<Segment[]> {
+export function transcribe(file: string, duration: number, w: Whisper, prompt = ASR_PROMPT): Promise<Segment[]> {
   const job = asrQueue.then(async () => {
     const wav = path.join(os.tmpdir(), `errand-asr-${process.pid}-${Date.now()}.wav`);
     try {
       const a = await run(findFfmpeg()!, ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { timeoutMs: 5 * 60_000 });
       if (a.code !== 0) throw new Error(a.stderr.trim().split('\n').pop() || '取声音失败');
-      return await worker(w).run(wav, ASR_PROMPT, 120_000 + duration * 3000);
+      return await worker(w).run(wav, prompt, 120_000 + duration * 3000);
     } finally {
       fs.rmSync(wav, { force: true });
     }

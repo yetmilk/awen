@@ -126,7 +126,7 @@ try {
     await js(`location.hash = '#/t/${A}'; 1`);
     await sleep(2500);
     x = await sum();
-    check(x.text === '7 个工人 · 1 个在跑 · 1 个在等回答' && !x.stall && x.open === 'false', `${name}：收起时一行：几个工人 · 在跑 · 在等回答（放不下就不写时间）`, JSON.stringify(x));
+    check(x.text.startsWith('7 个工人 · 1 个在跑') && !x.text.includes('等回答') && !x.stall && x.open === 'false', `${name}：事项工人的请求不显示为待用户回答`, JSON.stringify(x));
     check(await js(`(() => { const b = __doc().querySelector('.bar .tw-sum-text'); return b.scrollWidth <= b.clientWidth; })()`), `${name}：那行小字放得下，没被截断`);
     check(await js(`__doc().querySelector('#task-workers').hidden`), `${name}：默认收起`);
     check(await js(`(() => { const b = __doc().querySelector('.bar').getBoundingClientRect(); return b.height < 80 && !!__doc().querySelector('.bar .title .tw-sum'); })()`), `${name}：那行小字在顶栏标题下面，顶栏没变高`);
@@ -140,8 +140,9 @@ try {
     check(lay.panelH <= lay.vh * 0.56 + 1 && lay.chatH > 100, `${name}：展开的列表最多半屏多一点，聊天区还在`, JSON.stringify(lay));
     const rows = JSON.parse(await js(`JSON.stringify([...__doc().querySelectorAll('#task-workers > .tw-list > a.tw')].map((a) => ({ t: a.querySelector('.tw-top b').textContent, st: a.querySelector('.tw-st').textContent, where: a.querySelector('.tw-where').textContent, act: a.querySelector('.tw-act').textContent.replace(/\\s+/g, ' ').trim() })))`));
     check(rows.length === 5, `${name}：先列 5 个`, rows.length);
-    check(rows[0]?.t === '选登录方式' && rows[0].st === '等你决定' && /验证码还是密码登录？\s?·\s?(刚刚|\d+ 分钟前)$/.test(rows[0].act), `${name}：在等回答的排第一，第三行是问题 · 时间`, JSON.stringify(rows[0]));
-    check(rows[1]?.t === '改登录页样式' && rows[1].st === '运行中' && rows[1].where === '家里Mac · game' && rows[1].act.startsWith('正在改登录页'), `${name}：标题 + 状态；电脑 · 项目；最后在做什么（中文短摘要，不带“最近：”）`, JSON.stringify(rows[1]));
+    const asking = rows.find(row => row.t === '选登录方式');
+    check(asking?.st === '已交事项负责 AI' && asking.act.includes('见事项聊天'), `${name}：工人问题归事项负责 AI`, JSON.stringify(asking));
+    check(rows[0]?.t === '改登录页样式' && rows[0].st === '运行中' && rows[0].where === '家里Mac · game' && rows[0].act.startsWith('正在改登录页'), `${name}：标题 + 状态；电脑 · 项目；最后在做什么（中文短摘要，不带“最近：”）`, JSON.stringify(rows[0]));
     const all = JSON.parse(await js(`JSON.stringify([...__doc().querySelectorAll('#task-workers a.tw')].map((a) => [a.querySelector('.tw-top b').textContent, a.querySelector('.tw-st').textContent, a.querySelector('.tw-where').textContent, a.querySelector('.tw-act').textContent]))`));
     const done = all.find((y) => y[0] === '修按钮颜色');
     // 手机那一轮打开过这个会话（看过就不再是“做完了”）：电脑这一轮至少还显示它最后说的话
@@ -174,6 +175,13 @@ try {
 
     // 点工人进会话；会话页上有“事项：做登录页”，点了回到事项
     if (mobile) {
+    await js(`location.hash = '#/s/${W.ask}'; 1`);
+    await sleep(1000);
+    check(await js(`!document.querySelector('#pending-box,[data-action="pending-opt"],#s-pin:not([hidden])') &&
+      document.querySelector('#s-pill')?.innerText.includes('事项负责 AI') &&
+      !document.querySelector('#timeline').innerText.includes('需要你决定')`), '手机：事项工人不直接要求用户决定');
+    await js(`history.back(); 1`);
+    await sleep(900);
     await js(`__doc().querySelector('.bar .tw-sum').click(); 1`);
     await sleep(300);
     await js(`[...__doc().querySelectorAll('#task-workers a.tw')].find((a) => a.textContent.includes('改登录页样式')).click(); 1`);
@@ -200,7 +208,7 @@ try {
       await js(`[...__doc().querySelectorAll('#task-workers a.tw')].find((a) => a.textContent.includes('改登录页样式')).click(); 1`);
       await sleep(1200);
       check(await js(`location.hash`) === `#/~/s/${W.run}` && (await js(`__win().location.hash`)) === `#/s/${W.run}`, `${name}：点工人在右侧分栏里打开它的会话`, await js(`location.hash`));
-      check(await js(`document.querySelector('#tpanel .tp-tab.on')?.getAttribute('href') === '#/s/${W.run}' && !!document.querySelector('#view #sup-chat')`), `${name}：分栏标签高亮这个工人，主区还是秘书`);
+      check(await js(`document.querySelector('#tpanel .tp-tab.on')?.getAttribute('href') === '#/s/${W.run}' && !!document.querySelector('#view #sup-chat')`), `${name}：分栏标签高亮这个工人，主区还是 Awen`);
       await shot(`out/task-workers-${name}-session.png`);
       await js(`document.querySelector('#tpanel .tp-tab[href="#/t/${A}"]').click(); 1`);
       await sleep(900);
@@ -208,6 +216,15 @@ try {
       await js(`__doc().querySelector('.bar .tw-sum').click(); 1`);
     }
   }
+
+  // 电脑右侧分栏打开原始工人报告，不出现决策卡、选项、悬浮提示或加载错误。
+  await js(`location.hash = '#/~/s/${W.ask}'; 1`);
+  await sleep(1600);
+  check(await js(`!!__pf() && !__doc().querySelector('#pagecheck-bar,#pending-box,[data-action="pending-opt"],#s-pin:not([hidden])') &&
+    __doc().querySelector('.r-needs_decision')?.innerText.includes('由事项负责 AI 处理') &&
+    !__doc().querySelector('#timeline').innerText.includes('需要你决定')`), '电脑：分栏内保留原报告，工人不直接问用户，脚本加载完整');
+  await js(`location.hash = '#/~/t/${A}'; 1`);
+  await sleep(1300);
 
   // 都停了：工人和负责 AI 都不在跑、40 分钟没动静 → 橙色
   ev(mac, W.run, { kind: 'report', status: 'done', text: '样式改好了' });
@@ -223,18 +240,18 @@ try {
   await shot('out/task-workers-mobile-stall.png');
   await shift(10);
   x = await sum();
-  check(!x.stall && x.text === '7 个工人 · 1 个在等回答 · 10 分钟前有动静', '没到 30 分钟不算都停了', JSON.stringify(x));
+  check(!x.stall && x.text === '7 个工人 · 10 分钟前有动静', '没到 30 分钟不算都停了', JSON.stringify(x));
   // 只有一件要说的时候带上时间：“2 个工人 · 1 个在跑 · 3 分钟前有动静”
   csend({ t: 'dismiss_pending', sessionId: W.ask });
   ev(mac, W.idle2, { kind: 'status', state: 'running' });
   await sleep(400);
   x = await sum();
-  check(x.text === '7 个工人 · 1 个在跑 · 10 分钟前有动静' || /^7 个工人 · 1 个在跑 · \d+ 分钟前有动静$/.test(x.text), '只有一件要说时带上多久前有动静', JSON.stringify(x));
+  check(x.text === '7 个执行 AI · 1 个在跑 · 10 分钟前有动静' || /^7 个执行 AI · 1 个在跑 · \d+ 分钟前有动静$/.test(x.text), '只有一件要说时带上多久前有动静', JSON.stringify(x));
   ev(mac, W.idle2, { kind: 'report', status: 'done', text: 'ok' });
   ev(mac, W.idle2, { kind: 'status', state: 'idle' });
   await sleep(300);
   // 负责 AI 在等你回答：不算“都停了”，写明在等你
-  csend({ t: 'lead_send', taskId: A, text: '怎么样了' });
+  csend({ t: 'lead_send', taskId: A, text: '请在事项里问我登录方式' });
   // 工人做完时负责 AI 已经开了一轮（worker）：先把它跑完，你的话再开一轮
   for (;;) {
     r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '负责 AI 这一轮', 8000);

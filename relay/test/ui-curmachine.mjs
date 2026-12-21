@@ -92,7 +92,7 @@ try {
     await js(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
     await sleep(1800);
     const chip = () => js(`document.querySelector('#sup-chat .cur-mchip')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`);
-    check(/当前电脑：\s*家里Mac/.test(await chip()), `${name}：秘书聊天顶部有“当前电脑：家里Mac”`, await chip());
+    check(/当前电脑：\s*家里Mac/.test(await chip()), `${name}：Awen 聊天顶部有“当前电脑：家里Mac”`, await chip());
     await shot(`out/curmachine-sup-${name}.png`);
     await js(`document.querySelector('#sup-chat .cur-mchip').click(); 1`);
     await sleep(600);
@@ -110,7 +110,7 @@ try {
     await sleep(800);
     const rows = await js(`JSON.stringify([...document.querySelectorAll('.task-home .tline')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim()))`).then(JSON.parse);
     check(rows.some((r) => /修登录页/.test(r) && /家里Mac/.test(r)) && rows.some((r) => /Unity 打包安卓/.test(r) && /公司台式机/.test(r)), `${name}：事项列表每个事项标出所在电脑`, JSON.stringify(rows));
-    const tchip = await js(`document.querySelector('.task-home .cur-mchip')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`);
+    const tchip = await js(`document.querySelector('#view .cur-mchip')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`);
     check(/当前电脑：\s*家里Mac/.test(tchip), `${name}：事项列表顶部也有当前电脑`, tchip);
     await shot(`out/curmachine-tasks-${name}.png`);
   }

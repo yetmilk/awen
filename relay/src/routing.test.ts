@@ -249,6 +249,26 @@ test('手动改一行：只能选上报过的、这一行能用的原始 ID；�
   assert.equal(v.table.remindDays, 30, '恢复出厂不动提醒设置');
 });
 
+test('已有分工记录不覆盖启动设置，采纳相同推荐不锁定默认别名', () => {
+  const { hub: oldHub, dir, ms, sent } = setup({ mac: [claude()] });
+  oldHub.request('acc', { t: 'routing_set', role: 'lead', model: 'claude-opus-5-5' });
+  const writes: unknown[] = [];
+  const hub = new RoutingHub(dir, () => ms, Date.now, {
+    read: () => ({ secretary: { fallback: 'opus' }, lead: { fallback: 'sonnet' }, light: { fallback: 'haiku' } }),
+    write: (acc, patch) => writes.push({ acc, patch }),
+  });
+  hub.noteProviders('acc:mac', [claude()]);
+  assert.equal(view(hub).effective.lead.model, 'claude-sonnet-5-5');
+  hub.request('acc', { t: 'routing_research' });
+  const m = sent[0].msg as Extract<RelayToAgent, { t: 'research_run' }>;
+  hub.onDone('acc:mac', { reqId: m.reqId, ok: true, output: out([
+    ['lead', 'claude-sonnet-5-5'], ['light', 'claude-opus-5-5'], ['secretary', 'claude-haiku-5-5'],
+  ]) });
+  hub.request('acc', { t: 'routing_adopt', picks: { lead: 'claude-sonnet-5-5', light: 'claude-opus-5-5' } });
+  assert.deepEqual(writes, [{ acc: 'acc', patch: { light: 'claude-opus-5-5' } }]);
+  assert.equal(oldHub.load('acc').table.rows.lead.model, '');
+});
+
 test('派活定型号：按工人所在电脑；OpenAI 的写进会话，出厂的 Claude 不写；美术带画图型号', () => {
   const { hub } = setup({ mac: [claude()], pc: [claude(), openai([OAPI, CODEX], { canImage: true })] });
   // 出厂：写代码 Claude → 不写型号（照旧用电脑端默认）

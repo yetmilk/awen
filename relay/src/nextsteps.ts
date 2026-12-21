@@ -96,18 +96,18 @@ export function nextTaskTitle(goal: string): string {
 
 /** 交给新事项负责 AI 的说明：要做的事 + 原来的结果（从哪个事项 / 查询来的） */
 export function nextTaskBrief(goal: string, src: { kind: 'task' | 'quick'; title: string; no?: number; result?: string; answer?: string; others?: string[] }): string {
-  const from = src.kind === 'task' ? `事项「${src.title}」${src.no ? `（#${src.no}）` : ''}的结果` : `秘书的只读快速查询（问题：${src.title}）`;
+  const from = src.kind === 'task' ? `事项「${src.title}」${src.no ? `（#${src.no}）` : ''}的结果` : `Awen 的只读快速查询（问题：${src.title}）`;
   const lines = [
-    `用户在秘书聊天里看到${from}里的“建议下一步”，点了【开事项去做】，要你把这件事办了：`,
+    `用户在 Awen 聊天里看到${from}里的“建议下一步”，点了【开事项去做】，要你把这件事办了：`,
     '',
     goal,
     '',
-    '下面是原来的结果（为什么要做这件事、已经查到了什么），先看完再派活，不要重复查已经查清的：',
+    '下面是原来的结果（为什么要做这件事、已经查到了什么），先看完再动手，不要重复查已经查清的：',
   ];
   if (src.result) lines.push(`结论：${src.result}`);
   if (src.answer) lines.push(clip(src.answer, NEXT.contextMax));
   if (src.others?.length) lines.push('', `原结果里的其他建议（用户这次没选，不用做）：${src.others.join('；')}`);
-  if (src.kind === 'task') lines.push('', '需要看原事项的过程：用 list_closed_tasks 找到它（也可以在事项聊天里让用户点卡片看）。');
+  if (src.kind === 'task') lines.push('', '需要看原事项的过程：请用户补充原事项的相关记录。');
   return lines.join('\n');
 }
 
@@ -115,7 +115,7 @@ export function nextTaskBrief(goal: string, src: { kind: 'task' | 'quick'; title
 export function nextCanAct(n: { act: string; goal?: string } | undefined, ts: number, now = Date.now()): string | undefined {
   if (!n) return '按钮不存在';
   if (n.act !== 'open' && n.act !== 'skip') return '按钮不存在';
-  if (now - ts > NEXT.ttlMs) return '按钮已过期（超过 7 天），要做的话直接跟秘书说';
+  if (now - ts > NEXT.ttlMs) return '按钮已过期（超过 7 天），要做的话直接跟 Awen 说';
   if (n.act === 'open' && !String(n.goal ?? '').trim()) return '这条建议是空的';
   return undefined;
 }

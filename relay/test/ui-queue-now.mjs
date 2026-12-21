@@ -1,5 +1,5 @@
-// 真浏览器检查（本机 Chrome，无头，390 宽，触摸）：工人在跑时发的消息默认排队，排队消息“立即发送”（插话）/ 编辑 / 撤回，
-// 插话中不能撤回编辑、送达后时间线标“插话”、送不进去写明原因；输入框空时是停止键。
+// 真浏览器检查（本机 Chrome，无头，390 宽，触摸）：工人在跑时发的消息先排队（和 Claude 一样），排队消息“立即发送”（插话）/ 编辑 / 撤回，
+// 发送中锁定、回执后显示送达、失败可重试；停止不清空草稿。
 // 截图写到 out/queue-now-*.png。用法（在 relay 目录）：node test/ui-queue-now.mjs .
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -52,7 +52,7 @@ let rq = 0;
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 100; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
 
 const C = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const dport = 9300 + Math.floor(Math.random() * 500);
+const dport = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'chr-'));
 const chrome = spawn(C, ['--headless=new', `--remote-debugging-port=${dport}`, `--user-data-dir=${prof}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 let wsUrl;
@@ -96,16 +96,17 @@ try {
   await until(() => has('#msg'), '会话页', 15000);
   await sleep(800);
 
-  // 1. 运行中、输入框空：圆按钮是停止；有字：发送 = 排队
-  const stopBtn = await until(async () => (await js(`document.querySelector('#send-btn')?.dataset.action`)) === 'stop', '停止键', 8000).catch(() => false);
-  check(stopBtn, '运行中输入框空时是停止键', await js(`JSON.stringify({ a: document.querySelector('#send-btn')?.dataset.action, v: document.querySelector('#msg')?.value, ob: !!document.querySelector('.ob-mask') })`));
+  check(await js(`!!document.querySelector('#stop-btn:not([hidden])') && document.querySelector('#send-btn').disabled`), '运行中停止键独立，空消息不能发送');
   await type('#msg', '别排查了，直接做方案 B');
-  check(await js(`document.querySelector('#send-btn').dataset.action`) === 'send', '有字时是发送键');
-  await tap('#send-btn');
-  await until(() => queued(W).length === 1, '排队');
-  check(!agentMsgs.some((m) => m.t === 'run' && m.sessionId === W), '运行中发送默认排队（没发给电脑）');
-  await until(() => has('.queue-item [data-action="queue-now"]'), '排队条出现');
+  check(await js(`(() => { const b = document.querySelector('#send-btn'); return b.dataset.action === 'send' && !!b.querySelector('svg') && !b.textContent.trim() && !!document.querySelector('#stop-btn:not([hidden])') && !document.querySelector('#steer-btn'); })()`), '打字后保留停止键和发送键');
+  check(await js(`(() => { document.querySelector('#send-btn').click(); return /直接做方案 B/.test(document.querySelector('#timeline #queue').textContent) && !document.querySelector('#msg').value; })()`), '点发送马上出现在对话中，输入框清空');
+  await until(() => queued(W)[0]?.text === '别排查了，直接做方案 B', '服务器排队');
+  await until(() => has('.queue-item [data-action="queue-now"]'), '排队条出现「立即发送」');
+  await sleep(300);
+  check(!agentMsgs.some(m => (m.t === 'inject' || m.t === 'run') && m.sessionId === W), '发送后先排队：没有插话、没有另开一轮');
+  check(/排队中/.test(await txt('.queue-item .queue-state')) && /立即发送/.test(await txt('.queue-item [data-action="queue-now"]')), '排队条写明排队中，有「立即发送」');
   check((await has('.queue-item [data-action="queue-edit"]')) && (await has('.queue-item [data-action="queue-cancel"]')), '排队消息有 立即发送 / 编辑 / 撤回');
+  await shot('../out/followup-phone.png');
   await shot('../out/queue-now-1-queued.png');
 
   // 2. 编辑：原地改字，保存后仍在排队
@@ -123,13 +124,14 @@ try {
   const inj = await waitFor((m) => m.t === 'inject' && m.sessionId === W, 'inject');
   check(inj.text === '别排查了，直接做方案 B，改 runNextQueued', '点立即发送：电脑端收到插话', JSON.stringify(inj));
   await until(() => has('.queue-sending'), '插话中');
-  check(/插话中/.test(await txt('.queue-sending')) && !(await has('.queue-sending [data-action]')), '插话中：显示状态，没有撤回 / 编辑按钮');
+  check(/发送中.*等待执行 AI 确认/.test(await txt('.queue-sending')) && !(await has('.queue-sending [data-action]')), '插话中：显示状态，没有撤回 / 编辑按钮');
+  check(!/已立即发送/.test(await txt('#toasts')) && /等待执行 AI 确认/.test(await txt('.queue-state')), '回执到达前不宣称成功');
   await shot('../out/queue-now-3-sending.png');
   ev(mac, W, { kind: 'tool_result', id: 't1', ok: true, output: '12 passed' });
   ev(mac, W, { kind: 'inject', id: inj.id, ok: true });
   ev(mac, W, { kind: 'text', text: '收到，停下排查，直接改 runNextQueued。' });
   await until(async () => !(await has('.queue-item')), '送达后排队条消失');
-  check(await js(`[...document.querySelectorAll('.msg.user')].some((m) => /直接做方案 B/.test(m.textContent) && m.querySelector('.now-tag'))`), '时间线里这条标“插话”');
+  check(await js(`[...document.querySelectorAll('.msg.user')].some((m) => /直接做方案 B/.test(m.textContent) && m.querySelector('.now-tag')?.textContent.includes('已送达'))`), '回执后正常显示消息');
   await shot('../out/queue-now-4-delivered.png');
 
   // 4. 立即发送失败：放回排队，写明原因
@@ -140,8 +142,8 @@ try {
   const inj2 = await waitFor((m) => m.t === 'inject' && m.sessionId === W, 'inject 2');
   ev(mac, W, { kind: 'inject', id: inj2.id, ok: false, reason: '换了模型，要等这一轮做完再发' });
   await until(() => has('.queue-fail'), '失败原因');
-  check(/没能立即发送：换了模型/.test(await txt('.queue-fail')) && (await has('.queue-item [data-action="queue-now"]')), '失败：写明原因，可以再点立即发送');
-  check(await js(`[...document.querySelectorAll('#timeline .note')].some((m) => /立即发送没送进去/.test(m.textContent))`), '时间线有一行提示');
+  check(/换了模型/.test(await txt('.queue-fail')) && (await has('.queue-item [data-action="queue-now"]')), '失败：写明原因，可以再点立即发送');
+  check(await js(`[...document.querySelectorAll('#timeline .note')].some((m) => /本轮未送达/.test(m.textContent))`), '时间线有一行提示');
   await shot('../out/queue-now-5-failed.png');
 
   // 5. 撤回
@@ -149,18 +151,69 @@ try {
   await until(() => !queued(W).length, '撤回');
   check(!(await has('.queue-item')), '撤回后排队条消失');
 
-  // 6. 停止键 = 强行打断
-  await js(`document.querySelector('#msg').value = ''; document.querySelector('#msg').dispatchEvent(new Event('input')); 1`);
-  await sleep(200);
-  await tap('#send-btn');
+  // 编辑中的草稿不随停止一起清掉
+  await type('#msg', '停下后再发');
+  await tap('#stop-btn');
   await waitFor((m) => m.t === 'stop' && m.sessionId === W, 'stop');
-  check(true, '输入框空时点停止：电脑端收到停止');
+  check(await js(`document.querySelector('#msg').value === '停下后再发' && document.querySelector('#send-btn').disabled`), '停止中锁定发送、保留草稿');
+  ev(mac, W, { kind: 'status', state: 'stopped' });
+  await until(() => has('#stop-btn[hidden]'), '确认停止');
+  check(await js(`document.querySelector('#msg').value === '停下后再发' && !document.querySelector('#send-btn').disabled`), '停下后可修改草稿继续');
 
   // 7. 改一次窗口大小，没有报错
   await cmd('Emulation.setDeviceMetricsOverride', { width: 360, height: 700, deviceScaleFactor: 2, mobile: true });
   await sleep(300);
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(300);
+  // 8. 未显式选模型，实际由 Codex 接手。手机和电脑右侧分栏都能插话。
+  const task = (await creply({ t: 'task_create', projectId: 'mac/game', title: '核对范围', text: '核对范围' })).data.task;
+  const sid = task.sessionIds[0];
+  await waitFor(m => m.t === 'run' && m.sessionId === sid, '第二个工人');
+  ev(mac, sid, { kind: 'status', state: 'running' });
+  ev(mac, sid, { kind: 'init', model: 'gpt-6.3-astra', claudeAccountId: 'codex', claudeSessionId: 'thread', steerTurnId: 'turn-1' });
+  ev(mac, sid, { kind: 'tool', name: 'Bash', id: 'cmd', input: { command: 'npm test' } });
+  await until(() => sessNow(sid)?.actualModel === 'gpt-6.3-astra', 'Codex 启动');
+  csend({ t: 'send', sessionId: sid, text: '请覆盖所有业务' });
+  await js(`location.hash = '#/s/${sid}'`);
+  await until(async () => !(await has('#toasts .toast')), '上个会话的停止提示消失');
+  const frame = `document.querySelector('#tpanel iframe')?.contentDocument`;
+  for (const [width, doc] of [[390, 'document'], [1280, frame]]) {
+    if (width === 1280) {
+      await cmd('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+      await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+    await until(() => js(`${doc}?.querySelector('#queue')?.textContent.includes('请覆盖所有业务')`), width + ' 排队区', 12000);
+    await sleep(600);
+    check(await js(`!!${doc}.querySelector('.queue-now') && !!${doc}.querySelector('#timeline .queue-item') && !!${doc}.querySelector('.queue-editbtn') && !!${doc}.querySelector('.queue-x')`), width + ' 待发气泡可立即发送、编辑、撤回');
+    await js(`(() => {const d = ${doc}; const ta = d.querySelector('#msg'); ta.value=${width === 390 ? "'只查当前模块'" : "'先告诉我测试结果'"}; ta.dispatchEvent(new Event('input'));})()`);
+    check(await js(`!${doc}.querySelector('#steer-btn') && ${doc}.querySelector('#send-btn svg') && !${doc}.querySelector('#send-btn').textContent.trim()
+      && ${doc}.querySelector('#send-btn').getBoundingClientRect().right <= ${doc}.documentElement.clientWidth`), width + ' 输入后只有发送箭头，按钮未溢出');
+    check(await js(`!document.querySelector('#pagecheck-bar') && !${doc}.querySelector('#pagecheck-bar') && typeof ${doc}.defaultView.queueItemHtml === 'function'`), width + ' 页面自检正常');
+    await shot(`../out/queue-codex-${width}.png`);
+    if (width === 1280) {
+      await js(`${doc}.querySelector('#msg').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true}))`);
+      check(await js(`!!${doc}.querySelector('#msg').value && !${doc}.querySelector('.queue-sending')`), 'Shift+Enter 不发送');
+    }
+    if (width === 390) {
+      // 手机：点发送先排队，再点这一条的「立即发送」
+      await tap('#send-btn');
+      await until(() => js(`${doc}.querySelectorAll('#queue .queue-item [data-action="queue-now"]').length === 2`), '新消息排队');
+      check(!agentMsgs.some(m => m.t === 'inject' && m.sessionId === sid), '390 点发送只排队，不插话');
+      await js(`[...${doc}.querySelectorAll('#queue .queue-item')].at(-1).querySelector('[data-action="queue-now"]').click()`);
+    } else await js(`${doc}.querySelector('#msg').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', metaKey:true}))`); // 电脑：⌘ + Enter 直接立即发送
+    const req = await waitFor(m => m.t === 'inject' && m.sessionId === sid, '当前轮插话');
+    check(req.steerTurnId === 'turn-1' && req.text === (width === 390 ? '只查当前模块' : '先告诉我测试结果'), width + ' 只发当前输入，绑定实际轮次');
+    await until(() => js(`!!${doc}.querySelector('.queue-sending')`), '等待回执');
+    if (width === 1280) await shot('../out/followup-desktop.png');
+    check(queued(sid).length === 2 && !queued(sid)[0].now, '另一条仍排队');
+    ev(mac, sid, { kind: 'inject', id: req.id, ok: true });
+    await until(() => js(`${doc}.querySelectorAll('.now-tag').length === ${width === 390 ? 1 : 2} && !${doc}.querySelector('.queue-sending')`), '确认后标记插话');
+
+  }
+  ev(mac, sid, { kind: 'status', state: 'idle' });
+  await waitFor(m => m.t === 'run' && m.sessionId === sid && m.text.split('\n\n（终点：')[0] === '请覆盖所有业务', '下一轮发送');
+  await until(() => js(`!${frame}?.querySelector('.queue-item') && ${frame}?.querySelector('#timeline')?.textContent.includes('请覆盖所有业务')`), '分栏显示排队送达');
+  check(await js(`!${frame}.querySelector('.queue-head,#pagecheck-bar') && ${frame}.querySelectorAll('.now-tag').length === 2`), '排队送达后提示消失，不标为插话');
   check(!errs.length, '页面没有报错', JSON.stringify(errs));
 } catch (err) { bad++; console.log('✘', err.message, errs.length ? JSON.stringify(errs) : ''); }
 console.log(`\n${ok} 通过，${bad} 失败`);

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEAD_TOOLS } from './lead';
 import { ToolsNotLoaded, assertToolsLoaded, awenServerStatus, missingTools, runWithToolsLoaded } from './suptools';
 
-const names = LEAD_TOOLS.map((t) => t.name);
+// 工具名只是名字（以前负责 AI 的那套，测的是 suptools 的通用逻辑）
+const names = ['list_workers', 'read_worker', 'create_worker', 'send_to_worker', 'say', 'update_status', 'request_confirm', 'check_commit', 'mark_done', 'list_tasks', 'read_task'];
 const full = names.map((n) => `mcp__errand__${n}`);
 
 test('工具全在：不缺', () => {

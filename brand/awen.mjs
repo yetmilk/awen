@@ -1,28 +1,26 @@
-// Awen 的图标图形（512 网格）：沉稳的老搭档，圆眼镜 + 侧分短发 + 深色外套。
-// 网页、安卓、电脑端的所有图标都从这里生成（brand/make-icons.mjs、desktop-app/scripts/make-icons.mjs），改图形只改这里。
-// 只用基本图形，不含文字，不依赖字体。
+// Awen 的图标图形（512 网格）：小机器人“小稳”——圆润的奶油色脑袋、深色屏幕脸、两颗发光胶囊眼、头顶小天线。
+// 网页、安卓、iPhone、电脑端的所有图标都从这里生成（brand/make-icons.mjs、desktop-app/scripts/make-icons.mjs），改图形只改这里。
+// 只用基本图形，不含文字，不依赖字体。背景渐变要和 android-app/.../drawable/ic_launcher_background.xml 保持一致。
 
-const SHOULDERS = 'M84 560 C84 424 166 370 256 370 C346 370 428 424 428 560 Z';
+export const COLORS = { bg: ['#2f5d4d', '#1a382e'], head: '#f5ecda', ear: '#d9ccb3', screen: '#18302a', glow: '#8ff0c6', body: '#e3d5bb', antenna: '#f3b54a', spark: '#fff3d0' };
 
-export const COLORS = { bg: ['#2f5d4d', '#1a382e'], face: '#f5ecda', neck: '#e3d5bb', hair: '#132620', suit: '#132620', shirt: '#f5ecda', line: '#132620' };
-/** 单色版：'#fff' = 留，'#000' = 抠掉（作遮罩用） */
-const MONO = { face: '#fff', neck: '#000', hair: '#fff', suit: '#fff', shirt: '#000', line: '#000' };
-const MONO_EXTRA = '<path d="M148 218 C184 212 214 194 252 182 C296 168 336 180 366 210" fill="none" stroke="#000" stroke-width="12"/>';
+const ANTENNA = 'M256 150 V104';
+const BODY = 'M150 700 V560 C150 480 196 452 256 452 C316 452 362 480 362 560 V700 Z';
+const figure = (c) => `<path d="${ANTENNA}" stroke="${c.head}" stroke-width="14" stroke-linecap="round"/>
+<circle cx="256" cy="92" r="24" fill="${c.antenna}"/><circle cx="249" cy="85" r="8" fill="${c.spark}"/>
+<rect x="74" y="258" width="44" height="96" rx="22" fill="${c.ear}"/><rect x="394" y="258" width="44" height="96" rx="22" fill="${c.ear}"/>
+<path d="${BODY}" fill="${c.body}"/>
+<rect x="100" y="150" width="312" height="290" rx="112" fill="${c.head}"/>
+<rect x="140" y="204" width="232" height="176" rx="78" fill="${c.screen}"/>
+<rect x="190" y="248" width="38" height="66" rx="19" fill="${c.glow}"/><rect x="284" y="248" width="38" height="66" rx="19" fill="${c.glow}"/>
+<path d="M228 338 Q256 358 284 338" fill="none" stroke="${c.glow}" stroke-width="11" stroke-linecap="round"/>`;
+/** 单色版（作遮罩用）：'#fff' = 留，'#000' = 抠掉；屏幕抠空、眼睛留下 */
+const MONO = { head: '#fff', ear: '#fff', screen: '#000', glow: '#fff', body: '#fff', antenna: '#fff', spark: '#fff' };
+// 单色版里头和身体之间抠一道缝，脑袋轮廓才分得开
+const MONO_EXTRA = '<rect x="100" y="150" width="312" height="290" rx="112" fill="none" stroke="#000" stroke-width="10"/><rect x="140" y="204" width="232" height="176" rx="78" fill="#000"/><rect x="190" y="248" width="38" height="66" rx="19" fill="#fff"/><rect x="284" y="248" width="38" height="66" rx="19" fill="#fff"/><path d="M228 338 Q256 358 284 338" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/>';
 
-const figure = (c) => `<path d="${SHOULDERS}" fill="${c.suit}"/>
-<path d="M218 370 L256 428 L294 370 Z" fill="${c.shirt}"/>
-<rect x="228" y="290" width="56" height="92" rx="22" fill="${c.neck}"/>
-<circle cx="256" cy="222" r="104" fill="${c.face}"/>
-<path d="M148 218 C134 146 186 104 258 104 C332 104 376 148 366 210 C336 180 296 168 252 182 C214 194 184 212 148 218 Z" fill="${c.hair}"/>
-<g fill="none" stroke="${c.line}" stroke-linecap="round">
-<circle cx="214" cy="240" r="33" stroke-width="12"/><circle cx="298" cy="240" r="33" stroke-width="12"/>
-<path d="M247 236 Q256 229 265 236" stroke-width="10"/>
-<path d="M201 246 q13 -10 26 0 M285 246 q13 -10 26 0" stroke-width="9"/>
-<path d="M238 290 q18 12 36 0" stroke-width="9"/>
-</g>`;
-
-// 人物在图标里放大 1.16 倍（以 256,330 为中心），肩膀出画
-const placed = (inner) => `<g transform="translate(256 330) scale(1.16) translate(-256 -330)">${inner}</g>`;
+// 机器人按 512 方框画好，不再缩放
+const placed = (inner) => `<g>${inner}</g>`;
 
 export const SHAPES = {
   squircle: 'M256,0 C460,0 512,52 512,256 S460,512 256,512 S0,460 0,256 S52,0 256,0 Z',
@@ -31,7 +29,7 @@ export const SHAPES = {
   square: 'M0,0 H512 V512 H0 Z',
 };
 
-const grad = '<linearGradient id="awbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f5d4d"/><stop offset="1" stop-color="#1a382e"/></linearGradient>';
+const grad = `<linearGradient id="awbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COLORS.bg[0]}"/><stop offset="1" stop-color="${COLORS.bg[1]}"/></linearGradient>`;
 const svg = (vb, defs, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}"><defs>${defs}</defs>${body}</svg>\n`;
 
 /** 彩色图标：shape 为外形（squircle / circle / rounded / square = 满版，给系统自己裁） */

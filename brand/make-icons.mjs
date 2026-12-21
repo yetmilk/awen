@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { colorIcon, monoIcon, adaptiveForeground, adaptiveMonochrome } from './awen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { Resvg } = createRequire(path.join(root, 'desktop-app', 'package.json'))('@resvg/resvg-js');
+// RESVG_FROM=<某个装了 @resvg/resvg-js 的 package.json>：不想在 desktop-app 里 npm ci 时用
+const { Resvg } = createRequire(process.env.RESVG_FROM || path.join(root, 'desktop-app', 'package.json'))('@resvg/resvg-js');
 const png = (svg, size) => new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();
 const write = (rel, data) => {
   const f = path.join(root, rel);
@@ -23,7 +24,7 @@ write(`${pub}/icon.svg`, colorIcon('squircle'));
 write(`${pub}/awen.svg`, colorIcon('circle'));
 write(`${pub}/icon-192.png`, png(colorIcon('squircle'), 192));
 write(`${pub}/icon-512.png`, png(colorIcon('squircle'), 512));
-// maskable：满版方形，系统自己裁（头和眼镜都在 80% 安全圆内）
+// maskable：满版方形，系统自己裁（天线、脑袋都在 80% 安全圆内）
 write(`${pub}/icon-maskable-512.png`, png(colorIcon('square'), 512));
 // iOS 主屏：满版方形，系统自己加圆角
 write(`${pub}/apple-touch-icon.png`, png(colorIcon('square'), 180));
@@ -40,5 +41,23 @@ for (const [d, k] of Object.entries(DENS)) {
 }
 // Android 8–11 的启动页图标（96dp，按 xxxhdpi 出图）
 write(`${res}/drawable-nodpi/ic_splash.png`, png(colorIcon('squircle'), 384));
+
+// ---------- iPhone（ios-app）----------
+// App 图标：1024 满版方形（系统自己加圆角）；App Store 不收带透明通道的图标，用 sips 转一道 JPEG 去掉 alpha
+const ios = 'ios-app/ios/App/App/Assets.xcassets';
+write(`${ios}/AppIcon.appiconset/AppIcon-512@2x.png`, png(colorIcon('square'), 1024));
+try {
+  const { execFileSync } = await import('node:child_process');
+  const f = path.join(root, `${ios}/AppIcon.appiconset/AppIcon-512@2x.png`);
+  execFileSync('sips', ['-s', 'format', 'jpeg', f, '--out', `${f}.jpg`], { stdio: 'ignore' });
+  execFileSync('sips', ['-s', 'format', 'png', `${f}.jpg`, '--out', f], { stdio: 'ignore' });
+  fs.rmSync(`${f}.jpg`);
+} catch {
+  console.warn('没有 sips（不是 Mac）：iOS 图标带透明通道，上传 App Store 前要去掉');
+}
+// 启动画面：米色底 + 居中的 Awen 图标（Capacitor 的 Splash.imageset，三个文件同一张图）
+const splash = `<svg xmlns="http://www.w3.org/2000/svg" width="2732" height="2732" viewBox="0 0 2732 2732"><rect width="2732" height="2732" fill="#F4EFE4"/>
+<g transform="translate(1110 1110) scale(1)">${colorIcon('squircle').replace(/^<svg[^>]*>/, '<svg x="0" y="0" width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">')}</g></svg>`;
+for (const n of ['splash-2732x2732.png', 'splash-2732x2732-1.png', 'splash-2732x2732-2.png']) write(`${ios}/Splash.imageset/${n}`, png(splash, 2732));
 
 console.log('图标已生成');

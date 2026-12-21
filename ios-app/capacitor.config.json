@@ -1,0 +1,27 @@
+{
+  "appId": "app.errand.awen",
+  "appName": "Awen",
+  "webDir": "www",
+  "backgroundColor": "#F4EFE4",
+  "server": {
+    "url": "https://awen.example.com:8443",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "appendUserAgent": "ErrandIOS/0.1",
+    "contentInset": "never",
+    "scrollEnabled": true,
+    "allowsLinkPreview": false,
+    "limitsNavigationsToAppBoundDomains": false,
+    "handleApplicationNotifications": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "launchAutoHide": true,
+      "backgroundColor": "#F4EFE4",
+      "showSpinner": false
+    }
+  }
+}

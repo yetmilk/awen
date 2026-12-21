@@ -4,7 +4,7 @@
 //          ERRAND_SECRETS_DIR（可选）凭据目录；ERRAND_OPENAI_BASE（测试用）接口地址。
 //          ERRAND_CODEX_CMD（型号是 codex-image-gen 时）这台电脑 codex 的启动方式 {cmd, pre}，CODEX_HOME（可选）。
 // 型号是 codex-image-gen：用 ChatGPT 订阅画，跑一次 codex exec 让它用自带的 image_gen 画、复制到 out/images/（不要 API Key）。
-// API Key 从这台电脑的 ~/.errand/secrets/openai.json（设置 → 模型账号 里填的）或环境变量 OPENAI_API_KEY 读，不写进任何输出。
+// API Key 从这台电脑的 ~/.errand/secrets/openai.json（设置 → AI 模型 → 模型账号和额度 → 选择这台电脑 里填的）或环境变量 OPENAI_API_KEY 读，不写进任何输出。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,7 +76,7 @@ function generateWithCodex({ prompt, size, name }) {
 async function generate({ prompt, size, name }) {
   if (MODEL === CODEX_IMAGE) return generateWithCodex({ prompt, size, name });
   const key = apiKey();
-  if (!key) throw new Error('这台电脑没有 OpenAI API Key（设置 → 模型账号 里填），画不了图；改用 SVG / 网页画');
+  if (!key) throw new Error('这台电脑没有 OpenAI API Key（设置 → AI 模型 → 模型账号和额度 → 选择这台电脑 里填），画不了图；改用 SVG / 网页画');
   if (!MODEL) throw new Error('没有指定画图型号');
   const res = await fetch(`${BASE}/v1/images/generations`, {
     method: 'POST',

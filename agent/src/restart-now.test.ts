@@ -34,13 +34,13 @@ test('now：有工人在跑也立即重启，先打断工人再退出', async ()
   assert.ok(!x.log.some((l) => l.startsWith('waiting_idle')), '没有等空闲');
 });
 
-test('now：总管这一轮还在跑时先等它（有上限）', async () => {
+test('now：Awen 这一轮还在跑时先等它（有上限）', async () => {
   let sup = false;
   const x = hooks({ supIdle: () => sup });
   const p = restartAgent(x.h, { now: true });
   await sleep(300);
-  assert.equal(x.cut(), 0, '总管在跑：还没打断工人');
-  assert.ok(x.log.some((l) => /等秘书 \/ 负责 AI 这一轮说完/.test(l)));
+  assert.equal(x.cut(), 0, 'Awen 在跑：还没打断工人');
+  assert.ok(x.log.some((l) => /等 Awen \/ 负责 AI 这一轮说完/.test(l)));
   sup = true;
   await p;
   await sleep(700);
@@ -48,7 +48,7 @@ test('now：总管这一轮还在跑时先等它（有上限）', async () => {
   assert.ok(x.exited());
 });
 
-test('now：总管一直不空闲，到上限也重启', async () => {
+test('now：Awen 一直不空闲，到上限也重启', async () => {
   const x = hooks({ supIdle: () => false });
   await restartAgent(x.h, { now: true });
   await sleep(700);

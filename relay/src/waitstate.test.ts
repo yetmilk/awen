@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import type { TaskInfo } from '../../shared/protocol';
 import { waitOnEvent, resumedAfterWait, type WaitMeta } from './waitstate';
 import { deriveTaskState, TASK_STATE } from './taskstate';
-import { STALL, stallStep } from './stall';
 
 const at = (hms: string) => new Date(`2026-12-10T${hms}+08:00`).getTime();
 type Ev = { kind: string; ts: number; status?: string; waitingFor?: string; name?: string; text?: string };
@@ -50,10 +49,10 @@ const RESUMED: Ev[] = [
   tool('23:26:27', 'Edit'),
 ];
 
-const task: TaskInfo = { id: 'T', title: '归尘持续加怪物', status: 'in_progress', sessionIds: ['W'], createdAt: 1, updatedAt: 1, createdBy: 'user', leadId: 'L' };
+const task: TaskInfo = { id: 'T', title: '归尘持续加怪物', status: 'in_progress', sessionIds: ['W'], createdAt: 1, updatedAt: 1, createdBy: 'user', direct: true };
 const board = (now: number, waiting: WaitMeta['waiting'], lastAt: number) =>
   deriveTaskState(
-    { now, task, workers: [{ id: 'W', title: '归尘新怪物（逐只做扎实）', running: true, lastAt, online: true, ...(waiting ? { waiting } : {}) }], leadQueued: false, leadOnline: true, lastRoundAt: at('23:00:00') },
+    { now, task, workers: [{ id: 'W', title: '归尘新怪物（逐只做扎实）', running: true, lastAt, online: true, ...(waiting ? { waiting } : {}) }] },
     TASK_STATE,
   )!;
 
@@ -112,16 +111,4 @@ test('没在跑（一轮已结束）、或这一轮里没有声明过在等（�
   assert.equal(waitOnEvent(m, { kind: 'tool', ts: 2, name: 'Edit' }, true, () => [{ kind: 'tool', ts: 2, name: 'Edit' }]), undefined);
   // 不传 turn（老的调用方式）：照旧不变
   assert.equal(waitOnEvent(m, { kind: 'tool', ts: 2, name: 'Edit' }, true), undefined);
-});
-
-test('作废后催办也不再按“等外部超时”催：工人在干活', () => {
-  const all = feed([...POLL, ...RESUMED]);
-  const now = at('00:10:00') + 86_400_000; // 声明之后 68 分钟，超过等外部 60 分钟的阈值
-  const lastAt = now - 60_000;
-  const r = stallStep(
-    { now, task, workers: [{ id: 'W', title: 'x', running: true, lastAt, seq: 99, ...(all.m.waiting ? { waiting: all.m.waiting } : {}) }], leadRunning: false, leadQueued: false, lastRoundAt: at('23:00:00'), leadEverRan: true, userSeq: 1 },
-    undefined,
-    STALL,
-  );
-  assert.equal(r.act, undefined);
 });

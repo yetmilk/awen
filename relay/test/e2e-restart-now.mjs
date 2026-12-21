@@ -1,5 +1,5 @@
-// 端到端：秘书 / 负责 AI 安排的重启电脑端默认“立即”——电脑收到 now，打断在跑的工人；重启回来后有 Claude 会话的工人自动接着做，
-// 续不上的（没有 Claude 会话）告诉事项的负责 AI 接着派；whenIdle: true 才等空闲；在等空闲时再要立即，改成立即。
+// 端到端：秘书安排的重启电脑端默认“立即”——电脑收到 now，打断在跑的工人；重启回来后有 Claude 会话的工人自动接着做，
+// whenIdle: true 才等空闲；在等空闲时再要立即，改成立即。
 // 真 relay + 假电脑端 / 假网页，不跑模型。用法（在仓库根目录）：node relay/test/e2e-restart-now.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/
 let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'help', 'help_machine', 'restart', 'self_update', 'restart_now', 'auto_resume'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'restart', 'self_update', 'restart_now', 'auto_resume'];
 let rq = 0;
 async function machine(bootAt) {
   const a = { msgs: [], replies: new Map() };
@@ -50,20 +50,15 @@ client.onmessage = (e) => cmsgs.push(JSON.parse(e.data));
 await new Promise((r) => (client.onopen = r));
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 100; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
-const leadRun = (task, trigger) => (m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === task && (!trigger || m.trigger === trigger);
 const secUser = (m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user';
-const leadEvents = () => cmsgs.filter((m) => m.t === 'events').flatMap((m) => m.events).filter((e) => e.kind === 'lead_msg');
 
 let mac = await machine(1000);
-/** 建事项，负责 AI 开一个工人，工人开始跑（withClaude：有 Claude 会话） */
+/** 建事项，执行会话开始跑（withClaude：有 Claude 会话） */
 async function setup(title, withClaude) {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
+  const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/p1', machineId: 'mac' });
   const id = c.data?.task?.id ?? c.task?.id;
-  const r = await mac.waitFor(leadRun(id, 'user'), `${title} 第一轮`);
-  const cw = await mac.call(r.roundId, 'create_worker', { project: 'proj', text: title });
-  const W = cw.data?.sessionId;
-  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, `${title} 的工人开始`);
-  mac.done(r.roundId);
+  const W = c.data?.task?.sessionIds?.[0] ?? c.task?.sessionIds?.[0];
+  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, `${title} 的执行会话开始`);
   mac.ev(W, { kind: 'status', state: 'running' });
   if (withClaude) mac.ev(W, { kind: 'init', claudeSessionId: `claude-${title}` });
   await sleep(150);
@@ -72,7 +67,7 @@ async function setup(title, withClaude) {
 /** 秘书用户轮里调 restart_agent；要用户确认的账号就打字同意 */
 async function secRestart(args, text) {
   csend({ t: 'sup_send', text });
-  const su = await mac.waitFor(secUser, '秘书用户轮');
+  const su = await mac.waitFor(secUser, 'Awen 用户轮');
   const x = await mac.call(su.roundId, 'restart_agent', { machine: '家里Mac', ...args });
   mac.done(su.roundId);
   if (!(await mac.none((m) => m.t === 'restart_agent', 500))) return [x, await mac.waitFor((m) => m.t === 'restart_agent', '电脑收到重启')];
@@ -85,8 +80,7 @@ async function secRestart(args, text) {
 try {
   csend({ t: 'sup_presence', present: true });
   await sleep(100);
-  const [A, WA] = await setup('事项A', true);
-  const [B, WB] = await setup('事项B', false);
+  const [, WA] = await setup('事项A', true);
 
   // 1) 默认立即：电脑收到 now
   let [x, got] = await secRestart({}, '重启家里Mac');
@@ -96,7 +90,7 @@ try {
 
   // 2) 电脑立即重启：在跑的工人报成被重启打断，退出，换了进程连回来
   mac.status('restarting', '按你的要求重启电脑端，马上重启');
-  for (const W of [WA, WB]) {
+  for (const W of [WA]) {
     mac.ev(W, { kind: 'error', message: '电脑端程序重启（按你的要求重启电脑端），任务已中断；重启回来后系统会自动让你接着做' });
     mac.ev(W, { kind: 'status', state: 'error' });
   }
@@ -105,12 +99,6 @@ try {
   mac = await machine(2000);
   const resumed = await mac.waitFor((m) => m.t === 'run' && m.sessionId === WA, '有 Claude 会话的工人 A 自动接着做', 4000);
   check(/继续刚才被打断/.test(resumed.text) && resumed.claudeSessionId === 'claude-事项A', 'A 的工人重启后自动接着做（接着原来的 Claude 会话）', JSON.stringify(resumed));
-  check(await mac.none((m) => m.t === 'run' && m.sessionId === WB, 600), '没有 Claude 会话的工人 B 不自动发“继续”（会变成没上下文的新会话）');
-  const rb = await mac.waitFor(leadRun(B, 'relay'), 'B 的负责 AI 被叫起来接着派');
-  check(/电脑端重启打断了工人/.test(rb.prompt) && /请接着派/.test(rb.prompt), 'B 的负责 AI 收到“电脑端重启打断了工人，请接着派”');
-  mac.done(rb.roundId);
-  check(leadEvents().some((e) => /电脑端重启打断了工人/.test(e.text) && /自动让它接着做/.test(e.text)), 'A 的事项里记了一句“会自动接着做”');
-  check(await mac.none(leadRun(A, 'relay'), 300), '会自动续上的 A 不叫负责 AI');
   mac.ev(WA, { kind: 'status', state: 'running' });
   mac.ev(WA, { kind: 'status', state: 'idle' });
   await sleep(200);
@@ -126,7 +114,7 @@ try {
   // 4) 在等空闲时又要立即：再发一次带 now 的，改成立即
   [x, got] = await secRestart({}, '现在就重启家里Mac');
   check(got.now === true, '在等空闲后重启时再要立即：电脑又收到带 now 的重启', JSON.stringify(got));
-  check(/改成立即重启/.test(JSON.stringify(x)), '秘书看到“改成立即重启了”', JSON.stringify(x));
+  check(/改成立即重启/.test(JSON.stringify(x)), 'Awen 看到“改成立即重启了”', JSON.stringify(x));
 } catch (err) {
   bad++;
   console.log('✘', err.message);

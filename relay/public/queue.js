@@ -1,70 +1,198 @@
 'use strict';
 
-// ============ 排队消息：立即发送（插话）/ 编辑 / 撤回 ============
-// 工人在跑时发的消息默认排队（这一轮做完再发），显示在输入框上方。每条可以：
-//   - 立即发送：马上送进正在跑的工人，它做完当前这一步就处理（不砍断正在跑的命令）；送不进去会放回排队并写明原因；
-//   - 编辑：原地改文字，仍在原来的位置排队；
-//   - 撤回（×）。
-// 正在立即发送（已经送进 Claude Code、等工人处理）的那条不能编辑 / 撤回。时间线里插进去的消息标“插话”。
-// 用到 app.js 里的 S、esc、ic、shortTitle、ATT_MARK、wsSend、toast、renderQueue（运行时调用，加载顺序无所谓）。
-
-const QUEUE_ZAP = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>';
-
+// 待发消息和送达回执。正在传输的消息不能撤回，只有电脑端确认后才显示已送达。
+// 和 Claude 一样：工人在跑时发出的消息先排在对话末尾（输入框上面），这一轮做完自动发出；
+// 每条可以点「立即发送」插进正在跑的这一轮（工人做完当前这一步就回复它），也可以编辑、撤回。
 /** 正在编辑的排队消息（id、草稿），重画排队区时保留 */
 const QEdit = { id: null, draft: '' };
 
-const queueSrcLabel = (m) => ({ lead: '负责 AI', supervisor: '秘书', secretary: '秘书', 'user-confirmed': '系统', 'auto-resume': '系统' })[m.source] ?? '';
+const queueSrcLabel = (m) => ({ lead: '负责 AI', supervisor: 'Awen', secretary: 'Awen', 'user-confirmed': '系统', 'auto-resume': '系统' })[m.source] ?? '';
 
-/** 排队区里的一条（app.js 的 renderQueue 调用） */
+/** 现在能不能插话（在跑、没暂停、这个工人支持） */
+const canSteer = (s) => s?.state === 'running' && !s.injectBlocked && !s.queuePaused;
+
+/** 发出去、还没收到服务器回执的消息（会话 id → 列表）。不放进 s.queued：服务器推来的会话状态会整份替换它 */
+const LocalSends = new Map();
+/** 这么久没收到回执就算没发出去（多半是连接已经断了但页面还以为连着） */
+const SEND_ACK_MS = 12000;
+const localSends = (sid) => LocalSends.get(sid) ?? [];
+/** 排队区要画的：服务器的排队消息 + 本地还没确认的 */
+const queueList = (s) => [...(s?.queued ?? []), ...localSends(s?.id)];
+const bodyOf = (text) => (text.indexOf(ATT_MARK) < 0 ? text : text.slice(0, text.indexOf(ATT_MARK)));
+
+/**
+ * 发一条消息，不管事项在不在跑都先画一个“发送中…”气泡；服务器回执到了再拿掉（这时消息已经在对话或排队里）。
+ * 超时没回执 / 服务器说没收下：气泡改成“没发出去”，可以重发，输入框是空的就把文字放回去。返回 false 表示根本没连上。
+ */
+function queueSend(sid, text, now, quote) {
+  if (S.ws?.readyState !== WebSocket.OPEN) return false;
+  const ts = Date.now();
+  // quote：引用回复的那条（quote.js 的 { seq, role, text }）：发出去只带编号，relay 查原文拼进正文
+  const item = { id: `local-${ts}-${Math.random().toString(36).slice(2, 6)}`, ts, text, local: true, ...(now ? { now: { since: ts } } : {}), ...(quote ? { quote } : {}) };
+  // 同样内容之前没发出去的那条：这次重新发了，旧的拿掉
+  LocalSends.set(sid, [...localSends(sid).filter((m) => !(m.failed && m.text === text)), item]);
+  const done = () => {
+    clearTimeout(timer);
+    localDrop(sid, item.id);
+  };
+  const fail = (why) => {
+    clearTimeout(timer);
+    if (!localSends(sid).includes(item) || item.failed) return;
+    item.failed = why || '没发出去';
+    delete item.now;
+    const ta = route().name === 'session' && route().id === sid ? $('#msg') : null;
+    if (ta && !ta.value.trim()) {
+      ta.value = bodyOf(text);
+      S.drafts[sid] = ta.value;
+      ta.dispatchEvent(new Event('input'));
+    }
+    toast('没发出去，文字已放回输入框', 'err');
+    rerender(sid);
+  };
+  const timer = setTimeout(() => {
+    fail('服务器没回应');
+    // 连接多半已经断了但还没关：主动断开，马上重连
+    try { S.ws?.close(); } catch { /* 已经关了 */ }
+  }, SEND_ACK_MS);
+  request({ t: 'send', sessionId: sid, text, ...(now ? { now: true } : {}), ...(quote ? { replyTo: { seq: quote.seq } } : {}) }).then(done, (e) => fail(e?.message));
+  rerender(sid);
+  return true;
+}
+
+function localDrop(sid, id) {
+  const left = localSends(sid).filter((m) => m.id !== id);
+  left.length ? LocalSends.set(sid, left) : LocalSends.delete(sid);
+  rerender(sid);
+}
+
+function rerender(sid) {
+  const s = S.sessions.get(sid);
+  if (s && route().name === 'session' && route().id === sid) renderQueue(s);
+}
+
+/** 对话里出现了用户消息（重连后补拉到的也算）：同样内容的本地气泡说明其实发到了，拿掉；放回输入框的同一段文字也清掉 */
+function queueSeen(sid, events) {
+  const mine = localSends(sid);
+  if (!mine.length) return;
+  for (const ev of events) {
+    if (ev.kind !== 'user') continue;
+    const seen = window.AwenQuote?.split(ev.text)?.body ?? ev.text; // 引用回复：relay 在前面拼了引用，比你打的那段
+    const m = mine.find((x) => x.text === ev.text || x.text === seen);
+    if (!m) continue;
+    const ta = m.failed && route().name === 'session' && route().id === sid ? $('#msg') : null;
+    if (ta && ta.value === bodyOf(m.text)) {
+      ta.value = '';
+      delete S.drafts[sid];
+      ta.dispatchEvent(new Event('input'));
+    }
+    localDrop(sid, m.id);
+  }
+}
+
+// 待发气泡放在聊天记录末尾，使用同一个滚动区域。只在内容变化时重画，保留编辑焦点。
+function renderQueue(s) {
+  const tl = document.querySelector('#timeline');
+  if (!tl || !s) return;
+  let box = tl.querySelector('#queue');
+  const list = queueList(s);
+  if (!list.length) return box?.remove();
+  const stick = isNearBottom(tl);
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'queue';
+    box.setAttribute('aria-live', 'polite');
+    tl.insertBefore(box, tl.querySelector('#working, #pending-box'));
+  }
+  const html = list.map(m => queueItemHtml(m, s, !!s.queuePaused)).join('');
+  if (box.__html === html) return;
+  const ta = box.querySelector('.queue-edit-ta');
+  const selection = ta && document.activeElement === ta && [ta.selectionStart, ta.selectionEnd];
+  box.innerHTML = box.__html = html;
+  const edited = box.querySelector('.queue-edit-ta');
+  if (selection && edited) {
+    edited.focus({ preventScroll: true });
+    edited.setSelectionRange(...selection);
+  }
+  if (stick) tl.scrollTop = tl.scrollHeight;
+}
+
 function queueItemHtml(m, s, paused) {
   const qid = esc(m.id);
   const cut = m.text.indexOf(ATT_MARK);
-  const body = cut < 0 ? m.text : m.text.slice(0, cut);
-  const text = shortTitle(body) || '（附件）';
+  const qt = window.AwenQuote?.split(cut < 0 ? m.text : m.text.slice(0, cut)); // 排队里的引用回复：引用画成引用块（quote.js）
+  const body = qt ? qt.body : cut < 0 ? m.text : m.text.slice(0, cut);
+  const atts = (m.quote ? window.AwenQuote?.block(m.quote) ?? '' : qt?.html ?? '') + (cut < 0 ? '' : userAttachments(m.text.slice(cut)));
   const src = queueSrcLabel(m);
-  const srcHtml = src ? `<span class="queue-src">${esc(src)}：</span>` : '';
+  const source = src ? `<div class="queue-src">${esc(src)}</div>` : '';
   if (QEdit.id === m.id && !m.now) {
-    return `<div class="queue-edit" data-qid="${qid}"><textarea class="queue-edit-ta" rows="2" data-qid="${qid}" aria-label="编辑排队消息">${esc(QEdit.draft)}</textarea>
-      <div class="queue-edit-row"><span class="sp"></span><button class="link small" data-action="queue-edit-cancel" data-qid="${qid}">取消</button>
+    return `<div class="queue-edit" data-qid="${qid}">${atts}<textarea class="queue-edit-ta" rows="3" data-qid="${qid}" aria-label="编辑待发消息">${esc(QEdit.draft)}</textarea>
+      <div class="queue-edit-row"><span class="sp"></span><button class="link small" data-action="queue-edit-cancel">取消</button>
       <button class="small queue-save" data-action="queue-edit-save" data-qid="${qid}">保存</button></div></div>`;
   }
-  if (m.now) {
-    return `<div class="queue-item queue-sending" title="已送给工人，它做完当前这一步就处理：${esc(text)}">${QUEUE_ZAP}${srcHtml}<span class="queue-text">${esc(text)}</span>
-      <span class="queue-state">插话中…等当前这一步做完</span></div>`;
+  if (m.failed) {
+    return `<div class="queue-item queue-failed"><div class="msg user">${atts}<span class="queue-text">${esc(body || (atts ? '' : '（附件）'))}</span></div>` +
+      `<div class="queue-foot"><span class="queue-state queue-fail">没发出去 · ${esc(m.failed)}</span><span class="queue-actions">` +
+      `<button class="link small" data-action="queue-resend" data-qid="${qid}">重发</button><button class="link small queue-x" data-action="queue-drop" data-qid="${qid}">删除</button></span></div></div>`;
   }
-  const running = s.state === 'running';
-  return `<div class="queue-item" title="${paused ? '未发送' : '排队中，这一轮做完后依次发出'}：${esc(text)}">${ic(paused ? 'pause' : 'clock')}${srcHtml}<span class="queue-text">${esc(text)}</span>
-      ${running && !paused ? `<button class="link small queue-now" data-action="queue-now" data-qid="${qid}" aria-label="立即发送这一条">${QUEUE_ZAP}立即发送</button>` : ''}
-      ${paused ? `<button class="link small" data-action="queue-run" data-qid="${qid}">${running ? '恢复' : '发送'}</button>` : ''}
-      <button class="link small queue-editbtn" data-action="queue-edit" data-qid="${qid}" aria-label="编辑这条排队消息">编辑</button>
-      <button class="queue-x" data-action="queue-cancel" data-qid="${qid}" aria-label="撤回这条排队消息" title="撤回">×</button></div>${
-    m.nowFail ? `<div class="queue-fail">没能立即发送：${esc(m.nowFail)}</div>` : ''
-  }`;
+  const waiting = m.now || m.local;
+  const reason = (s.injectBlocked || m.nowFail || '').replaceAll('插话', '中途接收消息');
+  const status = m.now ? '立即发送中 · 等待执行 AI 确认' : m.local ? '发送中…'
+    : paused ? '已暂停 · 尚未发送'
+    : s.resWait ? `等待资源 · ${s.resWait.reason}`
+    : s.state !== 'running' ? '等待开始'
+    : m.afterReceipt && !reason ? '等待上一条送达'
+    : reason ? `${reason} · 本轮结束后自动发送` : '排队中 · 本轮结束后自动发送';
+  const button = (action, cls, label) => `<button class="link small ${cls}" data-action="queue-${action}" data-qid="${qid}">${label}</button>`;
+  const own = !m.source || m.source === 'user';
+  // 立即发送：工人在跑、支持插话时每条都有（系统授权的消息要等新进程，插不了；排在上一条回执后面的不再显示）
+  const steer = canSteer(s) && m.source !== 'user-confirmed' && !m.afterReceipt;
+  const actions = waiting ? '' : [
+    paused ? button('run', '', s.state === 'running' ? '恢复' : '发送') : '',
+    steer ? button('now', 'queue-now', '立即发送') : '',
+    own ? button('edit', 'queue-editbtn', '编辑') : '',
+    button('cancel', 'queue-x', own ? '撤回' : '取消'),
+  ].join('');
+  // 和 Claude 一样：消息就是一条发出去的对话气泡，状态和「立即发送」放在气泡下面一行
+  return `<div class="queue-item${m.now ? ' queue-sending' : ''}"><div class="msg user">${source}${atts}<span class="queue-text">${esc(body || (atts ? '' : '（附件）'))}</span></div>` +
+    `<div class="queue-foot"><span class="queue-state${reason && !waiting && !paused ? ' queue-fail' : ''}">${esc(status)}</span>${actions ? `<span class="queue-actions">${actions}</span>` : ''}</div></div>`;
 }
 
-/** 时间线里插话进去的消息：来源那一行加个“插话”标记 */
 function nowTagHtml(ev) {
-  return ev?.now ? `<span class="now-tag" title="工人在跑时立即发送：它做完当时那一步就处理了这条">${QUEUE_ZAP}插话</span>` : '';
+  return ev.now ? '<span class="now-tag">✓ 已送达</span>' : '';
 }
 
 /** 排队区的按钮（app.js 的点击分发调用）。返回 true 表示处理了 */
 function queueAction(action, el, sessionId) {
   const qid = el.dataset.qid;
   const s = S.sessions.get(sessionId);
-  const m = s?.queued?.find((x) => x.id === qid);
+  const m = queueList(s).find((x) => x.id === qid);
   const redraw = () => s && renderQueue(s);
+  if (action === 'queue-resend') {
+    if (!m?.failed) return true;
+    if (!queueSend(sessionId, m.text, false, m.quote)) return toast('未连接到服务器，连上后再点重发', 'err'), true;
+    const ta = $('#msg'); // 放回输入框的那段一起发掉了
+    if (ta && ta.value === bodyOf(m.text)) {
+      ta.value = '';
+      delete S.drafts[sessionId];
+      ta.dispatchEvent(new Event('input'));
+    }
+    return true;
+  }
+  if (action === 'queue-drop') {
+    if (m?.local) localDrop(sessionId, m.id);
+    return true;
+  }
   if (action === 'queue-now') {
-    if (!m) return true;
+    if (!m || m.now || m.local) return true;
     if (!wsSend({ t: 'queue', sessionId, id: qid, action: 'now' })) return toast('未连接到服务器', 'err'), true;
-    // 先在本地标上“插话中”，服务器的状态回来会覆盖
+    // 先在本地标为发送中，服务器的状态回来会覆盖
     m.now = { since: Date.now() };
     delete m.nowFail;
     redraw();
-    toast('已立即发送');
     return true;
   }
   if (action === 'queue-edit') {
-    if (!m || m.now) return true;
+    if (!m || m.now || m.local) return true;
     const cut = m.text.indexOf(ATT_MARK);
     QEdit.id = qid;
     QEdit.draft = cut < 0 ? m.text : m.text.slice(0, cut);
@@ -84,8 +212,8 @@ function queueAction(action, el, sessionId) {
   if (action === 'queue-edit-save') {
     const ta = document.querySelector(`.queue-edit-ta[data-qid="${CSS.escape(qid)}"]`);
     const body = (ta?.value ?? QEdit.draft).trim();
-    if (!body) return toast('内容不能为空；不要这条就点 × 撤回', 'err'), true;
-    if (!m) {
+    if (!body) return toast('内容不能为空；不要这条就点撤回', 'err'), true;
+    if (!m || m.now) {
       QEdit.id = null;
       redraw();
       return toast('这条已经发出了，没改成', 'err'), true;
@@ -96,7 +224,6 @@ function queueAction(action, el, sessionId) {
     m.text = text;
     QEdit.id = null;
     redraw();
-    toast('已保存，仍在排队');
     return true;
   }
   return false;

@@ -27,7 +27,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 
 // 新版电脑端 ab882b1 的功能（没有 bootAt）；新版加 bootAt
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'help', 'help_machine', 'restart', 'self_update'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'restart', 'self_update'];
 let rq = 0;
 async function machine(id, name, bootAt) {
   const a = { msgs: [], replies: new Map() };
@@ -60,57 +60,59 @@ async function connectClient() {
 await connectClient();
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 100; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
-const leadRun = (task, trigger) => (m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === task && (!trigger || m.trigger === trigger);
-const secRun = (m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'relay';
 const secUser = (m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user';
-const machineState = (id) => [...cmsgs].reverse().find((m) => m.t === 'machine' && m.machine?.id === id)?.machine?.update?.phase;
+const machineNow = (id) => {
+  for (const m of [...cmsgs].reverse()) {
+    if (m.t === 'machine' && m.machine?.id === id) return m.machine;
+    if ((m.t === 'state' || m.t === 'machines') && m.machines?.some((x) => x.id === id)) return m.machines.find((x) => x.id === id);
+  }
+};
+const machineState = (id) => machineNow(id)?.update?.phase;
+const savedWait = () => JSON.parse(fs.readFileSync(path.join(data, 'machines.json'), 'utf8')).find((m) => m.id === 'mac')?.restartWait;
+/** 等网页上电脑的状态变成重启好了 */
+const restarted = async (what) => { for (let i = 0; i < 100; i++) { const m = machineNow('mac'); if (m?.update?.phase === 'done' && /电脑端重启好了/.test(m.update.text)) return true; await sleep(30); } throw new Error('等不到 ' + what); };
 
-/** 事项求助重启 → 秘书请确认 → 用户同意 → 电脑收到 restart_agent */
-async function askRestart(mac, title, machineName) {
-  const r = await creply({ t: 'task_create', title, lead: true, text: title });
-  const T = r.data?.task?.id ?? r.task?.id;
-  const run = await mac.waitFor(leadRun(T, 'user'), `${title} 第一轮`);
-  await mac.call(run.roundId, 'ask_for_help', { text: `${machineName} 要重启电脑端` });
-  mac.done(run.roundId);
-  const sec = await mac.waitFor(secRun, '秘书协调轮');
-  const x = await mac.call(sec.roundId, 'restart_agent', { machine: machineName, forTaskId: T });
+/** 秘书在你的聊天里安排重启（等空闲）→ 你同意 → 电脑收到 restart_agent */
+async function askRestart(mac, machineName) {
+  csend({ t: 'sup_send', text: `等手上的活做完重启${machineName}` });
+  const su = await mac.waitFor(secUser, '秘书用户轮');
+  const x = await mac.call(su.roundId, 'restart_agent', { machine: machineName, whenIdle: true });
   if (!x.ok) throw new Error('restart_agent 失败：' + x.error);
-  mac.done(sec.roundId);
-  await sleep(200);
+  mac.done(su.roundId);
+  if (!(await mac.none((m) => m.t === 'restart_agent', 500))) return mac.waitFor((m) => m.t === 'restart_agent', '电脑收到重启');
   csend({ t: 'sup_send', text: '同意' });
-  await mac.waitFor((m) => m.t === 'restart_agent', '电脑收到重启');
-  return T;
+  const got = await mac.waitFor((m) => m.t === 'restart_agent', '电脑收到重启（用户同意后）');
+  for (const m of mac.msgs.filter(secUser)) mac.done(m.roundId);
+  return got;
 }
 
 try {
   // ================= 旧版电脑端（没有 bootAt）=================
   let mac = await machine('mac', '家里Mac');
-  const A = await askRestart(mac, '事项A', '家里Mac');
-  check(true, 'A 求助重启，用户同意，电脑收到重启请求');
+  await askRestart(mac, '家里Mac');
+  console.log('✔ 秘书安排重启，电脑收到重启请求');
   mac.status('waiting_idle', '按你的要求重启电脑端，等正在跑的任务结束后重启');
   await sleep(200);
 
-  // 1) 只是重新连上（网络断了又连）：不算重启好了，A 不被通知
+  // 1) 只是重新连上（网络断了又连）：不算重启好了
   await mac.close();
   mac = await machine('mac', '家里Mac');
-  check(await mac.none(leadRun(A), 800), '旧版：重新连上不算重启，A 没被通知');
-  await sleep(100);
+  await sleep(300);
   check(machineState('mac') === 'waiting_idle', '旧版：重新连上后电脑状态仍是“等空闲重启”', machineState('mac'));
 
-  // 2) 再要重启一次：不再发给电脑，不算失败，A 继续等
+  // 2) 再要重启一次：不再发给电脑，不算失败
   csend({ t: 'sup_send', text: '再重启一次家里Mac' });
-  let su = await mac.waitFor(secUser, '秘书用户轮');
-  check((await mac.call(su.roundId, 'restart_agent', { machine: '家里Mac' })).ok, '秘书又请用户确认重启');
+  let su = await mac.waitFor(secUser, 'Awen 用户轮');
+  check((await mac.call(su.roundId, 'restart_agent', { machine: '家里Mac', whenIdle: true })).ok, '秘书又安排重启');
   mac.done(su.roundId);
   await sleep(200);
   csend({ t: 'sup_send', text: '同意' });
   await sleep(500);
   check(!mac.msgs.some((m) => m.t === 'restart_agent'), '已经在等重启：第二次不再发给电脑');
-  check(await mac.none(leadRun(A), 300), '第二次请求没有让 A 收到“没做成”');
   // 旧版电脑端对重复请求回的失败：不算失败
   mac.status('failed', '正在更新，更新完会自动重启');
-  check(await mac.none(leadRun(A), 800), '旧版回“正在更新，更新完会自动重启”：不算失败，A 继续等');
-  // 秘书那两句“同意”之后的普通轮收掉
+  await sleep(300);
+  check(machineState('mac') === 'waiting_idle' && savedWait(), '旧版回“正在更新，更新完会自动重启”：不算失败，接着等', machineState('mac'));
   for (const m of mac.msgs.filter(secUser)) mac.done(m.roundId);
 
   // 3) relay 重启（部署）：等待不丢；之后电脑只是重新连上也不算重启
@@ -119,26 +121,23 @@ try {
   await startRelay();
   await connectClient();
   mac = await machine('mac', '家里Mac');
-  check(await mac.none(leadRun(A), 800), 'relay 重启后：电脑重新连上不算重启，A 没被通知');
-  const saved = JSON.parse(fs.readFileSync(path.join(data, 'machines.json'), 'utf8')).find((m) => m.id === 'mac');
-  check(saved?.restartWait?.kind === 'restart_agent', '等待记在 machines.json 里（relay 重启不丢）', JSON.stringify(saved?.restartWait));
+  await sleep(300);
+  check(machineState('mac') === 'waiting_idle', 'relay 重启后：电脑重新连上不算重启', machineState('mac'));
+  check(savedWait()?.kind === 'restart_agent', '等待记在 machines.json 里（relay 重启不丢）', JSON.stringify(savedWait()));
 
-  // 4) 真的重启：退出前发 restarting，然后重新连上 → A 收到“重启办完了”
+  // 4) 真的重启：退出前发 restarting，然后重新连上 → 重启好了
   mac.status('restarting', '按你的要求重启电脑端，正在重启');
   await sleep(150);
   await mac.close();
   mac = await machine('mac', '家里Mac');
-  let run = await mac.waitFor(leadRun(A, 'relay'), '真重启后 A 收到通知');
-  check(/重启电脑端办完了/.test(run.prompt) && /电脑端重启好了/.test(run.prompt), '旧版：真重启后 A 收到“重启办完了”');
-  mac.done(run.roundId);
-  const saved2 = JSON.parse(fs.readFileSync(path.join(data, 'machines.json'), 'utf8')).find((m) => m.id === 'mac');
-  check(!saved2?.restartWait, '重启好了：等待清掉');
+  check(await restarted('旧版真重启'), '旧版：真重启后电脑状态是“电脑端重启好了”');
+  check(!savedWait(), '重启好了：等待清掉');
 
   // ================= 新版电脑端（hello 带 bootAt）=================
   await mac.close();
   const boot1 = Date.now();
   mac = await machine('mac', '家里Mac', boot1);
-  const B = await askRestart(mac, '事项B', '家里Mac');
+  await askRestart(mac, '家里Mac');
   mac.status('waiting_idle', '等空闲');
   // 要退出了，但又回到等空闲（有新任务）：之后重连也不算
   mac.status('restarting', '马上重启');
@@ -146,36 +145,12 @@ try {
   await sleep(150);
   await mac.close();
   mac = await machine('mac', '家里Mac', boot1);
-  check(await mac.none(leadRun(B), 800), '新版：bootAt 没变的重新连上不算重启');
+  await sleep(300);
+  check(machineState('mac') === 'waiting_idle' && savedWait(), '新版：bootAt 没变的重新连上不算重启', machineState('mac'));
   await mac.close();
   mac = await machine('mac', '家里Mac', boot1 + 5000);
-  run = await mac.waitFor(leadRun(B, 'relay'), '新版真重启后 B 收到通知');
-  check(/重启电脑端办完了/.test(run.prompt), '新版：bootAt 变了就是重启好了，B 收到通知（不需要看到 restarting）');
-  mac.done(run.roundId);
-
-  // ================= 升级前的 relay 发的重启（新 relay 没记等待）：按在等的事项补上 =================
-  // 模拟：C 在等重启（事项记录在磁盘上），但 machines.json 里没有等待
-  await mac.close();
-  const C = await (async () => {
-    const m2 = await machine('mac', '家里Mac', boot1 + 9000);
-    const T = await askRestart(m2, '事项C', '家里Mac');
-    await stopRelay();
-    await m2.close();
-    const f = path.join(data, 'machines.json');
-    const list = JSON.parse(fs.readFileSync(f, 'utf8'));
-    for (const x of list) delete x.restartWait;
-    fs.writeFileSync(f, JSON.stringify(list));
-    await startRelay();
-    await connectClient();
-    return T;
-  })();
-  mac = await machine('mac', '家里Mac', boot1 + 9000);
-  check(await mac.none(leadRun(C), 800), '没记等待时按在等的事项补上：同一个进程重新连上不算重启');
-  await mac.close();
-  mac = await machine('mac', '家里Mac', boot1 + 20000);
-  run = await mac.waitFor(leadRun(C, 'relay'), '补上的等待：进程换了后 C 收到通知');
-  check(/重启电脑端办完了/.test(run.prompt), '补上的等待：进程换了，C 收到“重启办完了”');
-  mac.done(run.roundId);
+  check(await restarted('新版真重启'), '新版：bootAt 变了就是重启好了（不需要看到 restarting）');
+  check(!savedWait(), '新版重启好了：等待清掉');
 } catch (err) {
   bad++;
   console.log('✘', err.message);

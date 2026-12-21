@@ -12,9 +12,9 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rulesui-'));
 type View = { scopes: { key: string; name: string; secretary: boolean; aliases: { key: string; name: string; how: string }[]; remotes: string[]; rules: { id: string; rule: string; problem?: string; by: string }[] }[]; projects: { name: string; key: string; scope: string }[] };
 const get = (s: LessonStore, names: string[] = []) => rulesRequest(s, 'acc', { t: 'rules_get' }, names) as View;
 
-test('rules_get：秘书规则、项目规则分开，带别名和怎么关联的；在线项目各自读哪一份', () => {
+test('rules_get：Awen 规则、项目规则分开，带别名和怎么关联的；在线项目各自读哪一份', () => {
   const s = new LessonStore(tmp());
-  s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '秘书规则一', by: 'secretary' });
+  s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: 'Awen 规则一', by: 'secretary' });
   s.add('acc', P('errand'), 'errand', { rule: '项目规则一', by: 'lead' });
   s.noteProjects('acc', [{ name: 'errand', remote: 'git@github.com:x/errand.git' }]);
   s.noteProjects('acc', [{ name: 'Remote Claude', remote: 'https://github.com/x/errand' }]);
@@ -52,7 +52,7 @@ test('rule_delete + rule_restore：删了记进“用户删过的”，撤销放
 
 test('rule_update：行内改写规则和起因，来源记成“你”', () => {
   const s = new LessonStore(tmp());
-  const r = s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '旧说法', problem: '旧起因', by: 'secretary' }).rule!;
+  const r = s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '旧说法', problem: '旧起因', by: 'secretary' }).rule!;
   const d = rulesRequest(s, 'acc', { t: 'rule_update', id: r.id, rule: '新说法', problem: '' }) as { rule: { rule: string; problem?: string; by: string } };
   assert.equal(d.rule.rule, '新说法');
   assert.equal(d.rule.problem, undefined);

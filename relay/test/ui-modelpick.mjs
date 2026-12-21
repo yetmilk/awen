@@ -1,8 +1,8 @@
 // 真浏览器检查（本机 Chrome，无头，390 宽，触摸事件）：全产品的“选模型”都用同一个选型号面板（public/modelpick.js，方案 C）。
-// - 型号：底部弹层按 Claude / OpenAI 分页，卡片是友好名（Opus 5.5）+ 一句话，当前的打勾；没有输入框；原始 ID 只在“更多型号”里。
+// - 型号：分提供方直接列出全部原始编号。
 // - 思考强度：输入框旁单独的胶囊，滑档选（只列这个型号能调的档）；型号不能调时不显示；选了随 create_session / set_model / set_supervisor 发出，
 //   relay 转给电脑端的 run 里带 effort。
-// 会话只列那台电脑上报的型号，秘书只列 Claude 的，负责 AI 两家都列（原始编号，leadmodel.js）；老设置里的别名（opus）显示成最新那个的友好名。电脑端是假的。
+// 会话只列那台电脑上报的型号，秘书和负责 AI 两家都列（原始编号，leadmodel.js）；老设置里的别名（opus）显示成最新那个的原始编号。电脑端是假的。
 // 用法（在 relay 目录）：node test/ui-modelpick.mjs .（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）；截图在 ../out/modelpick-*.png
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import net from 'node:net';
@@ -27,7 +27,7 @@ const mkAgent = async (id, name, providers) => {
     if (m.reqId && m.t !== 'sup_run') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
   };
   await new Promise((r) => (a.onopen = r));
-  a.send(JSON.stringify({ t: 'hello', machine: { id, name }, projects: [{ id: `${id}-game`, name: `${id}-game`, path: `/x/${id}`, isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'providers'] }));
+  a.send(JSON.stringify({ t: 'hello', machine: { id, name }, projects: [{ id: `${id}-game`, name: `${id}-game`, path: `/x/${id}`, isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'providers', 'secretary_codex'] }));
   a.send(JSON.stringify({ t: 'providers', providers }));
   return a;
 };
@@ -73,7 +73,7 @@ async function tap(sel, text) {
 let ok = 0, bad = 0; const fails = [];
 const check = (c, n, x) => { if (c) { ok++; console.log('✔', n); } else { bad++; fails.push(n); console.log('✘', n, x ?? ''); } };
 const sheetText = () => ev(`[...document.querySelectorAll('dialog[open]')].at(-1)?.innerText ?? ''`);
-const cards = () => ev(`[...document.querySelectorAll('dialog[open] .mpc-card')].filter(b => !b.disabled).map(b => b.dataset.id).join('|')`);
+const cards = () => ev(`[...document.querySelectorAll('dialog[open] .mpc-raw')].filter(b => !b.disabled).map(b => b.dataset.id).join('|')`);
 const raws = () => ev(`[...document.querySelectorAll('dialog[open] .mpc-raw')].map(b => b.dataset.id).join('|')`);
 const until = async (expr, ms = 6000) => { for (let t = 0; t < ms; t += 200) { if (await ev(expr)) return true; await sleep(200); } return false; };
 const mark = () => events.length;
@@ -90,37 +90,32 @@ try {
   const pid = await ev(`S.projects.find(p => p.machineId === 'pc' && !p.chat)?.id`);
   await go('#/new/' + encodeURIComponent(pid));
   check(await until(`!!document.querySelector('[data-action=new-model-pick]')`), '新建会话：模型是一个按钮');
-  await ev(`(() => { const s = document.querySelector('#new-project'); if (s.value !== ${JSON.stringify(pid)}) { s.value = ${JSON.stringify(pid)}; s.dispatchEvent(new Event('change')); } return 1; })()`);
+  await ev(`(() => { const s = document.querySelector('#new-project'); if (s.value !== ${JSON.stringify(pid)}) { s.value = ${JSON.stringify(pid)}; s.dispatchEvent(new Event('change',{bubbles:true})); } return 1; })()`);
   check((await txt('#model-text')) === '默认', '新建会话：没选时显示“默认”');
   check(await until(`!!document.querySelector('[data-action=new-effort-pick]')`), '新建会话：有思考强度胶囊（默认型号能调）');
   await tap('[data-action=new-model-pick]');
   let pk = await sheetText();
   check(!(await ev(`!!document.querySelector('dialog[open] input')`)), '型号面板：没有输入框 / 搜索');
   check(/Claude/.test(pk) && /OpenAI（Codex）/.test(pk), '型号面板：Claude / OpenAI 分页', pk.slice(0, 300));
-  check((await cards()) === '|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5', 'Claude 页：默认 + 三张卡片', await cards());
-  check(/Opus 5\.5[\s\S]*最强[\s\S]*Sonnet 5\.5[\s\S]*日常主力/.test(pk) && !/claude-opus-5-5/.test(pk), 'Claude 页：友好名 + 一句话，不露原始 ID', pk.slice(0, 400));
-  check(/MacBook|上报/.test(pk) === false, '型号面板：不再按电脑 / 来源分组');
+  check((await raws()) === '|claude-opus-5-1|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5', 'Claude 页：默认、旧型号和最新型号直接列出', await raws());
+  check(pk.includes('claude-opus-5-1') && !pk.includes('更多型号'), '原始编号无需展开');
   await shot('modelpick-new');
-  await tap('dialog[open] [data-more]');
-  check((await raws()).startsWith('claude-opus-5-1|') && !(await cards()).includes('claude-opus-5-1'), '旧版本（Opus 5.1）不出卡片，收在“更多型号”里', await raws());
   await tap('dialog[open] [data-tab=openai]');
-  check((await cards()) === 'gpt-6.2-sol', 'OpenAI 页：只列不隐藏的（隐藏的收进“更多型号”）', await cards());
-  await tap('dialog[open] [data-more]');
-  check((await raws()) === 'gpt-6.2-sol|gpt-6.2-astra', '更多型号：列原始型号 ID（含隐藏的）', await raws());
-  await tap('dialog[open] .mpc-card[data-id="gpt-6.2-sol"]');
-  check((await txt('#model-text')) === 'GPT-6.2 Sol' && (await ev(`localStorage.getItem('rc_model')`)) === 'gpt-6.2-sol', '新建会话：选了以后按钮显示友好名、记住原始 ID', await txt('#model-text'));
-  // 强度：GPT-6.2 Sol 只能调低 / 中 / 高
+  check((await raws()) === 'gpt-6.2-sol|gpt-6.2-astra', 'OpenAI 页列出全部原始编号（含隐藏的）', await raws());
+  await tap('dialog[open] .mpc-raw[data-id="gpt-6.2-sol"]');
+  check((await txt('#model-text')) === 'gpt-6.2-sol' && (await ev(`localStorage.getItem('rc_model')`)) === 'gpt-6.2-sol', '新建会话：选了以后按钮显示原始编号、记住原始 ID', await txt('#model-text'));
+  // 强度：gpt-6.2-sol 只能调低 / 中 / 高
   await tap('[data-action=new-effort-pick]');
   pk = await sheetText();
-  check(/思考强度[\s\S]*GPT-6\.2 Sol/.test(pk) && (await ev(`[...document.querySelectorAll('dialog[open] .mpc-ticks button')].map(b => b.textContent).join()`)) === '低,中,高', '强度滑档：只列这个型号能调的档', pk.slice(0, 200));
+  check(/思考强度[\s\S]*gpt-6\.2-sol/.test(pk) && (await ev(`[...document.querySelectorAll('dialog[open] .mpc-ticks button')].map(b => b.textContent).join()`)) === '低,中,高', '强度滑档：只列这个型号能调的档', pk.slice(0, 200));
   await shot('modelpick-effort');
   await pickEffort('高');
   check((await ev(`localStorage.getItem('rc_effort')`)) === 'high' && /思考 高/.test(await txt('[data-action=new-effort-pick]')), '新建会话：强度选“高”，胶囊显示、记住', await txt('[data-action=new-effort-pick]'));
 
-  // 2. 老设置里存的别名：显示成最新的友好名
+  // 2. 老设置里存的别名：显示成最新的原始编号
   await ev(`localStorage.setItem('rc_model', 'opus'); 1`);
   await go('#/new/' + encodeURIComponent(pid));
-  check(await until(`document.querySelector('#model-text')?.textContent === 'Opus 5.5'`), '老设置的别名 opus：显示成 Opus 5.5', await txt('#model-text'));
+  check(await until(`document.querySelector('#model-text')?.textContent === 'claude-opus-5-5'`), '老设置的别名 opus：显示成 claude-opus-5-5', await txt('#model-text'));
   await ev(`localStorage.removeItem('rc_model'); localStorage.removeItem('rc_effort'); 1`);
 
   // 3. 会话：建的时候带强度，relay 转给电脑端；会话里换型号 / 强度发 set_model
@@ -132,12 +127,12 @@ try {
   check(await until(`!!document.querySelector('[data-action=s-model-pick]')`), '会话页：模型是一个按钮');
   check(await until(`/思考 高/.test(document.querySelector('[data-action=s-effort-pick]')?.textContent ?? '')`), '会话页：强度胶囊显示“思考 高”', await txt('[data-action=s-effort-pick]'));
   await tap('[data-action=s-model-pick]');
-  check((await cards()) === '|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5', '会话页面板：只列这台电脑的', await cards());
+  check((await cards()) === '|claude-opus-5-1|claude-opus-5-5|claude-sonnet-5-5|claude-haiku-5-5', '会话页面板：只列这台电脑的', await cards());
   let m = mark();
-  await tap('dialog[open] .mpc-card[data-id="claude-sonnet-5-5"]');
+  await tap('dialog[open] .mpc-raw[data-id="claude-sonnet-5-5"]');
   await sleep(400);
   check(wsSent(m, /"t":"set_model".*"model":"claude-sonnet-5-5".*"effort":"high"/), '会话页：选了发 set_model（原始 ID + 现在的强度）');
-  check(await until(`document.querySelector('#s-model')?.textContent === 'Sonnet 5.5'`), '会话页：按钮显示友好名', await txt('#s-model'));
+  check(await until(`document.querySelector('#s-model')?.textContent === 'claude-sonnet-5-5'`), '会话页：按钮显示原始编号', await txt('#s-model'));
   m = mark();
   await tap('[data-action=s-effort-pick]');
   await pickEffort('低');
@@ -146,7 +141,7 @@ try {
   // 换到不能调强度的 Haiku：强度胶囊消失，发出的 effort 是 null
   m = mark();
   await tap('[data-action=s-model-pick]');
-  await tap('dialog[open] .mpc-card[data-id="claude-haiku-5-5"]');
+  await tap('dialog[open] .mpc-raw[data-id="claude-haiku-5-5"]');
   await sleep(400);
   check(wsSent(m, /"model":"claude-haiku-5-5","effort":null/), '换到 Haiku：强度清掉');
   check(await until(`!document.querySelector('[data-action=s-effort-pick]')`), '换到 Haiku：不显示强度胶囊');
@@ -156,12 +151,20 @@ try {
   check(/换模型/.test(await sheetText()) && !!(await cards()), '/model：同一个面板');
   await closeAll();
 
-  // 4. 设置 → 模型和工作方式：秘书只列 Claude 的；负责 AI 两家都列、只写原始编号；强度一行
+  // 4. 设置 → 模型和工作方式：秘书两家都列；负责 AI 只写原始编号；强度一行
+  await go('#/settings/swap');
+  check(await until(`document.querySelector('#sw-billing')?.value === 'subscription'`), '默认只允许订阅兜底');
+  for (const mode of ['off', 'subscription']) {
+    m = mark();
+    await ev(`document.querySelector('#sw-billing').value = '${mode}'; document.querySelector('#sw-billing').dispatchEvent(new Event('change',{bubbles:true})); 1`);
+    await sleep(350);
+    check(wsSent(m, new RegExp('"claudeFallback":"'+mode+'"')), '切换备用模型设置 ' + mode);
+  }
   await go('#/settings/ai');
   check(await until(`!!document.querySelector('[data-action=lead-model-pick]')`), '设置：负责 AI 的模型是按钮');
   check(await until(`document.querySelector('[data-action=lead-model-pick] .mp-field-t')?.textContent === '默认 · claude-sonnet-5-5'`), '设置：负责 AI 默认显示原始编号“默认 · claude-sonnet-5-5”', await txt('[data-action=lead-model-pick] .mp-field-t'));
-  check((await txt('[data-action=sup-model] .mp-field-t')) === '默认 · Opus 5.5', '设置：秘书默认显示“默认 · Opus 5.5”', await txt('[data-action=sup-model] .mp-field-t'));
-  check(!!(await ev(`document.querySelector('[data-action=sup-effort-pick]') && document.querySelector('[data-action=lead-effort-pick]')`)), '设置：秘书 / 负责 AI 各有思考强度一行');
+  check((await txt('[data-action=sup-model] .mp-field-t')) === '默认 · claude-opus-5-5', '设置：Awen 默认显示“默认 · claude-opus-5-5”', await txt('[data-action=sup-model] .mp-field-t'));
+  check(!!(await ev(`document.querySelector('[data-action=sup-effort-pick]') && document.querySelector('[data-action=lead-effort-pick]')`)), '设置：Awen / 负责 AI 各有思考强度一行');
   await tap('[data-action=lead-model-pick]');
   pk = await sheetText();
   check(/负责 AI 的默认模型/.test(pk) && /OpenAI/.test(pk) && !!(await ev(`document.querySelector('dialog[open] .mpc-raw[data-id="claude-opus-5-5"]')`)), '负责 AI 面板：Claude / OpenAI 两页，列原始编号', pk.slice(0, 300));
@@ -177,19 +180,31 @@ try {
   check(wsSent(m, /"leadEffort":"max"/), '负责 AI 强度：选“超高”发 leadEffort');
   check(await until(`/超高/.test(document.querySelector('[data-action=lead-effort-pick]')?.textContent ?? '')`), '负责 AI 强度：设置页显示', await txt('[data-action=lead-effort-pick]'));
   await tap('[data-action=sup-model]');
-  check(/秘书的模型/.test(await sheetText()) && !(await cards()).includes('gpt-'), '秘书面板：同一个面板，只列 Claude 的');
+  check(/Awen 的模型/.test(await sheetText()) && /OpenAI/.test(await sheetText()), 'Awen 面板有 Claude 和 OpenAI');
+  await tap('dialog[open] [data-tab=openai]');
   m = mark();
-  await tap('dialog[open] .mpc-card[data-id="claude-sonnet-5-5"]');
+  await tap('dialog[open] .mpc-raw[data-id="gpt-6.2-sol"]');
+  check(wsSent(m, /"model":"gpt-6.2-sol"/), 'Awen 可以选 Codex');
+  await tap('[data-action=sup-model]');
+  await tap('dialog[open] [data-tab=claude]');
+  m = mark();
+  await tap('dialog[open] .mpc-raw[data-id="claude-sonnet-5-5"]');
   await sleep(500);
-  check(wsSent(m, /"model":"claude-sonnet-5-5"/), '秘书：选了发 set_supervisor（原始 ID）');
+  check(wsSent(m, /"model":"claude-sonnet-5-5"/), 'Awen：选了发 set_supervisor（原始 ID）');
+  await tap('[data-action=light-model-pick]');
+  await tap('dialog[open] [data-tab=openai]');
+  m = mark();
+  await tap('dialog[open] .mpc-raw[data-id="gpt-6.2-sol"]');
+  check(wsSent(m, /"lightModel":"gpt-6.2-sol"/) &&
+    await until(`document.querySelector('[data-action=light-model-pick] .mp-field-t')?.textContent === 'gpt-6.2-sol'`), '整理记忆可独立保存 Codex 型号');
   // 改回默认
   await tap('[data-action=lead-model-pick]');
   m = mark();
   await tap('dialog[open] .mpc-raw[data-id=""]');
   await sleep(500);
   check(wsSent(m, /"t":"set_supervisor"/) && !wsSent(m, /"leadModel":"claude/), '负责 AI：能改回默认');
-  await go('#/settings');
-  check(await until(`/秘书 Sonnet 5\\.5 · 负责 AI 默认 · claude-sonnet-5-5/.test(document.querySelector('#view')?.innerText ?? '')`), '设置首页摘要：秘书友好名、负责 AI 原始编号', (await ev(`document.querySelector('#view')?.innerText ?? ''`)).match(/秘书 .*/)?.[0]);
+  await go('#/settings/routing');
+  check(await until(`document.querySelector('[data-action=sup-model] .mp-field-t')?.textContent === 'claude-sonnet-5-5'`), '旧链接打开 AI 模型仍显示 Awen 原始编号');
 
   // 5. 窗口大小变了也不报错
   await cmd('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });

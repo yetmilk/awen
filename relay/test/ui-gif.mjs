@@ -1,5 +1,5 @@
 // 真浏览器检查（本机 Chrome，无头，手机 390 宽和电脑 1280 宽）：GIF 动图在事项聊天里直接动。
-// - 工人交的 GIF：卡片里的图和点开的大图都是原 GIF（多帧），负责 AI 看的是第一帧的静态图（still）；
+// - 执行会话交的 GIF：卡片里的图和点开的大图都是原 GIF（多帧）；
 // - 用户发的 GIF：上传前不被压成 JPEG，消息里的缩略图也是原 GIF。
 // 截图写到 out/gif-*.png。用法（在仓库根目录）：node relay/test/ui-gif.mjs relay（要 ffmpeg 生成测试 GIF；CHROME=Chrome 路径）
 import { spawn, spawnSync } from 'node:child_process';
@@ -68,7 +68,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
 };
 await new Promise((r) => (agent.onopen = r));
-send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'chat', name: '普通对话', path: '/tmp/chat', isGit: false, chat: true }, { id: 'p1', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: ['sup_images', 'upload', 'lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'chat', name: '普通对话', path: '/tmp/chat', isGit: false, chat: true }, { id: 'p1', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: ['sup_images', 'upload', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); send({ t: 'sup_call', reqId, roundId, tool, args }); });
 const done = (roundId) => send({ t: 'sup_done', roundId, ok: true, text: '' });
@@ -106,24 +106,17 @@ const gifInfo = (urlExpr) => ev(`(async () => {
 })().catch((e) => ({ err: String(e) }))`);
 fs.mkdirSync('out', { recursive: true });
 try {
-  const c = await creply({ t: 'task_create', title: '做一个待机动画', lead: true, text: '撑伞刀客待机动画' });
+  // 事项直接绑一个执行会话，GIF 由它交
+  const c = await creply({ t: 'task_create', title: '做一个待机动画', text: '撑伞刀客待机动画', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  let r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  const cw = await call(r.roundId, 'create_worker', { project: 'game', text: '做待机动画' });
-  const W = cw.data?.sessionId;
-  done(r.roundId);
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
   send({ t: 'event', sessionId: W, event: { kind: 'deliver', items: [
     { kind: 'image', name: 'out/idle.gif', caption: '待机动画', hash: '3'.repeat(64), size: 5 * 1024 * 1024, path: `${SNAP}/image.gif`, still: `${SNAP}/still.jpg` },
   ] } });
   send({ t: 'event', sessionId: W, event: { kind: 'report', status: 'done', text: '待机动画做好了' } });
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
-  r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A && m.trigger === 'worker', '工人结果轮');
-  const imgs = r.images ?? [];
-  check(imgs.length === 1 && imgs[0].mediaType === 'image/jpeg' && imgs[0].path === `${SNAP}/still.jpg`, '负责 AI 看的是第一帧的静态图（大 GIF 模型看不了）', JSON.stringify(imgs.map((x) => [x.path, x.mediaType])) + JSON.stringify(r.imageNotes));
-  check(r.prompt.includes(`- 图片 \`${SNAP}/still.jpg\``) && !r.prompt.includes('image.gif'), '负责 AI 输入里的附件行是静态图');
-  done(r.roundId);
 
   // 用户在事项聊天里发 GIF：网页上传（走 shrinkImage）后原样到电脑上
   for (const [name, w, h, mobile] of [['mobile', 390, 844, true], ['desktop', 1280, 820, false]]) {
@@ -131,11 +124,11 @@ try {
     await cmd('Page.navigate', { url: `http://127.0.0.1:${port}/` });
     await sleep(800);
     await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/t/${A}'; location.reload(); 1`);
-    check(await until(`(() => { const i = __doc().querySelector('.task-page .dl-item img.dl-img'); return i && i.complete && i.naturalWidth === 320; })()`), `${name}：工人交的 GIF 显示出来了`);
-    const card = await gifInfo(`__doc().querySelector('.task-page .dl-item img.dl-img').src`);
+    check(await until(`(() => { const i = __doc().querySelector('#timeline .dl-item img.dl-img'); return i && i.complete && i.naturalWidth === 320; })()`), `${name}：工人交的 GIF 显示出来了`);
+    const card = await gifInfo(`__doc().querySelector('#timeline .dl-item img.dl-img').src`);
     check(card.type === 'image/gif' && card.frames === 6, `${name}：卡片里的图是原 GIF（6 帧，会动）`, JSON.stringify(card));
-    check(await ev(`(() => { const a = __doc().querySelector('.task-page .dl-item a.dl-open'); return a.href === a.querySelector('img').src; })()`), `${name}：点开的大图也是同一个 GIF`);
-    await ev(`__doc().querySelector('.task-page .dl-item').scrollIntoView({ block: 'center' }); 1`);
+    check(await ev(`(() => { const a = __doc().querySelector('#timeline .dl-item a.dl-open'); return a.href === a.querySelector('img').src; })()`), `${name}：点开的大图也是同一个 GIF`);
+    await ev(`__doc().querySelector('#timeline .dl-item').scrollIntoView({ block: 'center' }); 1`);
     await sleep(300);
     await shot(`out/gif-${name}-deliver.png`);
 
@@ -146,16 +139,17 @@ try {
       const up = await (await fetch(`http://127.0.0.1:${port}/api/upload?project=${encodeURIComponent('mac/chat')}&name=user.gif`, { method: 'POST', headers: { authorization: `Bearer ${login.token}`, 'content-type': 'application/octet-stream' }, body: GIF })).json();
       check(up.path?.endsWith('user.gif') && files.get(up.path)?.equals(GIF), '上传到电脑上的是原 GIF', JSON.stringify(up));
       client.send(JSON.stringify({ t: 'lead_send', taskId: A, text: `参考这个动作\n\n📎 附件：\n- 图片 \`${up.path}\`` }));
-      const lr = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A && m.trigger === 'user', '用户轮');
-      done(lr.roundId);
+      await waitFor((m) => m.t === 'run' && m.sessionId === W && m.text.includes('参考这个动作'), '执行会话收到这句');
+      send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
+      send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
       globalThis.userGif = up.path;
     }
-    check(await until(`(() => { const i = __doc().querySelector('.task-page .msg-atts img.att-img'); return i && i.complete && i.naturalWidth === 320; })()`), `${name}：用户发的 GIF 显示出来了`);
-    const mine = await gifInfo(`__doc().querySelector('.task-page .msg-atts img.att-img').src`);
+    check(await until(`(() => { const i = __doc().querySelector('#timeline .msg-atts img.att-img'); return i && i.complete && i.naturalWidth === 320; })()`), `${name}：用户发的 GIF 显示出来了`);
+    const mine = await gifInfo(`__doc().querySelector('#timeline .msg-atts img.att-img').src`);
     check(mine.frames === 6, `${name}：用户发的 GIF 缩略图是原动图（6 帧）`, JSON.stringify(mine));
-    const big = await gifInfo(`__doc().querySelector('.task-page .msg-atts a.media').href`);
+    const big = await gifInfo(`__doc().querySelector('#timeline .msg-atts a.media').href`);
     check(big.frames === 6, `${name}：点开的大图也是动图`, JSON.stringify(big));
-    await ev(`__doc().querySelector('.task-page .msg-atts').scrollIntoView({ block: 'center' }); 1`);
+    await ev(`__doc().querySelector('#timeline .msg-atts').scrollIntoView({ block: 'center' }); 1`);
     await sleep(300);
     await shot(`out/gif-${name}-user.png`);
   }

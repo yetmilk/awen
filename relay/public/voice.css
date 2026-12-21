@@ -1,0 +1,168 @@
+/* 语音：语音气泡、按住说话、电脑语音输入、朗读、自动播报设置、免提通话（voice.js） */
+.vc-ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.vc-pl { width: 12px; height: 12px; fill: currentColor; }
+.vc-spin { width: 13px; height: 13px; border: 2px solid var(--surface-3); border-top-color: var(--live); border-radius: 50%; animation: vc-sp .8s linear infinite; flex-shrink: 0; display: inline-block; }
+@keyframes vc-sp { to { transform: rotate(360deg); } }
+.vc-eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 11px; }
+.vc-eq i { width: 2.5px; background: currentColor; border-radius: 1px; animation: vc-eq .9s ease-in-out infinite; }
+.vc-eq i:nth-child(2) { animation-delay: .15s; }
+.vc-eq i:nth-child(3) { animation-delay: .3s; }
+@keyframes vc-eq { 0%, 100% { height: 3px; } 50% { height: 11px; } }
+:is(.vc-strip, .vc-call, .vc-mic) kbd { font: 11px/1 ui-monospace, Menlo, monospace; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 1px 4px; background: var(--surface); color: var(--text-2); }
+
+/* 语音气泡：手机上原声一行 + 下面文字（长的收两行），电脑上同一个气泡里全显示 */
+.msg.user.vc-msg { white-space: normal; min-width: 150px; padding: 8px 14px 5px 10px; }
+.vc-row { display: flex; align-items: center; gap: 10px; --vc-p: 0; }
+.vc-play { width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: var(--primary-text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 0; }
+.vc-play .vc-spin { border-color: rgba(245, 236, 218, .4); border-top-color: var(--primary-text); }
+.vc-wave { display: inline-flex; align-items: center; gap: 2px; height: 22px; position: relative;
+  -webkit-mask: linear-gradient(90deg, #000 calc(var(--vc-p) * 100%), rgba(0,0,0,.35) calc(var(--vc-p) * 100%)); mask: linear-gradient(90deg, #000 calc(var(--vc-p) * 100%), rgba(0,0,0,.35) calc(var(--vc-p) * 100%)); }
+.vc-wave i { width: 3px; border-radius: 2px; background: var(--text-2); display: block; }
+.vc-row:not([style*="--vc-p"]) .vc-wave { -webkit-mask: none; mask: none; opacity: .45; }
+.vc-dur { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vc-tag { font-size: 10.5px; color: var(--live); background: var(--live-bg); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.vc-tx { margin: 6px 0 0 40px; padding-top: 6px; border-top: 1px dashed rgba(59, 72, 66, .2); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vc-tx.vc-clamp .vc-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vc-more { display: block; margin-left: auto; font-size: 12px; font-weight: 600; color: var(--live); background: none; padding: 2px 0; }
+.vc-tx.vc-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: normal; }
+.vc-tx.vc-fail { color: var(--warn-text); font-size: 13px; white-space: normal; }
+.vc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.vc-acts button { background: var(--surface); color: var(--text); border-radius: 999px; padding: 3px 11px; font-size: 12.5px; font-weight: 600; }
+.vc-acts button:last-child { background: transparent; color: var(--muted); }
+body:not(.desk) .msg.user.vc-msg .vc-tx { margin-left: 0; }
+
+/* 回复下面的小喇叭（在 quote.js 的图标行里） */
+.qa-acts .vc-spk.on { color: var(--live); background: var(--live-bg); width: auto; padding: 0 9px; gap: 5px; display: inline-flex; align-items: center; font-size: 12px; }
+.qa-acts .vc-spk .vc-ic { width: 16px; height: 16px; }
+
+/* 正在朗读的小条 */
+.vc-player { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 112px); z-index: 60; display: flex; align-items: center; gap: 9px;
+  background: var(--surface); color: var(--live); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow-lg); padding: 5px 5px 5px 14px; font-size: 13px; max-width: 90vw; }
+.vc-player .vc-pt { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-player button { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 4px 12px; font-weight: 600; font-size: 12.5px; }
+
+/* 顶部：自动播报 / 语音通话（Awen 聊天“当前电脑”那一行） */
+.cur-mbar:has(.vc-top) { display: flex; align-items: center; gap: 6px; }
+.vc-top { display: inline-flex; gap: 6px; margin-left: auto; margin-right: 6px; flex: none; }
+.vc-tb { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-width: 34px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 13px; justify-content: center; }
+.vc-tb.on { background: var(--live-bg); color: var(--live); border-color: transparent; font-weight: 600; }
+.vc-tb.vc-callbtn { background: var(--primary); color: var(--primary-text); border-color: transparent; }
+.vc-tb.vc-callbtn.live { background: #d24b36; color: #fff; }
+@media (hover: hover) { .vc-tb:not(.vc-callbtn):hover { background: var(--surface-2); } }
+
+/* 播报设置：电脑是下拉菜单，手机是底部抽屉 */
+.vc-menu { position: fixed; z-index: 80; width: 308px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 8px; }
+.vc-menu.sheet { left: 0; right: 0; bottom: 0; width: auto; border-radius: 18px 18px 0 0; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); animation: vc-up .22s cubic-bezier(.2,.8,.2,1); }
+@keyframes vc-up { from { transform: translateY(100%); } }
+.vc-mask { position: fixed; inset: 0; background: rgba(20, 30, 25, .4); z-index: 79; }
+.vc-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--surface-3); margin: 0 auto 8px; }
+.vc-menu h3 { margin: 0 0 6px; font-size: 16px; }
+.vc-h { font-size: 12px; color: var(--muted); padding: 8px 8px 2px; }
+.vc-opt { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px; border-radius: 9px; background: none; color: var(--text); font-size: 14px; }
+@media (hover: hover) { .vc-opt:hover { background: var(--surface-2); } }
+.vc-on { flex: 1; min-width: 0; }
+.vc-on small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.vc-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--faint); flex-shrink: 0; }
+.vc-opt.sel .vc-radio { border: 5px solid var(--primary); }
+.vc-try { font-size: 12px; color: var(--live); font-weight: 600; padding: 4px 6px; }
+.vc-sw { width: 38px; height: 22px; border-radius: 999px; background: var(--surface-3); position: relative; flex-shrink: 0; transition: background .15s; }
+.vc-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.vc-sw.on { background: var(--live); }
+.vc-sw.on::after { left: 18px; }
+.vc-speed { display: flex; gap: 6px; padding: 4px 8px 6px; }
+.vc-speed button { padding: 4px 11px; border-radius: 999px; background: var(--surface-2); font-size: 12.5px; color: var(--text-2); }
+.vc-speed button.on { background: var(--primary); color: var(--primary-text); }
+
+/* 手机：🎤/⌨️ 切换，语音模式下整条变成“按住 说话” */
+.composer-card.vc-voice > textarea, .composer-card.vc-voice .composer-row > :not(.vc-tog):not(.vc-hold):not(.attach-btn):not(input) { display: none !important; }
+.composer-card.vc-voice .composer-row .attach-btn:not(.vc-tog) { order: 3; }
+.vc-hold { flex: 1; height: 40px; margin: 2px 4px; border-radius: 12px; background: var(--surface-2); display: flex; align-items: center; justify-content: center; font-weight: 600; color: var(--text-2);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; order: 2; }
+.vc-hold.down { background: var(--surface-3); }
+.composer-row .vc-tog { order: 0; }
+.vc-rec { position: fixed; inset: 0; z-index: 90; background: rgba(20, 30, 25, .55); display: flex; flex-direction: column; justify-content: flex-end; touch-action: none; user-select: none; -webkit-user-select: none; }
+.vc-rec .vc-hint { color: #f5ecda; text-align: center; font-size: 13px; margin-bottom: 10px; }
+.vc-bub { align-self: center; margin-bottom: 28px; background: #95d475; color: #1c2722; border-radius: 14px; padding: 14px 18px; min-width: 180px; display: flex; flex-direction: column; align-items: center; gap: 8px; transition: background .15s, transform .15s; }
+.vc-live { display: flex; align-items: center; gap: 3px; height: 28px; }
+.vc-live i { width: 3px; border-radius: 2px; background: currentColor; display: block; height: 6px; transition: height .08s; flex-shrink: 0; }
+.vc-rt { font-size: 13px; font-variant-numeric: tabular-nums; }
+.vc-rec.cancel .vc-bub { background: #f08a78; }
+.vc-rec.text .vc-bub { background: #f5ecda; transform: scale(1.03); }
+.vc-zones { display: flex; justify-content: space-between; padding: 0 34px; margin-bottom: 18px; }
+.vc-zone { width: 74px; height: 74px; border-radius: 50%; background: rgba(255,255,255,.16); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; gap: 2px; transition: transform .12s, background .12s; }
+.vc-zone b { font-size: 15px; }
+.vc-rec.cancel .vc-zone.x { transform: scale(1.18); background: #fff; color: var(--del); }
+.vc-rec.text .vc-zone:not(.x) { transform: scale(1.18); background: #f5ecda; color: #1c2722; }
+.vc-base { height: calc(120px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(245,236,218,.95), rgba(245,236,218,.7)); border-radius: 50% 50% 0 0 / 40px 40px 0 0; display: flex; align-items: center; justify-content: center; color: #3b4842; font-size: 13px; }
+.vc-rec:is(.cancel, .text) .vc-base { color: transparent; }
+.vc-prev { padding: 6px 6px 2px; }
+.vc-ph { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.vc-prev textarea { width: 100%; border: 0; background: var(--surface-2); border-radius: 10px; padding: 8px 10px; font: inherit; line-height: 1.5; color: var(--text); resize: none; min-height: 66px; box-shadow: none; }
+.vc-pa { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
+.vc-sp { flex: 1; }
+.vc-b { border-radius: 999px; padding: 7px 14px; font-size: 13.5px; font-weight: 600; background: var(--surface-2); color: var(--text-2); }
+.vc-b.pri { background: var(--primary); color: var(--primary-text); }
+.vc-b.ghost { background: none; color: var(--muted); }
+
+/* 电脑：🎤 说完文字填进输入框 */
+.composer-row .vc-mic.rec { color: var(--del); }
+.composer-card.vc-dicting > textarea { display: none; }
+.vc-strip { display: flex; align-items: center; gap: 12px; padding: 6px 4px 6px 8px; min-height: 40px; }
+.vc-red { width: 9px; height: 9px; border-radius: 50%; background: var(--del); animation: vc-bl 1s infinite; flex-shrink: 0; }
+@keyframes vc-bl { 50% { opacity: .25; } }
+.vc-strip .vc-rt { min-width: 40px; font-size: 14px; }
+.vc-strip .vc-live { flex: 1; gap: 2px; height: 26px; overflow: hidden; color: var(--primary); justify-content: flex-end; }
+.vc-lb { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 4px 9px; border-radius: 8px; color: var(--text-2); background: none; white-space: nowrap; }
+.vc-lb.x { color: var(--del); }
+.vc-lb.pri { background: var(--primary); color: var(--primary-text); }
+.vc-lb.pri kbd { background: transparent; color: var(--primary-text); border-color: rgba(245, 236, 218, .4); }
+.vc-draft { display: flex; align-items: center; gap: 8px; padding: 4px 6px 0; flex-wrap: wrap; }
+.vc-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); border-radius: 999px; padding: 3px 6px 3px 8px; font-size: 12.5px; color: var(--text-2); }
+.vc-chip .vc-ic { width: 14px; height: 14px; color: var(--primary); }
+.vc-cx { background: none; color: var(--muted); font-size: 15px; padding: 0 4px; line-height: 1; }
+.vc-dh { font-size: 11.5px; color: var(--faint); }
+
+/* 免提通话：手机全屏（可缩成顶部小条看聊天），电脑右侧分栏 */
+.vc-call { position: fixed; inset: 0; z-index: 85; background: linear-gradient(180deg, #1a382e, #0f1714); color: #f5ecda; display: flex; flex-direction: column; align-items: center;
+  padding: calc(14px + env(safe-area-inset-top)) 20px calc(22px + env(safe-area-inset-bottom)); }
+.vc-call.desk { left: auto; width: 340px; border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); padding: 16px 18px 18px; }
+.vc-chd { width: 100%; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cfd6cc; }
+.vc-cmin { display: inline-flex; align-items: center; gap: 5px; color: #cfd6cc; border: 1px solid rgba(255,255,255,.2); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; background: none; }
+.vc-cmin .vc-ic { width: 14px; height: 14px; }
+.vc-orb { margin-top: 8vh; width: 150px; height: 150px; border-radius: 50%; position: relative; display: flex; align-items: center; justify-content: center; background: none; padding: 0; }
+.vc-call.desk .vc-orb { margin-top: 30px; width: 128px; height: 128px; }
+.vc-core { width: 72%; height: 72%; border-radius: 50%; background: #f5ecda; display: flex; align-items: center; justify-content: center; transition: transform .12s, background .2s; }
+.vc-core b { font-size: 26px; color: #1a382e; font-weight: 700; }
+.vc-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(130, 198, 168, .6); opacity: 0; }
+.vc-call.st-listen .vc-ring { animation: vc-rp 1.8s ease-out infinite; opacity: 1; }
+.vc-call.st-listen .vc-ring.r2 { animation-delay: .9s; }
+@keyframes vc-rp { from { transform: scale(.75); opacity: .9; } to { transform: scale(1.3); opacity: 0; } }
+.vc-call.st-think .vc-core { animation: vc-br 1.2s ease-in-out infinite; }
+@keyframes vc-br { 50% { transform: scale(.92); } }
+.vc-call.st-think .vc-ring { opacity: 1; border-color: transparent; border-top-color: #82c6a8; animation: vc-sp 1s linear infinite; }
+.vc-call.st-speak .vc-core { background: #82c6a8; }
+.vc-call.st-mute .vc-core { background: #64716a; }
+.vc-cst { margin-top: 24px; font-size: 19px; font-weight: 600; }
+.vc-csub { margin-top: 4px; font-size: 13px; color: #96a39a; min-height: 20px; text-align: center; }
+.vc-steps { display: flex; gap: 6px; margin-top: 12px; }
+.vc-steps span { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; background: rgba(255,255,255,.07); color: #96a39a; }
+.vc-steps span.on { background: #82c6a8; color: #0f1714; font-weight: 600; }
+.vc-cap { margin-top: 18px; width: 100%; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; font-size: 14.5px; line-height: 1.55; }
+.vc-cap .u { align-self: flex-end; max-width: 88%; background: rgba(245,236,218,.12); border-radius: 14px 14px 4px 14px; padding: 6px 11px; }
+.vc-cap .a { color: #eef0e7; }
+.vc-cbtns { display: flex; gap: 22px; margin-top: 16px; }
+.vc-cb { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #cfd6cc; background: none; padding: 0; }
+.vc-cb .c { width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; color: #f5ecda; }
+.vc-call.desk .vc-cb .c { width: 50px; height: 50px; }
+.vc-cb .c .vc-ic { width: 24px; height: 24px; }
+.vc-cb.on .c { background: #f5ecda; color: #1a382e; }
+.vc-cb.end .c { background: #d24b36; color: #fff; }
+.vc-cb.dis { opacity: .35; }
+.vc-cb kbd { background: transparent; color: #96a39a; border-color: rgba(255,255,255,.2); font-size: 10px; }
+.vc-cpill { display: none; }
+body.vc-call-min .vc-call { display: none; }
+body.vc-call-min .vc-cpill { display: flex; position: fixed; z-index: 85; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 6px); background: #1a382e; color: #f5ecda; border-radius: 12px; padding: 7px 8px 7px 12px; align-items: center; gap: 8px; font-size: 12.5px; box-shadow: var(--shadow-lg); }
+.vc-cpill .d { width: 8px; height: 8px; border-radius: 50%; background: #82c6a8; animation: vc-bl 1.2s infinite; }
+.vc-cpill .vc-cpt { flex: 1; }
+.vc-cpill button { background: #f5ecda; color: #1a382e; border-radius: 999px; padding: 3px 10px; font-weight: 600; font-size: 12px; }
+body.desk.vc-calling:not(.vc-call-min) #shell { padding-right: 340px; } /* 通话分栏占右边 340，主区让出来 */

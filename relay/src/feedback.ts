@@ -26,7 +26,7 @@ export const FEEDBACK = {
 
 export type FbWhere = 'secretary' | 'lead' | 'worker' | 'artifact' | 'agent' | 'app' | 'web' | 'other';
 export const FB_WHERE: Record<FbWhere, string> = {
-  secretary: '秘书',
+  secretary: 'Awen',
   lead: '事项负责 AI',
   worker: '工人',
   artifact: '交互稿预览',

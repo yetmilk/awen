@@ -1,4 +1,4 @@
-// 真浏览器检查（本机 Chrome，无头）：秘书聊天里的事项卡片、点了进事项页并定位到在等你的问题；铃铛入口都去掉了；手机和电脑两种宽度。截图写到 out/remind-*.png
+// 真浏览器检查（本机 Chrome，无头）：事项的执行会话在等你决定时，12-19 起只在“待你处理”里（不往 Awen 聊天里同步发）：卡片上挂着所属事项（不再是工人卡片）、点了进事项页并定位到在等你的问题；铃铛入口都去掉了；手机和电脑两种宽度。截图写到 out/remind-*.png
 // 用法（在仓库根目录）：node relay/test/ui-cards.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ agent.onmessage = (e) => {
   else if (m.reqId && m.t !== 'sup_run') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (agent.onopen = r));
-agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree'] }));
+agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree'] }));
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); agent.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
 const done = (roundId) => agent.send(JSON.stringify({ t: 'sup_done', roundId, ok: true, text: '' }));
@@ -48,28 +48,6 @@ const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); 
 const supEvents = () => cmsgs.filter((m) => m.t === 'events').flatMap((m) => m.events).filter((e) => e.kind === 'sup_msg');
 const waitEv = async (pred, what) => { for (let i = 0; i < 150; i++) { const e = supEvents().find(pred); if (e) return e; await sleep(30); } throw new Error('等不到 ' + what + '\n' + log.slice(-2000)); };
 
-const newTask = async (title) => {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
-  const id = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id, `负责 AI ${title} 第一轮`);
-  done(r.roundId);
-  await sleep(150);
-  return id;
-};
-// 负责 AI 问用户一句（用户在事项里说话触发一轮）
-const leadAsk = async (id, q, userText = '继续', followUp) => {
-  csend({ t: 'lead_send', taskId: id, text: userText });
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id && m.trigger === 'user', '负责 AI 用户轮');
-  const x = await call(r.roundId, 'say', { text: q, awaitUser: true });
-  if (followUp) {
-    await sleep(150);
-    await call(r.roundId, 'say', { text: followUp, awaitUser: true }); // 你还没回，它又追问一句
-  }
-  done(r.roundId);
-  await sleep(200);
-  return x;
-};
-const reminders = (id) => supEvents().filter((e) => e.remind && e.taskCards?.includes(id));
 
 
 const C = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -86,13 +64,18 @@ const cmd = (method, params = {}) => new Promise((r) => { const id = ++cid; pend
 const ev = async (expr) => (await cmd('Runtime.evaluate', { expression: "var __pf = () => { const f = document.querySelector('#tpanel iframe'); return f && document.body.classList.contains('has-panel') ? f : null; }, __doc = () => __pf()?.contentDocument ?? document, __win = () => __pf()?.contentWindow ?? window; " + expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
 const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
 try {
-  // 数据：一个事项，负责 AI 问了一句之后又说了很多话（问题被顶上去）
-  const c = await creply({ t: 'task_create', title: '下一个新敌人', lead: true, text: '做新敌人' });
-  const A = c.data?.task?.id ?? c.task?.id;
-  let r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  await call(r.roundId, 'say', { text: '新敌人用**近战**还是**远程**？我建议远程。', awaitUser: true });
-  for (let i = 1; i <= 2; i++) await call(r.roundId, 'say', { text: Array.from({ length: 14 }, (_, j) => `- 进展 ${i}.${j}：工人在做这一步，这里是一段比较长的说明文字，用来把聊天撑长。`).join('\n') });
-  done(r.roundId);
+  // 数据：一个事项，执行会话说了很多话之后停下来问你一句
+  const c = await creply({ t: 'task_create', title: '下一个新敌人', text: '做新敌人', projectId: 'mac/p1', machineId: 'mac' });
+  const W = (await waitFor((m) => m.t === 'run', '执行会话第一轮')).sessionId;
+  const aev = (event) => agent.send(JSON.stringify({ t: 'event', sessionId: W, event }));
+  aev({ kind: 'status', state: 'running' });
+  for (let i = 1; i <= 2; i++) aev({ kind: 'text', text: Array.from({ length: 14 }, (_, j) => `- 进展 ${i}.${j}：在做这一步，这里是一段比较长的说明文字，用来把聊天撑长。`).join('\n') });
+  aev({ kind: 'report', status: 'needs_decision', text: '新敌人用近战还是远程？我建议远程。', options: ['近战', '远程'] });
+  aev({ kind: 'status', state: 'idle' });
+  csend({ t: 'sup_presence', present: true });
+  for (let i = 0; i < 100 && !cmsgs.some((m) => m.t === 'session' && m.session.id === W && m.session.pending?.kind === 'decision'); i++) await sleep(50);
+  await sleep(500);
+  check(!cmsgs.some((m) => m.t === 'events' && m.events.some((e) => e.kind === 'sup_msg' && e.cards?.includes(W))), '在等你的提醒不往 Awen 聊天里同步发');
   await sleep(300);
   for (const [name, w, h, mobile] of [['mobile', 390, 844, true], ['desktop', 1280, 820, false]]) {
     await cmd('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile });
@@ -100,24 +83,29 @@ try {
     await sleep(800);
     await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
     await sleep(2000);
-    // 网页打开秘书聊天时还没有提醒（开头事项就在等）：relay 回来时补一条汇总或单条
-    const has = await ev(`!!document.querySelector('#timeline [data-tcard]')`);
-    check(has, `${name}：秘书聊天里有事项卡片`);
+    // 已经没有“工人”了：待你处理里按所属事项分组，标题链接到事项
+    const T = c.data?.task?.id ?? c.task?.id;
+    await ev(`location.hash = '#/needs'; 1`);
+    await sleep(1200);
+    const has = await ev(`!!document.querySelector('[data-dcard="${W}"]') && !document.querySelector('.needs-page [data-wcard]')`);
+    check(has, `${name}：待你处理里有这件，没有工人卡片`);
     await shot(`out/remind-${name}-chat.png`);
-    check(await ev(`!document.querySelector('#sup-wait') && !document.querySelector('.side-link[href="#/needs"]')`), `${name}：顶上的铃铛条、侧栏“需要你”都去掉了`);
-    const href = await ev(`document.querySelector('#timeline [data-tcard]')?.getAttribute('href')`);
-    check(href === `#/t/${A}/ask`, `${name}：卡片链接到问题`, href);
-    await ev(`document.querySelector('#timeline [data-tcard]').click(); 1`);
+    // 12-19 方案 B：左栏 Awen 下面加回了“待你处理”入口（.ask-side），顶上的铃铛条仍然没有
+    check(await ev(`!document.querySelector('#sup-wait') && !document.querySelector('.side-link[href="#/needs"]:not(.ask-side)')`), `${name}：顶上的铃铛条、旧的侧栏“需要你”都去掉了`);
+    const link = `document.querySelector('.needs-page h2 a[href^="#/t/${T}"]')`;
+    const href = await ev(`${link}?.getAttribute('href')`);
+    check(String(href).startsWith(`#/t/${T}`), `${name}：链接到事项`, href);
+    await ev(`${link}.click(); 1`);
     await sleep(1500);
-    // 电脑上事项在右侧分栏里打开（public/panel.js），等里面那份加载好、定位到问题
-    for (let i = 0; i < 40 && !(await ev(`!!__doc().querySelector('.task-page .lead-askcard') && __win().location.hash === '#/t/${A}'`)); i++) await sleep(200);
+    // 电脑上会话在右侧分栏里打开（public/panel.js），等里面那份加载好
+    for (let i = 0; i < 40 && !(await ev(`!!__doc().querySelector('#pending-box [data-dcard]')`)); i++) await sleep(200);
     await sleep(500);
-    if (!mobile) check(await ev(`location.hash === '#/~/t/${A}/ask' && !!document.querySelector('#view #sup-chat')`), `${name}：事项在右侧分栏打开，主区还是秘书聊天`, await ev('location.hash'));
-    const res = await ev(`(() => { const c = __doc().querySelector('.task-page .lead-askcard'); const p = __doc().querySelector('.task-page'); if (!c || !p) return 'nocard'; const a = p.getBoundingClientRect(), b = c.getBoundingClientRect(); return JSON.stringify({ hash: __win().location.hash, inView: b.top >= a.top - 1 && b.bottom <= a.bottom + 1, atBottom: p.scrollHeight - p.scrollTop - p.clientHeight < 5, last: [...c.parentElement.children].filter((x) => !x.classList.contains('working')).at(-1) === c, moved: !!__doc().querySelector('.task-page .lead-ask-moved') }); })()`);
-    const o = JSON.parse(res === 'nocard' ? '{}' : res);
-    // 没回答的问题固定在聊天最底部（之后的消息排在它上面），原来的位置留一行小字
-    check(o.inView && o.last && o.moved, `${name}：点了卡片进事项页、问题在屏幕里（固定在聊天最底部）`, res);
-    check(o.hash === `#/t/${A}`, `${name}：地址换回 #/t/<id>`, o.hash);
+    if (!mobile) check(await ev(`location.hash === '#/needs~/t/${T}' && !!document.querySelector('#view .needs-page')`), `${name}：事项在右侧分栏打开，主区还是待你处理`, await ev('location.hash'));
+    const res = await ev(`(() => { const c = __doc().querySelector('#pending-box [data-dcard]'); if (!c) return '{}'; const b = c.getBoundingClientRect(); return JSON.stringify({ hash: __win().location.hash, inView: b.top < __win().innerHeight && b.bottom > 0, text: c.innerText }); })()`);
+    const o = JSON.parse(res);
+    // 在等你的问题固定在会话最底部
+    check(o.inView && /近战还是远程/.test(o.text ?? ''), `${name}：点了卡片进事项页、问题在屏幕里`, res);
+    check(o.hash === `#/t/${T}`, `${name}：地址是 #/t/<事项 id>`, o.hash);
     await shot(`out/remind-${name}-task.png`);
     await ev(`location.hash = '#/tasks'; 1`);
     await sleep(600);

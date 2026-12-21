@@ -159,7 +159,7 @@ final class ErrandBridge implements WebViewCompat.WebMessageListener {
                     // 通知栏里 Errand 消息推送的 tag（t:事项 / s:工人 / sup-confirm:…）；网页据此清掉已处理 / 正在看的
                     JSONArray tags = new JSONArray();
                     for (StatusBarNotification sbn : activity.getSystemService(NotificationManager.class).getActiveNotifications()) {
-                        if (sbn.getTag() != null && PushService.CHANNEL_MESSAGES.equals(sbn.getNotification().getChannelId())) {
+                        if (sbn.getTag() != null && (PushService.CHANNEL_ASK.equals(sbn.getNotification().getChannelId()) || PushService.CHANNEL_INFO.equals(sbn.getNotification().getChannelId()))) {
                             tags.put(sbn.getTag());
                         }
                     }
@@ -190,6 +190,23 @@ final class ErrandBridge implements WebViewCompat.WebMessageListener {
                     String data = o.isNull("data") ? null : o.optString("data", null);
                     String url = o.isNull("url") ? null : o.optString("url", null);
                     saver.save(url, data, name, (r, err) -> {
+                        if (err != null) fail(reply, callId, err);
+                        else ok(reply, callId, r);
+                    });
+                    break;
+                }
+                case "share": {
+                    // arg：{url?, name?, text?, title?}；url 给了就带文件分享（下载到缓存再分享），否则只分享文字
+                    JSONObject o = req.optJSONObject("arg");
+                    if (o == null) {
+                        fail(reply, id, "参数不对");
+                        return;
+                    }
+                    String url = o.isNull("url") ? null : o.optString("url", null);
+                    String name = o.isNull("name") ? null : o.optString("name", null);
+                    String text = o.isNull("text") ? "" : o.optString("text", "");
+                    String title = o.isNull("title") ? null : o.optString("title", null);
+                    saver.share(url, name, text, title, (r, err) -> {
                         if (err != null) fail(reply, callId, err);
                         else ok(reply, callId, r);
                     });
@@ -247,6 +264,7 @@ final class ErrandBridge implements WebViewCompat.WebMessageListener {
         JSONObject s = new JSONObject();
         s.put("notificationsAllowed", PushGuideActivity.notificationsAllowed(activity));
         s.put("batteryUnrestricted", PushGuideActivity.batteryUnrestricted(activity));
+        s.put("askAlert", PushGuideActivity.askCanAlert(activity));
         s.put("serviceRunning", PushService.running);
         s.put("connected", PushService.connected);
         s.put("hasToken", store.token() != null);
@@ -305,7 +323,7 @@ final class ErrandBridge implements WebViewCompat.WebMessageListener {
             "function call(method,arg){return new Promise(function(res,rej){var id=++seq;pending[id]=[res,rej];" +
             "n.postMessage(JSON.stringify({id:id,method:method,arg:arg===undefined?null:arg}));});}" +
             "window.ErrandAndroid=Object.freeze({isApp:true,platform:'android',version:" + JSONObject.quote(version) + "," +
-            "versionCode:" + versionCode + ",features:Object.freeze(['update','notifications','saveFile'])," +
+            "versionCode:" + versionCode + ",features:Object.freeze(['update','notifications','saveFile','appState','share','mic'])," +
             "getNotificationTags:function(){return call('getNotificationTags')}," +
             "cancelNotifications:function(t){return call('cancelNotifications',t)}," +
             "installUpdate:function(o){return call('installUpdate',o)}," +
@@ -315,7 +333,8 @@ final class ErrandBridge implements WebViewCompat.WebMessageListener {
             "clearPushToken:function(){return call('clearPushToken')}," +
             "getPushStatus:function(){return call('getPushStatus')}," +
             "openPushGuide:function(){return call('openPushGuide')}," +
-            "saveFile:function(o){return call('saveFile',o)}});" +
+            "saveFile:function(o){return call('saveFile',o)}," +
+            "share:function(o){return call('share',o)}});" +
             "try{window.dispatchEvent(new Event('errand-android-ready'))}catch(_){}" +
             "})()"
         );
