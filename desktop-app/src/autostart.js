@@ -1,7 +1,7 @@
 // 开机自动启动：一个开关（托盘菜单和“本机”页共用），用 Electron 的登录项（app.setLoginItemSettings），Windows / Mac 都支持。
 // 以前 git 方式接入的电脑靠单独的脚本开机自启：Windows 启动文件夹里的快捷方式（Errand Agent.lnk → agent/start-hidden.vbs → start.ps1），
 // 也可能是计划任务；Mac 是手装的 launchd（~/Library/LaunchAgents/com.errand.*.plist）。开关打开时把它们迁过来，免得开机起两个：
-// - 接活模式（App 自己跑接活程序）：旧的自启全部停用（快捷方式挪到备份目录、计划任务禁用、launchd 卸载并挪走），只留 App；
+// - 接活模式（App 自己跑接活程序：安装包版 agent，或 App 接管的源码版 git，见 gitagent.js）：旧的自启全部停用（快捷方式挪到备份目录、计划任务禁用、launchd 卸载并挪走），只留 App；
 // - 只看网页模式（git 方式的接活程序在干活）：Windows 上把旧快捷方式 / 计划任务停用，改由 App 开机时替它启动 start-hidden.vbs
 //   （start.ps1 有互斥锁，重复启动会直接退出）；Mac 的 launchd 不动（它还负责崩溃后拉起，比 App 可靠）。
 // 只认真的 Awen 接活脚本：引用的 start.ps1 里要有 Awen 的互斥锁名 RemoteClaudeAgent，别的同名脚本不碰。
@@ -133,20 +133,22 @@ function create({ app, readLocal, writeLocal, log = () => {}, userData }) {
    * 开关打开后：把旧的自启迁过来。mode 是 App 的模式（agent / view）。
    * 返回 { moved: [...], left: [{ path, error }] }（left：没停掉的，例如要管理员权限的计划任务）
    */
-  async function migrate(mode) {
+  async function migrate(mode, { force = false } = {}) {
     const res = { moved: [], left: [] };
-    if (!enabled()) return res;
+    // force：App 接管了 git 方式的接活程序（mode git），旧的隐藏自启不管开关开没开都要停掉，免得开机起两个
+    if (!enabled() && !force) return res;
+    const full = mode === 'agent' || mode === 'git';
     const items = await legacy();
     for (const it of items) {
       try {
         if (it.kind === 'launchd') {
-          if (mode !== 'agent') continue; // 只看网页：git 方式的接活程序靠 launchd 拉起、崩溃重启，不动
+          if (!full) continue; // 只看网页：git 方式的 Awen 电脑端靠 launchd 拉起、崩溃重启，不动
           const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
           if (!process.env.ERRAND_LAUNCH_AGENTS_DIR) await run('launchctl', ['bootout', `gui/${uid}`, it.path]);
           res.moved.push({ ...it, backup: moveToBackup(it.path) });
           continue;
         }
-        if (mode !== 'agent') writeLocal({ gitStarter: it.starter }); // 只看网页：以后由 App 开机时替它启动
+        if (!full) writeLocal({ gitStarter: it.starter }); // 只看网页：以后由 App 开机时替它启动
         if (it.kind === 'startup') res.moved.push({ ...it, backup: moveToBackup(it.path) });
         else if (it.kind === 'task') {
           const err = await run('schtasks.exe', ['/Change', '/TN', it.path, '/DISABLE']);
@@ -176,7 +178,7 @@ function create({ app, readLocal, writeLocal, log = () => {}, userData }) {
    */
   function launchGitAgent(mode) {
     const st = readLocal();
-    if (mode === 'agent' || !st.gitStarter || !IS_WIN || !enabled()) return false;
+    if (mode !== 'view' || !st.gitStarter || !IS_WIN || !enabled()) return false;
     if (!fs.existsSync(st.gitStarter)) return false;
     const vbs = /\.vbs$/i.test(st.gitStarter);
     const [cmd, args] = vbs
@@ -184,10 +186,10 @@ function create({ app, readLocal, writeLocal, log = () => {}, userData }) {
       : ['powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-WindowStyle', 'Hidden', '-File', st.gitStarter]];
     try {
       spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      log('autostart: 已替 git 方式的接活程序启动', st.gitStarter);
+      log('autostart: 已替 git 方式的 Awen 电脑端启动', st.gitStarter);
       return true;
     } catch (err) {
-      log('autostart: 启动 git 方式的接活程序失败', err.message);
+      log('autostart: 启动 git 方式的 Awen 电脑端失败', err.message);
       return false;
     }
   }

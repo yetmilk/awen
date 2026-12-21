@@ -14,11 +14,11 @@ const apk = crypto.randomBytes(200_000);
 fs.writeFileSync(path.join(rel, 'errand-android-4.apk'), apk);
 fs.writeFileSync(path.join(rel, 'android.json'), JSON.stringify({ versionCode: 4, versionName: '1.3', file: 'errand-android-4.apk', size: apk.length, sha256: crypto.createHash('sha256').update(apk).digest('hex'), src: 'x', commit: 'c' }));
 const env = { ...process.env, PORT: String(port), DATA_DIR: data, APP_RELEASE_DIR: rel, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100' };
-const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
 let relayLog = ''; relay.stdout.on('data', (d) => (relayLog += d)); relay.stderr.on('data', (d) => (relayLog += d));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'help', 'report', 'self_update', 'manage_claude_accounts'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'self_update', 'manage_claude_accounts', 'claude_accounts', 'providers', 'projects', 'datadir', 'connect', 'sup_memory'];
 const agentMsgs = []; const replies = new Map(); let rq = 0;
 const GB = 1024 ** 3;
 const mkAgent = async (id, name, projs, extra = {}) => {
@@ -27,10 +27,14 @@ const mkAgent = async (id, name, projs, extra = {}) => {
     const m = JSON.parse(e.data); agentMsgs.push(m);
     if (m.t === 'sup_reply') replies.get(m.reqId)?.(m);
     else if (m.t === 'sup_run') autoRound(a, m);
+    else if (m.t === 'datadir_status') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {
+      dataDir: '/Users/me/Awen', worktreeDir: '/Users/me/Awen/wt', dataBytes: 10 * GB, worktreeBytes: 8 * GB,
+      volumes: [{ path: '/', totalBytes: 500 * GB, freeBytes: 120 * GB }], runningWorkers: 0, canMigrate: true,
+    } }));
     else if (m.reqId) a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: m.t === 'term_settings' ? undefined : {} }));
   };
   await new Promise((r) => (a.onopen = r));
-  a.send(JSON.stringify({ t: 'hello', machine: { id, name }, projects: projs.map((p) => ({ id: p, name: p, path: `/Users/me/code/${p}`, isGit: true })), running: [], features: FEATURES, managed: 'launchd', ...extra }));
+  a.send(JSON.stringify({ t: 'hello', machine: { id, name }, projects: projs.map((p) => ({ id: p, name: ({game: '小游戏', awen: 'Awen', site: '公司官网'})[p] || p, path: `/Users/me/code/${p}`, isGit: true })), running: [], features: FEATURES, managed: 'launchd', ...extra }));
   return a;
 };
 const call = (a, roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); a.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
@@ -38,11 +42,15 @@ let auto = false;
 async function autoRound(a, m) {
   if (!auto) return;
   await sleep(400);
-  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假秘书回复）' });
+  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假 Awen 回复）' });
   a.send(JSON.stringify({ t: 'sup_done', roundId: m.roundId, ok: true, text: '' }));
 }
-const mac = await mkAgent('mac', '家里Mac', ['game', 'errand'], { version: { commit: 'abc1234def', branch: 'main', dirty: false, originMain: 'fff9999', behind: 3, ahead: 0 } });
+const mac = await mkAgent('mac', '家里Mac', ['game', 'awen'], { version: { commit: 'abc1234def', branch: 'main', dirty: false, originMain: 'fff9999', behind: 3, ahead: 0 } });
 const pc = await mkAgent('pc', '公司PC', ['site'], { version: { commit: 'fff9999aaa', branch: 'main', dirty: false, originMain: 'fff9999', behind: 0 } });
+mac.send(JSON.stringify({ t: 'providers', providers: [
+  { id: 'claude', label: 'Claude', ready: true, auth: 'subscription', models: [{ provider: 'claude', source: 'anthropic_api', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].map(id => ({ id, kind: 'text', efforts: ['low', 'high'] })) }] },
+  { id: 'openai', label: 'OpenAI', ready: true, auth: 'subscription', models: [{ provider: 'openai', source: 'codex_cache', models: [{ id: 'gpt-6.2-sol', kind: 'text' }] }] },
+] }));
 mac.send(JSON.stringify({ t: 'disk', disk: { level: 'ok', volumes: [], at: Date.now(), text: '剩 120GB / 共 500GB', warnBytes: 20 * GB, criticalBytes: 5 * GB, worktrees: [{ projectId: 'game', count: 6, limit: 20 }] } }));
 mac.send(JSON.stringify({ t: 'mem', mem: { total: 32 * GB, avail: 9.5 * GB, at: Date.now(), level: 'ok', pauseBytes: 4 * GB, top: [{ name: 'Unity', count: 2, bytes: 8 * GB }, { name: 'Chrome', count: 30, bytes: 4 * GB }] } }));
 mac.send(JSON.stringify({ t: 'usage', usage: null, claudeAccounts: { active: 'default', profiles: [{ id: 'default', label: '默认', auth: 'signed_in', identity: 'me@example.com' }, { id: 'work', label: '工作账号', auth: 'signed_out' }] } }));
@@ -55,32 +63,37 @@ await new Promise((r) => (client.onopen = r)); await sleep(200);
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 200; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('无回复 ' + m.t); };
 const aev = (a, sessionId, event) => a.send(JSON.stringify({ t: 'event', sessionId, event }));
-const newTask = async (title, fn) => {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
+/** 开一个事项（新流程：直接开执行会话），它的执行会话跑一轮后报告 report；返回 [事项 id, 执行会话 id] */
+const newTask = async (title, report) => {
+  const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/game', machineId: 'mac' });
   const id = c.data?.task?.id ?? c.task?.id;
-  const r = await agentWait((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id, title);
-  if (fn) await fn(r.roundId);
-  mac.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
-  await sleep(150); return id;
+  const sid = c.data?.task?.sessionIds?.[0];
+  await agentWait((m) => m.t === 'run' && m.sessionId === sid, title);
+  aev(mac, sid, { kind: 'status', state: 'running' });
+  if (report) {
+    aev(mac, sid, { kind: 'report', ...report });
+    aev(mac, sid, { kind: 'status', state: 'idle' });
+  }
+  await sleep(150); return [id, sid];
 };
 // 秘书先聊几句
 csend({ t: 'sup_send', text: '帮我看看登录页改版进展' });
-let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', '秘书');
+let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', 'Awen');
 await call(mac, s.roundId, 'post_message', { title: '登录页改版在等你定按钮颜色；支付对接缺测试密钥。' });
 mac.send(JSON.stringify({ t: 'sup_done', roundId: s.roundId, ok: true, text: '' }));
-const A = await newTask('登录页改版', async (rid) => {
-  await call(mac, rid, 'update_status', { text: '首页样式改好了，在等你定按钮颜色。' });
-  await call(mac, rid, 'say', { text: '登录按钮用**蓝色**还是**黑色**？我建议黑色。', awaitUser: true, brief: '登录按钮用蓝色还是黑色？', options: ['黑色（推荐）', '蓝色'] });
-});
-const B = await newTask('支付对接', async (rid) => { await call(mac, rid, 'update_status', { text: '支付回调写好了，测试环境商户密钥还没有。' }); await call(mac, rid, 'ask_for_help', { text: '要测试环境的支付商户密钥' }); });
-const Cc = await newTask('日志清理', async (rid) => { await call(mac, rid, 'update_status', { text: '清理脚本在测试环境跑。' }); });
-await newTask('推送提醒文案', async (rid) => { await call(mac, rid, 'mark_done', { result: '推送文案改好了，已合并上线' }); });
-const mk = async (proj, text, taskId) => (await creply({ t: 'create_session', projectId: proj, text, taskId })).data.session.id;
+const [A] = await newTask('登录页改版', { status: 'needs_decision', text: '登录按钮用**蓝色**还是**黑色**？我建议黑色。', options: ['黑色（推荐）', '蓝色'] });
+const [B] = await newTask('支付对接', { status: 'waiting', text: '支付回调写好了，测试环境商户密钥还没有。', waitingFor: '测试环境的支付商户密钥' });
+const [Cc] = await newTask('日志清理'); // 一直在跑
+const [Dd] = await newTask('推送提醒文案', { status: 'done', goalDone: true, text: '推送文案改好了，已合并上线' });
+// 做完了你点关闭：进“已完成”
+await creply({ t: 'task_status', taskId: Dd, status: 'closed' });
+// 不归事项的工人（新流程的事项只有一个执行会话）
+const mk = async (proj, text) => (await creply({ t: 'create_session', projectId: proj, text })).data.session.id;
 const W = {};
-W.run = await mk('mac/game', '改登录页样式', A);
-W.ask = await mk('mac/game', '选登录方式', A);
-W.done = await mk('mac/game', '修按钮颜色', A);
-W.off = await mk('pc/site', '官网加登录入口', A);
+W.run = await mk('mac/game', '改登录页样式');
+W.ask = await mk('mac/game', '选登录方式');
+W.done = await mk('mac/game', '修按钮颜色');
+W.off = await mk('pc/site', '官网加登录入口');
 await sleep(300);
 aev(mac, W.run, { kind: 'status', state: 'running' });
 aev(mac, W.run, { kind: 'text', text: '正在改登录页的输入框和按钮布局' });
@@ -118,10 +131,11 @@ await cmd('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints:
 let scriptId = null;
 async function setup(kind = 'browser', hash = '#/') {
   if (scriptId) await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: scriptId });
-  const ua = kind === 'browser' ? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36' : 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 ErrandAndroid/0.1';
+  const ua = kind === 'desktop' ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130 Safari/537.36' : kind === 'browser' ? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36' : 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 ErrandAndroid/0.1';
   await cmd('Emulation.setUserAgentOverride', { userAgent: ua });
   const stubs = `registerPush:()=>Promise.resolve({}),setPushToken:()=>Promise.resolve(),clearPushToken:()=>Promise.resolve(),getPushStatus:()=>Promise.resolve({hasToken:true,connected:true,notificationsAllowed:true,batteryUnrestricted:false}),openPushGuide:()=>Promise.resolve()`;
-  const src = kind === 'old' ? `window.ErrandAndroid=Object.freeze({isApp:true,platform:'android',version:'1.0',${stubs}});`
+  const src = kind === 'desktop' ? `window.errandDesktop={isDesktopApp:true,settingsInfo:async()=>({machineId:'mac',mode:'agent',version:'1.2',autostart:true}),openSettings:async s=>window.opened=s,setAutostart:async b=>b,setBadge(){},notify(){}};`
+    : kind === 'old' ? `window.ErrandAndroid=Object.freeze({isApp:true,platform:'android',version:'1.0',${stubs}});`
     : kind === 'new' ? `window.ErrandAndroid=Object.freeze({isApp:true,platform:'android',version:'1.3',versionCode:4,features:['update'],installUpdate:()=>Promise.resolve({}),${stubs}});` : '';
   scriptId = src ? (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: src })).result.identifier : null;
   await cmd('Page.navigate', { url: `${base}/` }); await sleep(500);
@@ -158,19 +172,32 @@ const cancelSheet = async () => { if (await ev(`!!document.querySelector('dialog
 const waitFor = async (expr, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(250); } return false; };
 const back = async () => { await tap('.bar .back'); await sleep(700); };
 
-for (const kind of ['old', 'new', 'browser']) {
+const categories = [['AI 模型','model'], ['AI 怎么干活','work'], ['记忆和规则','mem'], ['电脑','pcs'], ['项目','projects'], ['通知','notify'], ['登录与安全','security'], ['成员','members'], ['更新与反馈','version']];
+const navigationOnly = process.argv.includes('--navigation');
+if (navigationOnly) {
+  const { checkSettings } = await import('./settings-navigation.mjs');
+  // 模拟电脑暂不回传完成，跨手机、电脑两次进入页面检查同一轮。
+  auto = false;
+  // 日志清理的执行会话一直在跑：checkSettings 用它的 taskId 看“跟随默认”的那件
+  const running = { taskId: Cc };
+  await checkSettings({ categories, setup, cmd, ev, shot, tap, nav, check, hash, sleep, events, waitFor, running });
+  check(!agentMsgs.some(m => m.t === 'stop'), '更改默认不打断在跑的会话');
+}
+for (const kind of navigationOnly ? [] : ['old', 'new', 'browser']) {
   console.log(`\n=== ${kind === 'old' ? '旧版 App 1.0' : kind === 'new' ? '新版 App' : '手机浏览器'} ===`);
   await setup(kind, '#/');
   
   await sleep(1500);
   // 入口：••• → 设置
   await tap('[data-action="main-more"]');
-  check((await sheetText()).includes('设置') && !(await sheetText()).includes('秘书记得的'), '更多菜单：只有“设置”，没有“秘书记得的 / 长期记忆”', await sheetText());
+  check((await sheetText()).includes('设置') && !(await sheetText()).includes('Awen 记得的'), '更多菜单：只有“设置”，没有“Awen 记得的 / 长期记忆”', await sheetText());
   await tap('dialog[open] .sheet-item', '设置'); await sleep(900);
   check(await hash() === '#/settings', '点“设置”进设置首页');
-  const rows = [['通知', '#/settings/notify'], ['版本', '#/settings/version'], ['家里Mac', '#/settings/m/mac'], ['公司PC', '#/settings/m/pc'], ['添加电脑', '#/settings/add'], ['模型和工作方式', '#/settings/ai'], ['记忆', '#/settings/prefs'], ['game', '#/settings/p/mac%2Fgame'], ['我的账号', '#/settings/account'], ['终端和接入令牌', '#/settings/security'], ['成员', '#/settings/members']];
+  // 手机设置首页 12-19 起按常见 App 的分法归类（setmobile.js），入口和电脑端的分类不再一一对应
+  const rows = [['模型账号', 'models'], ['AI 模型和分工', 'model'], ['模型用不了时换谁', 'swap'], ['我的规矩', 'memory'], ['AI 怎么干活', 'work'], ['电脑与额度', 'pcs'], ['项目', 'projects'], ['通知', 'notify'],
+    ['我的账号', 'account'], ['远程终端和接入令牌', 'security'], ['跨账号协作', 'peer'], ['成员与申请', 'members'], ['版本与更新', 'version'], ['更新公告', 'notes'], ['反馈问题', 'feedback']].map(([label, sub]) => [label, '#/settings/' + sub]);
   for (const [t, h] of rows) {
-    const r = await tap('#settings-page .sg-tap', t); await sleep(800);
+    const r = await tap(`#settings-page a[href="${h}"]`); await sleep(800);
     check(r && !r.covered && r.h >= 44 && (await hash()) === h, `设置首页点“${t}”进 ${h}（高 ${r?.h|0}）`, await hash());
     await back();
     check(await hash() === '#/settings', `“${t}”页左上返回回到设置首页`, await hash());
@@ -194,37 +221,32 @@ for (const kind of ['old', 'new', 'browser']) {
   // 模型和工作方式
   await nav('#/settings/ai');
   let m = mark();
-  // 负责 AI 的模型：共用的选型号面板（选型号、改回默认的详细检查在 ui-modelpick.mjs）；这里只看能打开、点“默认”能关上
+  // 事项（执行会话）的默认模型：共用的选型号面板（选型号、改回默认的详细检查在 ui-modelpick.mjs）；这里只看能打开、点“默认”能关上
   await tap('[data-action="lead-model-pick"]'); await sleep(400);
-  check((await sheetText()).includes('负责 AI 的默认模型'), '负责 AI 模型：打开选型号面板', await sheetText());
+  check((await sheetText()).includes('事项默认模型'), '事项默认模型：打开选型号面板', await sheetText());
   await tap('dialog[open] .mpc-raw[data-id=""]'); await sleep(500);
-  check(!(await ev(`!!document.querySelector('dialog[open]')`)), '负责 AI 模型：点了“默认”面板关上');
-  m = mark(); await tap('#settings-page .sg-switch'); await sleep(500);
-  check(wsSent(m, /"leadAnswers":false/), '“负责 AI 可以自己回答”开关：点了发出 set_supervisor');
-  await tap('#settings-page .sg-switch'); await sleep(300);
+  check(!(await ev(`!!document.querySelector('dialog[open]')`)), '事项默认模型：点了“默认”面板关上');
+  await nav('#/settings/work');
   m = mark(); await tap('#sup-review-now'); await sleep(500);
   check(wsSent(m, /review_run/), '“现在复盘一次”：发出 review_run');
   const lbl = await ev(`[...document.querySelectorAll('.sg-field')].map(l => l.getBoundingClientRect().width).every(w => w > 300)`);
   check(lbl, '模型页：标签在输入框上面，不竖排');
   // 项目页保存
-  await nav('#/settings/p/mac%2Fgame');
+  await nav('#/settings/projects');
+  await tap('a.sg-row', '小游戏');
   await ev(`document.querySelector('#proj-form textarea').value = 'Unity 手游'; 1`);
   m = mark(); await tap('#proj-form .sg-save'); await sleep(900);
   check(wsSent(m, /"t":"set_project".*"desc":"Unity 手游"/), '项目页“保存”：发出 set_project（简介、分工、文件一起）');
-  check(await hash() === '#/settings', '保存后回到设置首页', await hash());
-  check((await ev(`document.querySelector('#settings-page').innerText`)).includes('Unity 手游'), '设置首页项目摘要显示新简介');
-  // 记忆两个标签
-  await nav('#/settings/prefs');
-  await tap('.sg-seg button', '背景笔记'); await sleep(700);
-  check(await hash() === '#/settings/memory' && await ev(`!!document.querySelector('#mem-text')`), '记忆：点“背景笔记”切到背景笔记');
-  check(!(await ev(`document.querySelector('#view').innerText`)).includes('App 推送设备'), '记忆页没混进“App 推送设备 / 安卓 App”卡片');
-  await tap('.sg-seg button', '记得的偏好'); await sleep(700);
-  check(await hash() === '#/settings/prefs', '记忆：点“记得的偏好”切回来');
-  await waitFor(`!document.querySelector('#view').innerText.includes('加载中')`, 5000);
-  check(!(await ev(`document.querySelector('#view').innerText`)).includes('加载中'), '记得的偏好：加载出来了（不再一直“加载中…”）');
-  await ev(`document.querySelector('#pref-new-text').value = '改界面先给我看截图'; 1`);
-  m = mark(); await tap('[data-action="pref-add"]'); await sleep(800);
-  check(wsSent(m, /pref_add/) && (await ev(`document.querySelector('#view').innerText`)).includes('改界面先给我看截图'), '记得的偏好：加一条，列表里出现');
+  check(await hash() === '#/settings/projects', '保存后回到项目列表', await hash());
+  check((await ev(`document.querySelector('#settings-page').innerText`)).includes('Unity 手游'), '项目列表摘要显示新简介');
+  // 我的规矩：以前的“记得的偏好 / 背景笔记 / 学到的规矩”合成一页，旧地址都进这一页
+  await nav('#/settings/prefs'); await sleep(700);
+  check(await ev(`!!document.querySelector('#mem-text') && !document.querySelector('.sg-seg')`), '我的规矩：旧的“记得的偏好”地址进到我的规矩');
+  check(!(await ev(`document.querySelector('#view').innerText`)).includes('App 推送设备'), '我的规矩页没混进“App 推送设备 / 安卓 App”卡片');
+  await tap('#mem-rules [data-mr="raw"]'); await sleep(300); // 默认是一条一行（memrules.js），整篇文本框在“编辑原文”里
+  await ev(`document.querySelector('#mem-text').value = '# 通用\\n- 改界面先给我看截图 ' + Date.now(); document.querySelector('#mem-text').oninput?.(); 1`);
+  m = mark(); await tap('[data-action="mem-save"]'); await sleep(800);
+  check(wsSent(m, /mem_set/), '我的规矩：保存发出 mem_set');
   // 我的账号：改密码
   await nav('#/settings/account');
   check(await ev(`document.querySelector('#pw-form').hidden`), '我的账号：改密码表单默认收着');
@@ -239,12 +261,12 @@ for (const kind of ['old', 'new', 'browser']) {
   check((await sheetText()).includes('停用旧版共享令牌'), '停用旧版令牌：先弹确认');
   await cancelSheet();
   await tap('#settings-page .sg-tap', '给一台电脑生成令牌'); await sleep(700);
-  check(await hash() === '#/settings/add', '“给一台电脑生成令牌”进添加电脑');
+  check(await hash() === '#/settings/add/token', '“给一台电脑生成令牌”直达手动生成表单');
   await ev(`document.querySelector('#m-id').value='office-laptop'; document.querySelector('#m-name').value='公司笔记本'; 1`);
   m = mark(); await tap('#add-machine-form [type=submit]'); await sleep(1200);
   check(req(m, /\/api\/machines$/) && (await ev(`document.querySelector('#view').innerText`)).includes('接入配置'), '添加电脑：生成令牌，显示接入配置');
   await tap('[data-action="dismiss-new"]'); await sleep(700);
-  check((await hash()) !== '#/settings/add', '“我已保存”后离开添加页', await hash());
+  check((await hash()) !== '#/settings/add/token', '“我已保存”后离开添加页', await hash());
   // 成员
   await nav('#/settings/members');
   m = mark(); await tap('[data-action="invite"]'); await sleep(800);
@@ -255,6 +277,7 @@ for (const kind of ['old', 'new', 'browser']) {
     const t = await ev(`document.querySelector('#settings-page').innerText`);
     check(/资源由系统自动管理/.test(t) && !/重活|先不开新工人/.test(t), '电脑页内存一行：显示真实内存，资源由系统自动管理（没有“最多 N 个 / 低于 xGB”）', t.slice(0, 400));
   }
+  await tap('.sg-related a', '模型账号和额度');
   await tap('#settings-page .sg-btnrow', '管理'); await sleep(500);
   check((await sheetText()).includes('默认'), '电脑页 Claude 账号“管理”弹出操作');
   await cancelSheet();
@@ -276,13 +299,9 @@ for (const kind of ['old', 'new', 'browser']) {
   // 版本
   await nav('#/settings/version');
   const vt = await ev(`document.querySelector('#view').innerText`);
-  check(kind === 'browser' ? vt.includes('网页') : vt.includes('手机 App（要装安装包才会变）') && vt.includes('App 不变'), '版本页：手机 App 和网页分开说', vt.slice(0, 200));
+  check(kind === 'browser' ? vt.includes('网页') : vt.includes('手机 App 更新') && vt.includes('App 不变'), '版本页：手机 App 和网页分开说', vt.slice(0, 200));
   // 首页 / 事项 / 工人
   await nav('#/');
-  await waitFor(`!!document.querySelector('.rm-park')`);
-  m = mark(); await tap('.rm-park'); await sleep(700);
-  check(wsSent(m, /task_park|"park"/), '首页“先放着”：发出请求');
-  await tap('.rm-park'); await sleep(500);
   await tap('.composer-row .sup-proj'); await sleep(400);
   check(await sheetOpen(), '输入框行内“项目”胶囊：弹出选项目'); await cancelSheet();
   await tap('.composer-row .sup-model'); await sleep(400);
@@ -295,13 +314,12 @@ for (const kind of ['old', 'new', 'browser']) {
   check(await ev(`!!document.querySelector('.tlines.closed')`), '“已完成”按钮展开');
   const tasksText = await ev(`document.querySelector('#view').innerText`);
   check(!tasksText.includes('**'), '事项列表：没有 ** 星号');
+  // 新流程的事项打开就是它的执行会话页：在等你的问题固定在底部
   await nav(`#/t/${st.tasks.A}`);
-  await waitFor(`!!document.querySelector('.lead-askcard')`);
-  await ev(`document.querySelector('.page').scrollTop = 0; 1`); await sleep(300);
+  await waitFor(`!!document.querySelector('#pending-box [data-dcard]')`);
   await shot('j-task-top');
   check(!(await ev(`!!document.querySelector('.task-title')`)), '事项页：去掉大标题');
-  await tap('.lead-to-ask'); await sleep(900);
-  check(await ev(`(() => { const b = document.querySelector('.lead-askcard').getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0; })()`), '“看问题 ↓”滚到问题卡片');
+  check(await ev(`(() => { const b = document.querySelector('#pending-box [data-dcard]')?.getBoundingClientRect(); return !!b && b.top < innerHeight && b.bottom > 0; })()`), '事项页：在等你的问题在屏幕里');
   await nav(`#/s/${st.W.ask}`); await waitFor(`!!document.querySelector('[data-action="pending-dismiss"]')`);
   check((await ev(`document.querySelector('#s-pill').innerText`)).includes('等你决定'), '工人页顶栏写“等你决定”', await ev(`document.querySelector('#s-pill')?.innerText`));
   check(!(await ev(`document.querySelector('#s-title').innerText`)).includes('errand/'), '工人页副标题不显示分支名');
@@ -312,7 +330,7 @@ for (const kind of ['old', 'new', 'browser']) {
   const dm = await ev(`(() => { const b = document.querySelector('[data-action="pending-dismiss"]').getBoundingClientRect(); return b.height; })()`);
   check(dm >= 40, `“不用管了”点击区够大（高 ${dm|0}）`);
   await back();
-  check((await hash()).startsWith('#/t/'), '工人页左上返回回到事项', await hash());
+  check(!(await hash()).startsWith('#/s/'), '工人页左上返回离开工人页', await hash());
   // 退出登录真的退
   await nav('#/settings');
   await tap('[data-action="logout-ask"]'); await sleep(400);

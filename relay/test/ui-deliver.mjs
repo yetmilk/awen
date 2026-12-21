@@ -1,4 +1,4 @@
-// 真浏览器检查（本机 Chrome，无头，手机 390 宽和电脑 1280 宽）：工人交的成品在事项聊天和工人会话里显示，图片加载出来、视频点了能播放。
+// 真浏览器检查（本机 Chrome，无头，手机 390 宽和电脑 1280 宽）：事项的执行会话交的成品在事项页和会话页里显示，图片加载出来、视频点了能播放。
 // 截图写到 out/deliver-*.png。用法（在仓库根目录）：node relay/test/ui-deliver.mjs relay（要 ffmpeg 生成测试图片 / 视频；CHROME=Chrome 路径）
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -48,7 +48,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
 };
 await new Promise((r) => (agent.onopen = r));
-send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); send({ t: 'sup_call', reqId, roundId, tool, args }); });
 const done = (roundId) => send({ t: 'sup_done', roundId, ok: true, text: '' });
@@ -78,14 +78,11 @@ const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { f
 const until = async (expr, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(200); } return false; };
 fs.mkdirSync('out', { recursive: true });
 try {
-  const c = await creply({ t: 'task_create', title: '再做一个新怪物', lead: true, text: '撑伞刀客' });
+  // 事项直接绑一个执行会话，成品由它交
+  const c = await creply({ t: 'task_create', title: '再做一个新怪物', text: '做撑伞刀客', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  let r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  await call(r.roundId, 'say', { text: '我让工人先做撑伞刀客的立绘和攻击动作，做好了会直接给你看。' });
-  const cw = await call(r.roundId, 'create_worker', { project: 'game', text: '做撑伞刀客' });
-  const W = cw.data?.sessionId;
-  done(r.roundId);
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
   send({ t: 'event', sessionId: W, event: { kind: 'text', text: '撑伞刀客做好了：立绘和攻击动作。' } });
   send({ t: 'event', sessionId: W, event: { kind: 'deliver', items: [
@@ -94,9 +91,6 @@ try {
   ] } });
   send({ t: 'event', sessionId: W, event: { kind: 'report', status: 'done', text: '撑伞刀客做好了' } });
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
-  r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A && m.trigger === 'worker', '工人结果轮');
-  await call(r.roundId, 'say', { text: '立绘和攻击动作都做好了，我看了比例和动作没问题。你看看要不要改配色？' });
-  done(r.roundId);
   await sleep(500);
 
   for (const [name, w, h, mobile] of [['mobile', 390, 844, true], ['desktop', 1280, 820, false]]) {
@@ -105,22 +99,22 @@ try {
     await cmd('Page.navigate', { url: `http://127.0.0.1:${port}/` });
     await sleep(800);
     await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/t/${A}'; location.reload(); 1`);
-    check(await until(`__doc().querySelectorAll('.task-page .dl-item').length === 2`), `${name}：事项聊天里有两件成品`);
-    check(await until(`(() => { const i = __doc().querySelector('.task-page .dl-item img.dl-img'); return i && i.complete && i.naturalWidth === 600; })()`), `${name}：图片加载出来了`);
-    check(await ev(`!__doc().querySelector('.task-page .dl-item img').src.includes(${JSON.stringify(login.token)})`), `${name}：图片链接里没有登录令牌`);
-    check(await ev(`(() => { const f = __doc().querySelector('.task-page .dl-item'); const p = __doc().querySelector('.task-page'); return f.getBoundingClientRect().right <= p.getBoundingClientRect().right + 1; })()`), `${name}：卡片没有超出屏幕宽度`);
-    check(await until(`(() => { const b = __doc().querySelector('.task-page .dl-play'); return b && !b.disabled && /poster/.test(b.style.backgroundImage); })()`), `${name}：视频显示封面、可以点`);
-    await ev(`__doc().querySelector('.task-page .dl-item[data-kind=video]').scrollIntoView({ block: 'center' }); 1`);
+    check(await until(`__doc().querySelectorAll('#timeline .dl-item').length === 2`), `${name}：事项（执行会话）里有两件成品`);
+    check(await until(`(() => { const i = __doc().querySelector('#timeline .dl-item img.dl-img'); return i && i.complete && i.naturalWidth === 600; })()`), `${name}：图片加载出来了`);
+    check(await ev(`!__doc().querySelector('#timeline .dl-item img').src.includes(${JSON.stringify(login.token)})`), `${name}：图片链接里没有登录令牌`);
+    check(await ev(`(() => { const f = __doc().querySelector('#timeline .dl-item'); const p = __doc().querySelector('#timeline'); return f.getBoundingClientRect().right <= p.getBoundingClientRect().right + 1; })()`), `${name}：卡片没有超出屏幕宽度`);
+    check(await until(`(() => { const b = __doc().querySelector('#timeline .dl-play'); return b && !b.disabled && /poster/.test(b.style.backgroundImage); })()`), `${name}：视频显示封面、可以点`);
+    await ev(`__doc().querySelector('#timeline .dl-item[data-kind=video]').scrollIntoView({ block: 'center' }); 1`);
     await sleep(500);
     await shot(`out/deliver-${name}-task.png`);
-    await ev(`__doc().querySelector('.task-page .dl-play').click(); 1`);
-    const played = await until(`(() => { const v = __doc().querySelector('.task-page .dl-item video'); return v && v.readyState >= 2 && v.currentTime > 0.3; })()`, 10000);
-    check(played, `${name}：点了视频能播放`, await ev(`(() => { const v = __doc().querySelector('.task-page .dl-item video'); return v ? JSON.stringify({ rs: v.readyState, t: v.currentTime, err: v.error?.code }) : __doc().querySelector('.task-page .dl-item[data-kind=video]')?.innerText; })()`));
-    check(await ev(`(() => { const v = __doc().querySelector('.task-page .dl-item video'); v.currentTime = 3; return new Promise((ok) => setTimeout(() => ok(v.currentTime >= 2.9), 800)); })()`), `${name}：能拖进度条`);
+    await ev(`__doc().querySelector('#timeline .dl-play').click(); 1`);
+    const played = await until(`(() => { const v = __doc().querySelector('#timeline .dl-item video'); return v && v.readyState >= 2 && v.currentTime > 0.3; })()`, 10000);
+    check(played, `${name}：点了视频能播放`, await ev(`(() => { const v = __doc().querySelector('#timeline .dl-item video'); return v ? JSON.stringify({ rs: v.readyState, t: v.currentTime, err: v.error?.code }) : __doc().querySelector('#timeline .dl-item[data-kind=video]')?.innerText; })()`));
+    check(await ev(`(() => { const v = __doc().querySelector('#timeline .dl-item video'); v.currentTime = 3; return new Promise((ok) => setTimeout(() => ok(v.currentTime >= 2.9), 800)); })()`), `${name}：能拖进度条`);
     await shot(`out/deliver-${name}-playing.png`);
-    // 工人会话里也有同样的卡片
+    // 直接打开会话页也有同样的卡片
     await ev(`location.hash = '#/s/${W}'; 1`);
-    check(await until(`(() => { const i = __doc().querySelector('#timeline .dl-item img'); return i && i.naturalWidth === 600; })()`), `${name}：工人会话里也能看`);
+    check(await until(`(() => { const i = __doc().querySelector('#timeline .dl-item img'); return i && i.naturalWidth === 600; })()`), `${name}：会话页里也能看`);
     if (name === 'mobile') await shot(`out/deliver-${name}-worker.png`);
     // 点图片：当前页全屏查看器（不开新页）；返回只关查看器，不离开会话；关闭按钮也清掉那条历史记录
     const hash0 = await ev('location.hash');

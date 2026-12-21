@@ -141,7 +141,7 @@
   // 图片地址自带 token / 签名，不需要另外带登录信息。
 
   const app = () => {
-    const a = window.ErrandAndroid;
+    const a = window.ErrandAndroid?.isApp ? window.ErrandAndroid : window.ErrandIOS; // iPhone App（ios-app）也有 saveFile：图片视频存进相册
     return a && typeof a.saveFile === 'function' && Array.isArray(a.features) && a.features.includes('saveFile') ? a : null;
   };
 
@@ -202,10 +202,10 @@
         set('已保存');
         // 只写文件夹：重名时系统发布那一刻才改名（a (1).png），原生拿到的名字可能不准
         const f = r?.folder || 'Pictures/Errand';
-        tip(/^Pictures\b/.test(f) ? `已保存到相册「Awen」（${f}）` : `已保存到 ${f}`);
+        tip(/^Pictures\b/.test(f) ? `已保存到相册「Awen」（${f}）` : f === '相册' ? '已保存到相册' : f === '分享面板' ? '选“存储到文件”保存' : `已保存到 ${f}`);
       } else if (inAndroidApp()) {
         // 旧版 App（2026-12-07 之前装的）没有原生保存，WebView 也不处理 <a download>：点了什么都不会发生，别假装“已下载”
-        throw new Error('这个版本的 App 还不能保存图片，请先更新 App（设置 → 安卓 App）');
+        throw new Error('这个版本的 App 还不能保存图片，请先更新 App（设置 → 更新与反馈 → 手机 App 更新）');
       } else {
         let href = abs;
         let revoke = null;

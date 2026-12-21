@@ -159,7 +159,7 @@ function noMachineCard() {
   const none = !S.machines.length; // S 是 app.js 的全局状态（同一个脚本作用域）
   return `<div class="nm-card"${none ? '' : ' hidden'}>
     <b>第一步：接一台电脑</b>
-    <p class="small">秘书和工人都在你自己的电脑上干活。在电脑上装好 Awen 电脑端、接到这个账号，就能开始派活。</p>
+    <p class="small">Awen 和执行 AI 都在你自己的电脑上干活。在电脑上装好 Awen 电脑端、接到这个账号，就能开始办事。</p>
     <a class="small-btn" href="#/settings/add">去装电脑端</a>
   </div>`;
 }

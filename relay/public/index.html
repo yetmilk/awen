@@ -35,28 +35,36 @@
 <body>
   <div id="boot" aria-hidden="true"><img src="/icon.svg" alt="" /><div class="boot-bar"></div><div class="boot-t">Awen 正在打开…</div></div>
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/voice.css" />
   <link rel="stylesheet" href="/artifact/artifact.css" />
   <div id="banner"></div>
   <!-- 宽屏（电脑）三栏：左栏导航、中栏一个对话、右栏当前工人的改动 / 文件；窄屏只显示中栏 -->
   <div id="shell">
     <nav id="side" aria-label="导航"></nav>
+    <!-- 手机上左栏是抽屉（sidedrawer.js）：展开时盖住页面的遮罩，点了收起 -->
+    <div id="drawer-scrim"></div>
     <!-- 可拖动的分隔线（splitter.js）：拖动调宽、双击恢复默认，只在电脑端显示 -->
     <div class="splitter" data-split="side"></div>
     <div id="view"></div>
     <div class="splitter" data-split="tp"></div>
     <!-- 右侧分栏：事项和它的工人在这里打开，主区不换页（panel.js） -->
-    <section id="tpanel" aria-label="事项和工人"><div class="tp-head"></div><iframe title="事项和工人"></iframe></section>
+    <section id="tpanel" aria-label="事项和执行 AI"><div class="tp-head"></div><iframe title="事项和执行 AI"></iframe></section>
     <div class="splitter" data-split="rail"></div>
-    <aside id="rail" aria-label="当前工人的改动和文件"></aside>
+    <aside id="rail" aria-label="当前执行 AI 的改动和文件"></aside>
   </div>
   <div id="toasts" aria-live="polite"></div>
   <script src="/artifact/artifact.js"></script>
   <script src="/board.js"></script>
   <script src="/scrollkeep.js"></script>
   <script src="/quick.js"></script>
+  <script src="/cardmap.js"></script>
   <script src="/supread.js"></script>
+  <script src="/taskread.js"></script>
   <script src="/netstate.js"></script>
+  <script src="/collaboration.js"></script>
   <script src="/settings.js"></script>
+  <script src="/datadir.js"></script>
+  <script src="/storage.js"></script>
   <script src="/installhelp.js"></script>
   <script src="/pairing.js"></script>
   <script src="/apply.js"></script>
@@ -64,17 +72,50 @@
   <script src="/modelpick.js"></script>
   <script src="/routing.js"></script>
   <script src="/connect.js"></script>
+  <script src="/gemini.js"></script>
+  <script src="/setmobile.js"></script>
   <script src="/feedback.js"></script>
+  <script src="/releasenotes.js"></script>
   <script src="/queue.js"></script>
   <script src="/addproj.js"></script>
   <script src="/leadfeed.js"></script>
   <script src="/panel.js"></script>
+  <script src="/authsync.js"></script>
+  <script src="/navplan.js"></script>
+  <script src="/navanim.js"></script>
   <script src="/splitter.js"></script>
   <script src="/leadmodel.js"></script>
+  <script src="/awenmodels.js"></script>
+  <script src="/awenpeer.js"></script>
+  <script src="/mediaprep.js"></script>
+  <script src="/mediashare.js"></script>
+  <script src="/sidetree.js"></script>
+  <script src="/projside.js"></script>
+  <script src="/projpage.js"></script>
+  <script src="/projloc.js"></script>
+  <script src="/sidedrawer.js"></script>
+  <script src="/switching.js"></script>
+  <script src="/artbar.js"></script>
+  <script src="/turnreply.js"></script>
+  <script src="/taskhere.js"></script>
+  <script src="/chatweight.js"></script>
+  <script src="/memrules.js"></script>
+  <script src="/todos.js"></script>
+  <script src="/asktab.js"></script>
+  <script src="/needsfilter.js"></script>
+  <script src="/quote.js"></script>
+  <script src="/typebase.js"></script>
+  <script src="/quota.js"></script>
+  <script src="/tasktitles.js"></script>
+  <script src="/voice.js"></script>
   <script src="/app.js"></script>
+  <script src="/wakes.js"></script>
+  <script src="/acceptgate.js"></script>
+  <script src="/onboard-models.js"></script>
   <script src="/onboard.js"></script>
   <script src="/imgviewer.js"></script>
   <script src="/native.js"></script>
+  <script src="/autoreload.js"></script>
   <script src="/pagecheck.js"></script>
   <script src="/boot.js"></script>
 </body>

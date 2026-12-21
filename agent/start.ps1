@@ -2,7 +2,10 @@ $ErrorActionPreference = 'Stop'
 # 测试用：ERRAND_LOOP_MUTEX 换互斥名（和正在跑的电脑端互不影响），ERRAND_LOOP_MAX_RUNS 跑够几次就退出，ERRAND_LOOP_SLEEP_S 改重启间隔
 $taskMutexName = if ($env:ERRAND_LOOP_MUTEX) { $env:ERRAND_LOOP_MUTEX } else { 'Local\RemoteClaudeAgent' }
 $taskMutex = [Threading.Mutex]::new($false, $taskMutexName)
-if (-not $taskMutex.WaitOne(0)) { exit 0 }
+# 上一个持有者（桌面 App、被结束的旧循环）没释放就没了：WaitOne 抛 AbandonedMutexException，其实已经拿到了
+$taskGot = $false
+try { $taskGot = $taskMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $taskGot = $true }
+if (-not $taskGot) { exit 0 }
 try {
     Set-Location -LiteralPath $PSScriptRoot
     $taskState = Join-Path $PSScriptRoot '.local'
@@ -139,6 +142,13 @@ try {
         Add-Line $taskExits $taskLine
         Save-RunLog ('===== ' + $taskLine)
 
+        # 桌面 App 接管了接活（agent 收到 handover-request 后写这个文件再退出，见 agent/src/handover.ts）：不再重启
+        $taskHanded = Join-Path $taskState 'handed-over'
+        if (Test-Path -LiteralPath $taskHanded) {
+            Remove-Item -LiteralPath $taskHanded -Force -ErrorAction SilentlyContinue
+            Add-Line $taskExits ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' handed-over: desktop app takes over, loop stops')
+            break
+        }
         if ($taskMaxRuns -gt 0 -and $taskRuns -ge $taskMaxRuns) { break }
         # 起来不到 30 秒就退出算崩溃：连续崩溃时间隔逐渐拉长（最多 60 秒），日志不会被刷爆
         if ($taskSecs -lt 30) { $taskCrashStreak++ } else { $taskCrashStreak = 0 }

@@ -1,12 +1,22 @@
 // 秘书 / 负责 AI 安排的更新 / 重启电脑端默认“立即”：不等工人做完，在跑的工人被打断（电脑端报成“电脑端程序重启，任务已中断”），
 // relay 在电脑重启回来后按“被打断后自动继续”让它们接着做（见 server.ts planAutoResume），续不上的告诉事项的负责 AI 接着派。
-// 显式 whenIdle 才等空闲；自动更新（autoupdate.ts）和你在设置里点的“更新”按钮照旧等空闲。
+// 显式 whenIdle 才等空闲；自动更新的时机按账号设置（autowhen.ts），你在设置里点的“更新”按钮照旧等空闲。
 // 这里放不依赖 server.ts 状态的小函数（方便测试）。
 import type { AutoResume, UpdateStatus } from '../../shared/protocol';
 import { type RestartWait, waitAlive } from './restartwait';
 
 /** 原来在等空闲后重启，这次改成立即时，电脑状态上显示的话 */
 export const ESCALATED_TEXT = '改成立即重启（在跑的工人会被打断，重启后自动接着做）';
+
+/**
+ * 原来在等空闲后更新 / 重启、这次改成立即时，结果里怎么说：如实说重启用的是哪份代码。
+ * catchup：电脑端在等的是更新、而且会在重启前再拉一次最新代码（新版电脑端）；否则在等的是更新的话，用的是当初拉下来的代码，重启后可能还落后。
+ */
+export function escalatedText(name: string, kind: 'self_update' | 'restart_agent', catchup: boolean, waitingUpdate = true): string {
+  if (catchup) return `${name} 原来在等空闲后更新，改成立即：重启前先再拉一次最新代码，拉好再重启（结果以电脑报的“代码已更新到 …”为准）`;
+  if (!waitingUpdate || kind === 'restart_agent') return `${name} 原来在等空闲后重启，改成立即重启了`;
+  return `${name} 原来在等空闲后更新，改成立即重启了：这台电脑端版本旧，重启用的是之前拉下来的代码，等待期间 main 有新提交的话重启后还会落后，要再更新一次`;
+}
 
 /** 卡片 / 标签里说什么时候重启 */
 export function restartWhen(whenIdle: boolean): string {

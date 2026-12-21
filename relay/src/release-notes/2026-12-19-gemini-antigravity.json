@@ -1,0 +1,1 @@
+{ "group": "电脑端", "items": ["Gemini 能用 Gemini 4 了：Carbon、Neon 等型号（如 gemini-4-carbon-high、gemini-4-neon-xhigh）能在事项和 Awen 聊天里选。Google 已不让个人账号用 Gemini CLI，Awen 改用 Google 新的 Antigravity CLI 跑 Gemini；装了 Gemini 桌面 App 的 Mac 自带它，没有的在 设置 → AI 模型 → 模型账号和额度 → Gemini 里一键装。之前登录过的要重新登录一次。Carbon、Neon 要 Google AI Pro / Ultra 订阅"] }

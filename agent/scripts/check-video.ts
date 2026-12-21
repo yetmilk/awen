@@ -148,7 +148,7 @@ try {
 
   // 2. 开事项，事项聊天里发视频：负责 AI 这一轮
   csend({ t: 'sup_send', text: '开个事项看看视频里的问题' });
-  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书轮');
+  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
   const ct = await desk.call(sec.roundId, 'create_task', { title: '录屏里的问题', text: '用户会发录屏' });
   desk.done(sec.roundId);
   const T = ct.data?.taskId;

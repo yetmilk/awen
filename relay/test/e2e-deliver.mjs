@@ -1,6 +1,5 @@
-// 端到端：真 relay + 两台假电脑 + 假网页（不跑模型）。工人（在 MacBook 上）交成品图片 / 视频 →
-// 事项聊天出卡片、负责 AI（在台式机上）这一轮看得到、签名链接能看能拖、电脑关机后看 relay 的副本、重复的不再显示、
-// 负责 AI 把成品转给台式机上的工人时文件会复制过去（和“秘书能完整看视频”的附件机制兼容）。
+// 端到端：真 relay + 两台假电脑 + 假网页（不跑模型）。事项的执行会话（在 MacBook 上）交成品图片 / 视频 →
+// 执行会话里出卡片（只有 id）、签名链接能看能拖、电脑关机后看 relay 的副本、重复的不再显示、relay 重启后登记还在。
 // 用法（在仓库根目录）：node relay/test/e2e-deliver.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,7 +19,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 
-const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'lead', 'secretary', 'help', 'sup_images', 'video_timeline'];
+const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'secretary', 'sup_images', 'video_timeline'];
 const MIME = { jpg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', md: 'text/markdown' };
 
 async function fakeAgent(id, name, dir, features, projects, files = new Map()) {
@@ -75,7 +74,7 @@ async function fakeAgent(id, name, dir, features, projects, files = new Map()) {
 const chatProj = { id: 'chat', name: '普通对话', path: '/desk/chat', isGit: false, chat: true };
 const desk = await fakeAgent('desk', '台式机', 'D:/rc/agent/.local', FULL, [chatProj, { id: 'p1', name: 'deskproj', path: 'D:/code/x', isGit: true }]);
 const macProjects = [{ ...chatProj, path: '/mac/chat' }, { id: 'p2', name: 'game', path: '/Users/me/code/game', isGit: true }];
-const mac = await fakeAgent('mac', 'MacBook', '/Users/me/rc/agent/.local', [...FULL.filter((f) => f !== 'supervisor' && f !== 'lead' && f !== 'secretary'), 'deliver'], macProjects);
+const mac = await fakeAgent('mac', 'MacBook', '/Users/me/rc/agent/.local', [...FULL.filter((f) => f !== 'supervisor' && f !== 'secretary'), 'deliver'], macProjects);
 
 const login = await (await fetch(`http://127.0.0.1:${port}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'pw123456' }) })).json();
 const client = new WebSocket(`ws://127.0.0.1:${port}/ws?role=client&token=${login.token}`);
@@ -107,55 +106,25 @@ const vidItem = {
 };
 
 try {
-  // ---------- 准备：秘书开事项，负责 AI 派工人到 MacBook ----------
+  // ---------- 准备：秘书在 MacBook 上开事项 ----------
   csend({ t: 'sup_send', text: '再做一个新怪物：撑伞刀客' });
-  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
-  const ct = await desk.call(sec.roundId, 'create_task', { title: '再做一个新怪物', text: '撑伞刀客' });
-  const T = ct.data?.taskId;
+  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
+  const ct = await desk.call(sec.roundId, 'create_task', { title: '再做一个新怪物', text: '做撑伞刀客，做完交预览', project: 'game', machine: 'MacBook' });
+  check(ct.ok, '秘书在 MacBook 上开事项', ct.error);
   desk.done(sec.roundId);
-  let lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T, '负责 AI 第一轮');
-  const cw = await desk.call(lead.roundId, 'create_worker', { project: 'game', machine: 'MacBook', text: '做撑伞刀客，做完交预览' });
-  check(cw.ok, '负责 AI 在 MacBook 上开工人', cw.error);
-  const W = cw.data?.sessionId;
-  desk.done(lead.roundId);
-  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
-  const leadId = (await cwait((m) => m.t === 'tasks' && m.tasks.some((t) => t.id === T && t.leadId), '事项列表')).tasks.find((t) => t.id === T).leadId;
+  const W = (await mac.waitFor((m) => m.t === 'run', '执行会话开始')).sessionId;
 
-  // ---------- 1. 工人交成品：事项聊天出卡片（只有 id，不带电脑上的路径） ----------
+  // ---------- 1. 工人交成品：执行会话出卡片（只有 id，不带电脑上的路径） ----------
   cmsgs.length = 0;
   mac.event(W, { kind: 'status', state: 'running' });
   mac.event(W, { kind: 'deliver', items: [imgItem, vidItem, { kind: 'image', path: 'relative/x.png' }] });
   mac.event(W, { kind: 'report', status: 'done', text: '撑伞刀客做好了' });
-  const card = await cwait((m) => m.t === 'events' && m.sessionId === leadId && m.events.some((e) => e.kind === 'deliver'), '事项聊天的成品卡片');
+  const card = await cwait((m) => m.t === 'events' && m.sessionId === W && m.events.some((e) => e.kind === 'deliver'), '执行会话里的成品卡片');
   const ce = card.events.find((e) => e.kind === 'deliver');
   check(ce.items.length === 2 && ce.items.every((x) => x.id && !x.path && !x.poster && !x.play), '卡片两件，只有 id（相对路径那件不收）', JSON.stringify(ce.items));
-  check(ce.from === W && ce.items[0].caption === '撑伞刀客预览' && ce.items[1].duration === 3 && ce.items[1].width === 640, '卡片带工人、说明、视频时长和大小');
-  const we = await cwait((m) => m.t === 'events' && m.sessionId === W && m.events.some((e) => e.kind === 'deliver'), '工人会话里的成品');
-  check(we.events.find((e) => e.kind === 'deliver').items.every((x) => x.id && !x.path), '工人会话里也只存 id');
+  check(ce.items[0].caption === '撑伞刀客预览' && ce.items[1].duration === 3 && ce.items[1].width === 640, '卡片带说明、视频时长和大小');
   const [imgId, vidId] = ce.items.map((x) => x.id);
-
-  // ---------- 2. 工人这一轮结束：负责 AI 这一轮看得到图片和视频的帧、时间线 ----------
   mac.event(W, { kind: 'status', state: 'idle' });
-  lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T && m.trigger === 'worker', '负责 AI 工人结果轮', 8000);
-  const imgs = lead.images ?? [];
-  check(imgs.some((x) => Buffer.from(x.data, 'base64').equals(JPEG)), '负责 AI（在台式机）看到了 MacBook 上工人交的图片', JSON.stringify(imgs.map((x) => x.path)) + JSON.stringify(lead.imageNotes));
-  check(imgs.filter((x) => x.path.startsWith(FR)).length === 2 && imgs.some((x) => /00:02\.0/.test(x.label ?? '')), '视频的帧带时间给负责 AI 看', JSON.stringify(imgs.map((x) => x.label)));
-  check(lead.videos?.[0]?.timeline.includes('时间线'), '视频时间线也带上了');
-  check(/交了成品（已自动显示在事项聊天里/.test(lead.prompt) && lead.prompt.includes('撑伞刀客预览'), '负责 AI 的输入里写着工人交了成品');
-  // 负责 AI 把成品转给台式机上的工人：文件复制过去（已登记成附件）
-  const atts = lead.prompt.match(/- 图片 `[^`]+image\.jpg`/)?.[0];
-  check(!!atts, '负责 AI 的输入里有成品的附件行');
-  const cw2 = await desk.call(lead.roundId, 'create_worker', { project: 'deskproj', text: `照这个图改配色\n\n📎 附件：\n${atts}` });
-  const copied = await desk.waitFor((m) => m.t === 'uploaded' && m.name === 'image.jpg', '台式机收到成品图');
-  check(desk.files.get(copied.path)?.equals(JPEG), '转给别的电脑上的工人：成品图复制过去了');
-  const run2 = await desk.waitFor((m) => m.t === 'run' && m.sessionId === cw2.data?.sessionId, '台式机工人开始');
-  check(run2.text.includes(copied.path) && !run2.text.includes(SNAP), '工人收到的路径换成了台式机上的');
-  desk.done(lead.roundId);
-  // 下一轮不再重复带同样的成品
-  csend({ t: 'lead_send', taskId: T, text: '好的' });
-  lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T && m.trigger === 'user', '负责 AI 用户轮');
-  check(!(lead.images ?? []).some((x) => x.path.startsWith(SNAP) || x.path.startsWith(FR)), '看过的成品下一轮不再带');
-  desk.done(lead.roundId);
 
   // ---------- 3. 签名链接 ----------
   const signed = await api('/api/media/sign', { ids: [imgId, vidId, 'nope'] });
@@ -203,7 +172,6 @@ try {
   const again = await cwait((m) => m.t === 'events' && m.sessionId === W && m.events.some((e) => e.kind === 'deliver'), '工人会话里的重复成品');
   check(again.events.find((e) => e.kind === 'deliver').items[0].id === imgId, '重复交的用原来那件');
   await sleep(300);
-  check(!cmsgs.some((m) => m.t === 'events' && m.sessionId === leadId && m.events.some((e) => e.kind === 'deliver')), '事项聊天里不再出卡片');
   mac2.event(W, { kind: 'status', state: 'idle' });
   relay.kill();
   await sleep(500);

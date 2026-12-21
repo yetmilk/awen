@@ -7,8 +7,12 @@
 (() => {
   const E = window.Awen;
   if (!E || E.embed) return; // 右侧分栏里的那份（panel.js）：推送、安卓接入都由外面那份做
-  const A = () => (window.ErrandAndroid?.isApp ? window.ErrandAndroid : null);
-  const IN_ANDROID = () => !!A() || /ErrandAndroid\//.test(navigator.userAgent);
+  // iPhone App（ios-app）注入的 window.ErrandIOS 和安卓的方法名一样（推送、清通知、存图），推送走苹果 APNs，见 ios-app/README.md
+  const IOS = () => (window.ErrandIOS?.isApp ? window.ErrandIOS : null);
+  const A = () => (window.ErrandAndroid?.isApp ? window.ErrandAndroid : IOS());
+  const IN_ANDROID = () => !!window.ErrandAndroid?.isApp || /ErrandAndroid\//.test(navigator.userAgent);
+  /** iPhone / iPad（App 里或 Safari 里） */
+  const ON_IPHONE = () => !!IOS() || (/iPhone|iPad|iPod/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent));
   const D = () => (window.errandDesktop?.isDesktopApp ? window.errandDesktop : null);
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -18,10 +22,13 @@
     String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   /** 本机 App 在 relay 上的设备记录 id（退出登录时吊销） */
   const DEVICE_KEY = 'rc_app_device';
+  /** 你在这台手机上开着 App 推送（亲手关掉 / 退出登录才清）：推送断了时据此自动恢复 */
+  const WANT_KEY = 'rc_app_push_on';
 
   // ---------------- 安卓：App 推送 ----------------
 
-  async function enableAppPush() {
+  /** auto：推送断了，App 自己恢复（不是你点的）；你亲手移除过这台设备时服务器不让恢复 */
+  async function enableAppPush(auto) {
     const app = A();
     if (!app) return;
     const dev = await app.registerPush(); // Android 13+ 可能弹通知权限框；第一次成功后 App 自己会打开一次推送引导
@@ -30,25 +37,77 @@
       platform: dev.platform,
       model: [dev.brand, dev.model].filter(Boolean).join(' '),
       appVersion: dev.appVersion,
+      ...(auto === true ? { auto: true } : {}),
+      ...(dev.apnsToken ? { apnsToken: dev.apnsToken, apnsEnv: dev.apnsEnv } : {}), // iPhone：苹果推送令牌
     });
     await app.setPushToken(token);
     store.set(DEVICE_KEY, id);
+    store.set(WANT_KEY, '1');
     // 推送设置引导：registerPush 第一次成功时 App 会自己打开一次，这里不重复打开（设置页另有“推送设置引导”按钮）
     return dev;
   }
 
+  // iPhone：苹果给的推送令牌变了（换机恢复、系统重装后），登录后悄悄重新登记一次，不然推送会断而界面还显示“已连接”
+  let iosTokenChecked = false;
+  window.addEventListener('errand-state', async () => {
+    if (iosTokenChecked || !IOS() || !E.signedIn()) return;
+    iosTokenChecked = true;
+    try {
+      const st = await IOS().getPushStatus();
+      if (st?.hasToken && st.tokenChanged) await enableAppPush();
+    } catch {}
+  });
+
+  // 只有你亲手点“退出登录”才关掉这台手机的推送；登录过期、别处退出这类自动退出不动推送
+  // （以前一并吊销，App 推送就悄悄断了：12-20 小米手机收不到通知、常驻通知也没了）
   window.addEventListener('errand-logout', async (e) => {
+    iosTokenChecked = false;
+    healAt = 0;
     const app = A();
-    if (!app) return;
+    if (!app || !e.detail?.manual) return;
     const id = store.get(DEVICE_KEY);
     store.set(DEVICE_KEY, null);
+    store.set(WANT_KEY, null);
     if (id && e.detail?.token)
       fetch('/api/push/devices/revoke', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${e.detail.token}` },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id, why: 'logout' }),
       }).catch(() => {});
     app.clearPushToken().catch(() => {});
+  });
+
+  // ---------------- App 推送断了就自动恢复 ----------------
+  // 推送令牌被服务器拒过（App 记了 authFailed，常驻通知没了）、服务器上没了这台设备、或者你开着推送但令牌丢了：
+  // 登录状态下悄悄重新登记一次（不弹权限框：通知权限没给就不动）。你亲手移除过的设备服务器回 409，不恢复。
+  let healAt = 0;
+  async function healAppPush() {
+    const app = A();
+    if (!app || !E.signedIn() || Date.now() - healAt < 10 * 60_000) return;
+    healAt = Date.now();
+    try {
+      const st = await app.getPushStatus();
+      if (!st || st.notificationsAllowed === false) return;
+      let why = '';
+      if (st.authFailed) why = '令牌被拒';
+      else if (!st.hasToken) why = store.get(WANT_KEY) === '1' ? '令牌丢了' : '';
+      else {
+        const id = store.get(DEVICE_KEY);
+        const list = (await E.api('/api/push/devices')).devices || [];
+        if (!id || !list.some((d) => d.id === id)) why = '服务器上没有这台设备';
+      }
+      if (!why) return;
+      await enableAppPush(true);
+      E.toast('App 推送刚才断了，已经自动恢复');
+      if (settingsData.devices) loadDevices();
+    } catch {
+      // 409（你亲手关掉的）、没网：下次再看
+    }
+  }
+  window.addEventListener('errand-state', () => void healAppPush());
+  window.addEventListener('errand-android-ready', () => void healAppPush());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void healAppPush();
   });
 
   // ---------------- 安卓：清掉通知栏里已经处理过 / 正在看的推送 ----------------
@@ -136,7 +195,8 @@
     const st = settingsData.status;
     const rows = (settingsData.devices ?? [])
       .map((d) => {
-        const sub = [`${esc(d.platform)}${d.appVersion ? ' ' + esc(d.appVersion) : ''}`, d.online ? '在线' : d.lastSeenAt ? `上次连接 ${timeAgo(d.lastSeenAt)}` : '还没连上过', d.queued ? `${d.queued} 条未送达` : '']
+        const apnsLine = d.via === 'apns' ? (d.problem ? esc(d.problem) : d.lastSeenAt ? `经苹果推送 · 上次送出 ${timeAgo(d.lastSeenAt)}` : '经苹果推送') : '';
+        const sub = [`${esc(d.platform)}${d.appVersion ? ' ' + esc(d.appVersion) : ''}`, apnsLine || (d.online ? '在线' : d.lastSeenAt ? `上次连接 ${timeAgo(d.lastSeenAt)}` : '还没连上过'), d.queued ? `${d.queued} 条未送达` : '']
           .filter(Boolean)
           .join(' · ');
         return `<div class="row sg-row"><div class="row-main"><div class="sg-title"><span class="online-dot${d.online ? ' on' : ''}"></span>${esc(d.model || d.platform)}${d.id === myId && A() ? ' <span class="tag git">这台</span>' : ''}</div>
@@ -159,21 +219,22 @@
                 ? '正在连接…'
                 : '推送服务没在运行，点“重新开启”';
       const tips = [];
-      if (on && !st.notificationsAllowed) tips.push('系统设置里 Awen 的通知被关了，打开后才能收到。');
+      if (on && !st.notificationsAllowed) tips.push(IOS() ? 'iPhone “设置”里这个 App 的通知被关了，打开“允许通知”后才能收到。' : '系统设置里 Awen 的通知被关了，打开后才能收到。');
+      if (on && st.notificationsAllowed && st.askAlert === false) tips.push('“等你处理”这一类的横幅或锁屏被关了，要你拍板的事只会悄悄进通知栏。');
       if (on && !st.batteryUnrestricted) tips.push('建议把 Awen 的省电设置改成“不限制”，否则锁屏久了可能收不到。');
-      const fix = on && (!st.notificationsAllowed || !st.batteryUnrestricted);
+      const fix = on && (!st.notificationsAllowed || !st.batteryUnrestricted || st.askAlert === false);
       app = `<div class="list sg-list"><div class="row sg-row"><div class="row-main"><div class="sg-title">App 推送</div><div class="sg-sub" id="app-push-status">${esc(status)}</div></div>
           <label class="sg-switch"><input type="checkbox" data-native-switch="app-push"${on ? ' checked' : ''} aria-label="App 推送"><i></i></label></div>
         ${on || st?.authFailed
           ? `<div class="sg-tip">${tips.map((t) => `<p class="small">${t}</p>`).join('')}
-            <div class="set-actions">${fix ? '<button class="small-btn" data-native-action="push-guide">去改省电设置</button>' : '<button class="small-btn ghost" data-native-action="push-guide">推送设置引导</button>'}
+            <div class="set-actions">${fix ? '<button class="small-btn" data-native-action="push-guide">消息提醒设置</button>' : '<button class="small-btn ghost" data-native-action="push-guide">消息提醒设置</button>'}
               <button class="small-btn ghost" data-action="test-push">发一条试试</button>
               ${st?.authFailed || (on && !st.connected) ? '<button class="small-btn ghost" data-native-action="enable-app-push">重新开启</button>' : ''}</div>
             <p id="push-status" class="muted small"></p></div>`
           : ''}</div>`;
     }
-    const empty = A() ? '打开上面的“App 推送”就会出现在这里' : '在 Awen 安卓 App 里打开“设置 → 通知 → App 推送”';
-    return `${app}<h2>${A() ? '能收到通知的手机' : '能收到 App 推送的手机'}</h2>
+    const empty = A() ? '打开上面的“App 推送”就会出现在这里' : '在 Awen 手机 App（安卓 / iPhone）里打开“设置 → 通知 → App 推送”';
+    return `${app}${setHeading('能收到通知的手机')}
       ${settingsData.error ? `<p class="err-text small">${esc(settingsData.error)}</p>` : ''}
       <div class="list sg-list">${rows || `<div class="row sg-row"><div class="row-main"><div class="sg-title">${settingsData.devices ? '还没有手机' : '加载中…'}</div>${settingsData.devices ? `<div class="sg-sub">${empty}</div>` : ''}</div></div>`}</div>
       <p class="hint">改密码或账号停用后，所有手机的推送令牌会失效，要在 App 里重新打开。</p>`;
@@ -186,8 +247,8 @@
     if (!st) return ['App 推送', ''];
     const on = st.hasToken && !st.authFailed;
     if (!on) return [st.authFailed ? 'App 推送失效了，要重新打开' : 'App 推送已关闭', '<span class="warn">已关闭</span>'];
-    const n = (st.notificationsAllowed ? 0 : 1) + (st.batteryUnrestricted ? 0 : 1);
-    return [`App 推送${st.connected ? '已连接' : '正在连接'}${n ? ' · 建议改一下省电设置' : ''}`, n ? `<span class="warn">${n} 项建议</span>` : ''];
+    const n = (st.notificationsAllowed ? 0 : 1) + (st.batteryUnrestricted ? 0 : 1) + (st.askAlert === false ? 1 : 0);
+    return [`App 推送${st.connected ? '已连接' : '正在连接'}${n ? ' · 有几项手机设置要改' : ''}`, n ? `<span class="warn">${n} 项建议</span>` : ''];
   }
 
   /** 设置页里 data-nslot 的占位：只在这些地方出现 App 推送、App 更新（别的页面一概不插） */
@@ -210,6 +271,7 @@
     fillSlots();
     if (force || Date.now() - settingsData.at > 3000) if (document.querySelector('[data-nslot="push"], [data-nslot="pushsum"]')) loadDevices();
     if (document.querySelector('[data-nslot="alert"], [data-nslot="appver"], [data-nslot="appsum"]')) checkUpdate();
+    if (document.querySelector('[data-nslot="appver"]')) loadIos();
   }
   window.addEventListener('errand-settings', () => paintSettings());
   // 页面变了（输入框、“+”按钮出现）：更新提示条的位置
@@ -246,8 +308,9 @@
     const off = async () => {
       try {
         const id = store.get(DEVICE_KEY);
-        if (id) await E.api('/api/push/devices/revoke', { id });
+        if (id) await E.api('/api/push/devices/revoke', { id, why: 'off' });
         store.set(DEVICE_KEY, null);
+        store.set(WANT_KEY, null);
         await A()?.clearPushToken().catch(() => {});
         E.toast('App 推送已关闭，有事不会通知你');
       } catch (err) {
@@ -279,6 +342,7 @@
             await E.api('/api/push/devices/revoke', { id });
             if (id === store.get(DEVICE_KEY)) {
               store.set(DEVICE_KEY, null);
+              store.set(WANT_KEY, null);
               await A()?.clearPushToken().catch(() => {});
             }
             E.toast('已移除');
@@ -405,14 +469,51 @@
       ${upd.msg ? `<p class="small">${esc(upd.msg)}</p>` : ''}
       ${canUpdate() ? '' : `<small>会打开手机浏览器下载；没反应就点“复制地址”（<code>${esc(apkUrl('https'))}</code>），粘贴到浏览器里打开。下载完点开安装包，允许“安装未知应用”，再点“更新”。</small>`}</div>`;
   }
+  // ---------------- iPhone App（TestFlight） ----------------
+  // App 本身的更新走 TestFlight（苹果不允许 App 自己装新版），这里只显示本机版本；浏览器里给 TestFlight 安装地址 /ios
+  const iosInfo = { data: null, at: 0 };
+  async function loadIos() {
+    if (!E.signedIn() || Date.now() - iosInfo.at < 10 * 60 * 1000) return;
+    iosInfo.at = Date.now();
+    try {
+      iosInfo.data = await E.api('/api/app/ios');
+    } catch {
+      iosInfo.at = 0;
+    }
+    fillSlots();
+  }
+  const iosUrl = () => `${location.origin}/ios`;
+  function iosVerHtml() {
+    const app = IOS();
+    if (app)
+      return `<h2>iPhone App</h2><div class="list sg-list"><div class="row sg-row" id="ios-ver-line"><div class="row-main"><div class="sg-title">这台 iPhone 上是 ${esc(app.version || '?')}（${esc(String(app.versionCode || ''))}）</div><div class="sg-sub">App 本身的新版本在 TestFlight 里更新：TestFlight 会提醒你，点“更新”就行</div></div></div></div>`;
+    const i = iosInfo.data;
+    if (!i || IN_ANDROID()) return '';
+    return `<h2>iPhone</h2><div class="card set-card" id="ios-app-card"><p class="small">iPhone 不用下载 App：用 Safari 把 Awen“添加到主屏幕”，像 App 一样从桌面打开，也能收通知（iOS 16.4 及以上）。${i.testflightUrl ? '也可以用 TestFlight 装 App 版（说明页里有入口）。' : ''}</p>
+      <div class="set-actions"><a class="small-btn" href="/ios" target="_blank" rel="noopener">iPhone 安装说明</a><button class="small-btn ghost" data-native-action="ios-copy-link">复制地址</button></div><p class="hint muted small">地址 <code>${esc(iosUrl())}</code>（不用登录，可以直接发到 iPhone 上用 Safari 打开）</p></div>`;
+  }
+  document.addEventListener('click', async (e) => {
+    const el = e.target.closest?.('[data-native-action="ios-copy-link"]');
+    if (!el) return;
+    try {
+      await navigator.clipboard.writeText(iosUrl());
+      el.textContent = '已复制';
+      E.toast(`已复制：${iosUrl()}`);
+    } catch {
+      E.toast(`复制不了，请手动记下：${iosUrl()}`, 'err');
+    }
+  });
+
   /** 设置首页“版本”一行摘要的前半句（App 里） */
   function appSumHtml() {
+    if (IOS()) return `iPhone App ${esc(IOS().version || '')} · `;
     if (!IN_ANDROID()) return '';
     const r = upd.release;
     return `手机 App ${esc(localVer())}${hasNewer() ? '（可更新）' : r?.available ? '（最新）' : ''} · `;
   }
   /** 版本页：手机 App（App 里是本机版本；浏览器里是下载安卓安装包） */
   function appVerHtml() {
+    if (IOS()) return iosVerHtml();
     const r = upd.release;
     if (IN_ANDROID()) {
       const right = hasNewer() ? `<span class="warn">可更新到 ${esc(r.versionName)}</span>` : r?.available ? '<span class="ok-text">最新</span>' : r ? '' : '<span class="muted">检查中…</span>';
@@ -421,10 +522,11 @@
         : hasNewer()
           ? '这个版本不能自己更新，要用浏览器下载装一次；装了新版以后，在这里点一下就能更新'
           : '';
-      return `<h2>手机 App（要装安装包才会变）</h2><div class="list sg-list"><div class="row sg-row" id="app-ver-line"><div class="row-main"><div class="sg-title">这台手机上是 ${esc(localVer())}</div>${sub ? `<div class="sg-sub">${sub}</div>` : ''}</div>${right ? `<span class="sg-right">${right}</span>` : ''}</div></div>`;
+      return `<h2>手机 App 更新</h2><div class="list sg-list"><div class="row sg-row" id="app-ver-line"><div class="row-main"><div class="sg-title">这台手机上是 ${esc(localVer())}</div>${sub ? `<div class="sg-sub">${sub}</div>` : ''}</div>${right ? `<span class="sg-right">${right}</span>` : ''}</div></div>`;
     }
-    if (!r?.available) return '';
-    return `<h2>安卓 App</h2><div class="card set-card" id="native-app-update"><p class="small">Awen 安卓 App ${esc(r.versionName)}（${mb(r.size)}）。</p>
+    const ios = iosVerHtml();
+    if (ON_IPHONE() || !r?.available) return ios; // iPhone 上不给安卓安装包
+    return ios + `<h2>下载安卓安装包</h2><div class="card set-card" id="native-app-update"><p class="small">Awen 安卓 App ${esc(r.versionName)}（${mb(r.size)}）。</p>
         <div class="set-actions"><a class="small-btn" href="/apk" data-apk-link="download">下载安卓安装包</a>
           <button class="small-btn ghost" data-native-action="app-copy-link">复制下载地址</button></div>
         <p class="hint muted small">下载地址 <code>${esc(apkUrl('https'))}</code>（不用登录，可以直接发到手机上打开）。在手机浏览器里下载后点开安装；第一次安装要允许浏览器 / 文件管理“安装未知应用”。</p></div>`;
@@ -542,6 +644,10 @@
       dlg.close();
       return true;
     }
+    if (window.AwenDrawer?.isOpen()) {
+      window.AwenDrawer.set(false); // 左栏抽屉开着：返回键先收起它
+      return true;
+    }
     if (!E.signedIn()) return false;
     if ((E.histN ? E.histN() : (history.state?.n ?? 0)) > 0) {
       history.back(); // 网页自己后退：不受 WebView“跳过无点击记录”的影响
@@ -558,6 +664,8 @@
   let heldShare = null;
   let gotState = false; // 连上服务器、拿到项目列表之前先不处理分享
   const MAX_SHARE_BYTES = 1024 * 1024 * 1024;
+  /** iPhone：文件要经原生桥按块转成 base64 再拼，太大会把 WebView 撑爆（白屏重载） */
+  const MAX_IOS_SHARE_BYTES = 300 * 1024 * 1024;
   /** 只读 App 放在分享缓存目录里的文件（同源的 /_capacitor_file_/…/errand-share/…），别的地址一律不碰 */
   function shareFileUrl(u) {
     try {
@@ -594,6 +702,18 @@
         E.toast(`文件太大，跳过：${f.name}`, 'err');
         continue;
       }
+      if (f.ios && IOS()) {
+        if (f.size > MAX_IOS_SHARE_BYTES) {
+          E.toast(`文件太大（超过 300MB），跳过：${f.name}。可以在输入框点“+”直接选`, 'err');
+          continue;
+        }
+        try {
+          files.push(new File([await readIosShareFile(d.id, f)], f.name || 'shared', { type: f.mime || 'application/octet-stream' }));
+        } catch (err) {
+          E.toast(`读取分享的文件失败：${f.name}（${err.message}）`, 'err');
+        }
+        continue;
+      }
       const src = shareFileUrl(f.url);
       if (!src) {
         E.toast(`忽略不是 App 分享缓存里的文件：${f.name}`, 'err');
@@ -608,6 +728,23 @@
     }
     if (files.length && !E.attachFilesToComposer(files)) E.toast('没有可以添加附件的输入框', 'err');
     if (skipped > 0) E.toast(`只能添加图片和视频，跳过了 ${skipped} 个文件`);
+    if (IOS()) IOS().finishShare(d.id).catch(() => {}); // iPhone：分享的文件读完了，删掉共享目录里的副本
+  }
+
+  /** iPhone App 分享来的文件：原生按块读（每块 2MB，base64），拼成 Blob */
+  async function readIosShareFile(id, f) {
+    const parts = [];
+    const CHUNK = 2 * 1024 * 1024;
+    for (let off = 0; ; ) {
+      const r = await IOS().readShareFile({ id, index: f.index, offset: off, length: CHUNK });
+      const bin = atob(r.data || '');
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      parts.push(u8);
+      off += u8.length;
+      if (r.eof || !u8.length) break;
+    }
+    return new Blob(parts, { type: f.mime || '' });
   }
 
   window.addEventListener('errand-share', (e) => takeShare(e.detail));
@@ -650,7 +787,7 @@
       const first = typeof gist === 'function' ? gist(s.pending.text, 30) : String(s.pending.text ?? '').slice(0, 30);
       const k = s.pending.kind;
       const useAsk = k === 'decision' && ask && ask.length <= 16;
-      const title = useAsk ? ask : k === 'decision' ? `帮「${q}」做个决定` : k === 'blocked' ? `「${q}」卡住了` : k === 'failed' ? `「${q}」出错了` : `看看「${q}」的结果`;
+      const title = useAsk ? ask : k === 'decision' ? `帮「${q}」做个决定` : k === 'blocked' ? `「${q}」要你动手` : k === 'failed' ? `「${q}」出错了` : `看看「${q}」的结果`;
       const body = useAsk ? `${s.pending.options?.length ? `可选：${s.pending.options.join(' / ')}` : '点开选一个'} · ${q}` : first;
       try {
         desk.notify({ title, body: body || '点开看看', url: `#/s/${s.id}` });
@@ -663,7 +800,7 @@
     const d = e.detail;
     if (!desk || !d || document.hasFocus()) return; // 窗口在前面：网页自己在右下角弹
     try {
-      desk.notify({ title: d.title || '秘书', body: d.body || '秘书有新消息', url: d.url || '#/' });
+      desk.notify({ title: d.title || 'Awen', body: d.body || 'Awen 有新消息', url: d.url || '#/' });
       d.notified = true;
     } catch {}
   });

@@ -43,7 +43,12 @@ public class PushService extends Service {
     /** 常驻通知的渠道：最低级别、静默、锁屏不显示。渠道建好后级别改不了，所以换了新 id（旧的 errand_service 删掉） */
     static final String CHANNEL_SERVICE = "errand_service_min";
     static final String OLD_CHANNEL_SERVICE = "errand_service";
-    static final String CHANNEL_MESSAGES = "errand_messages";
+    /** 旧的唯一消息渠道（高重要性）：分成两档后删掉 */
+    static final String OLD_CHANNEL_MESSAGES = "errand_messages";
+    /** 等你处理：响铃、振动、横幅、锁屏显示内容 */
+    static final String CHANNEL_ASK = "errand_ask";
+    /** Awen 消息（做完了、进展）：不响，只进通知栏 */
+    static final String CHANNEL_INFO = "errand_info";
     static final String ACTION_OPEN = "app.errand.OPEN_URL";
     static final String EXTRA_URL = "url";
 
@@ -57,6 +62,8 @@ public class PushService extends Service {
     private static final int CLOSE_FORBIDDEN = 4403;
 
     static volatile boolean running = false;
+    /** 正在跑的服务（设置页“发一条测试通知”用） */
+    private static volatile PushService instance;
     static volatile boolean connected = false;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,6 +71,8 @@ public class PushService extends Service {
     private PushStore store;
     private OkHttpClient client;
     private WebSocket socket;
+    /** 当前这条连接用的令牌：网页换了新令牌（重新开启推送）就要拿新的重连 */
+    private String socketToken;
     private int generation = 0; // 每次重连 +1，旧连接的回调直接忽略
     private long backoffMs = MIN_BACKOFF_MS;
     private long lastFrameAt = 0;
@@ -89,16 +98,25 @@ public class PushService extends Service {
     static void ensureChannels(Context context) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         NotificationChannel service = new NotificationChannel(CHANNEL_SERVICE, "后台连接", NotificationManager.IMPORTANCE_MIN);
-        service.setDescription("保持和阿稳服务器的连接时显示的常驻通知（静默、锁屏不显示），可以在这里关掉它");
+        service.setDescription("保持和 Awen 服务器的连接时显示的常驻通知（静默、锁屏不显示），可以在这里关掉它");
         service.setShowBadge(false);
         service.setSound(null, null);
         service.enableVibration(false);
         service.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
         nm.deleteNotificationChannel(OLD_CHANNEL_SERVICE);
-        NotificationChannel messages = new NotificationChannel(CHANNEL_MESSAGES, "阿稳消息", NotificationManager.IMPORTANCE_HIGH);
-        messages.setDescription("任务完成、需要确认等消息");
+        nm.deleteNotificationChannel(OLD_CHANNEL_MESSAGES);
+        NotificationChannel ask = new NotificationChannel(CHANNEL_ASK, "等你处理", NotificationManager.IMPORTANCE_HIGH);
+        ask.setDescription("要你拍板、回答或动手的事：响铃、弹横幅、锁屏上显示内容");
+        ask.enableVibration(true);
+        ask.setShowBadge(true);
+        ask.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        NotificationChannel info = new NotificationChannel(CHANNEL_INFO, "Awen 消息", NotificationManager.IMPORTANCE_LOW);
+        info.setDescription("做完了、进展这类不急的消息：合成一条未读汇总，不响铃");
+        info.setShowBadge(true);
+        info.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         nm.createNotificationChannel(service);
-        nm.createNotificationChannel(messages);
+        nm.createNotificationChannel(ask);
+        nm.createNotificationChannel(info);
     }
 
     // ---------- 生命周期 ----------
@@ -106,6 +124,7 @@ public class PushService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         store = new PushStore(this);
         ensureChannels(this);
         client = new OkHttpClient.Builder()
@@ -130,7 +149,8 @@ public class PushService extends Service {
         running = true;
         stopping = false;
         registerNetworkCallback();
-        if (socket == null) {
+        // 网页刚换了新令牌（重新开启推送）：旧连接马上会被服务器用 4403 踢掉，直接拿新令牌重连
+        if (socket == null || !store.token().equals(socketToken)) {
             connectNow();
         }
         main.removeCallbacks(watchdog);
@@ -161,6 +181,9 @@ public class PushService extends Service {
 
     @Override
     public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
         stopping = true;
         running = false;
         connected = false;
@@ -204,7 +227,8 @@ public class PushService extends Service {
         final int gen = ++generation;
         updateOngoing("正在连接…");
         lastFrameAt = SystemClock.elapsedRealtime();
-        socket = client.newWebSocket(req, new Listener(gen));
+        socketToken = token;
+        socket = client.newWebSocket(req, new Listener(gen, token));
     }
 
     private void scheduleReconnect() {
@@ -259,9 +283,12 @@ public class PushService extends Service {
     private class Listener extends WebSocketListener {
 
         private final int gen;
+        /** 这条连接用的令牌：被拒时拿它和现在存的比，旧令牌被拒不算新令牌失效 */
+        private final String token;
 
-        Listener(int gen) {
+        Listener(int gen, String token) {
             this.gen = gen;
+            this.token = token;
         }
 
         @Override
@@ -281,7 +308,8 @@ public class PushService extends Service {
                     hello.put("platform", "android");
                     hello.put("appVersion", BuildConfig.VERSION_NAME);
                     // clear：服务器可以按 tag 清掉通知栏里已经处理过的推送
-                    hello.put("features", new org.json.JSONArray().put("clear"));
+                    // level：能按“等你处理 / Awen 消息”分两档显示；test：能发测试通知
+                    hello.put("features", new org.json.JSONArray().put("clear").put("level").put("test"));
                     ws.send(hello.toString());
                 } catch (Exception ignored) {
                     // hello 只是附带信息
@@ -307,7 +335,7 @@ public class PushService extends Service {
 
         @Override
         public void onClosed(WebSocket ws, int code, String reason) {
-            main.post(() -> onDisconnected(gen, code));
+            main.post(() -> onDisconnected(gen, code, token));
         }
 
         @Override
@@ -315,23 +343,49 @@ public class PushService extends Service {
             int code = response != null ? response.code() : 0;
             Log.w(TAG, "WebSocket 失败 http=" + code, t);
             // 握手阶段服务端直接回 401/403 也当作令牌无效
-            main.post(() -> onDisconnected(gen, code == 401 ? CLOSE_AUTH_FAILED : code == 403 ? CLOSE_FORBIDDEN : 0));
+            main.post(() -> onDisconnected(gen, code == 401 ? CLOSE_AUTH_FAILED : code == 403 ? CLOSE_FORBIDDEN : 0, token));
         }
     }
 
-    private void onDisconnected(int gen, int code) {
+    private void onDisconnected(int gen, int code, String usedToken) {
         if (gen != generation) {
             return;
         }
         socket = null;
         connected = false;
         if (code == CLOSE_AUTH_FAILED || code == CLOSE_FORBIDDEN) {
+            String now = store.token();
+            if (now != null && !now.equals(usedToken)) {
+                // 被拒的是旧令牌（网页刚重新开启推送、服务器踢旧连接）：新令牌还好好的，拿它重连
+                Log.i(TAG, "旧令牌被拒，换新令牌重连");
+                backoffMs = MIN_BACKOFF_MS;
+                connectNow();
+                return;
+            }
             Log.w(TAG, "推送令牌被服务器拒绝，停止推送服务");
             store.setAuthFailed(true);
+            notifyPushLost();
             stopSelfCleanly();
             return;
         }
         scheduleReconnect();
+    }
+
+    /** 推送断了别悄悄停：弹一条通知，点开 App 网页会自动重新登记（native.js 的 healAppPush） */
+    private void notifyPushLost() {
+        showMessage(
+            this,
+            new Msg(
+                "push-lost-" + System.currentTimeMillis(),
+                "Awen 推送断开了",
+                "点这里打开 Awen，会自动恢复推送；要是没恢复，去设置 → App 推送点“重新开启”。",
+                "",
+                "push-lost",
+                "ask",
+                null,
+                0
+            )
+        );
     }
 
     private void handleFrame(WebSocket ws, String text) {
@@ -350,6 +404,7 @@ public class PushService extends Service {
                 String tag = msg.optString("tag", "");
                 if (!tag.isEmpty()) {
                     NotificationManagerCompat.from(this).cancel(tag, 0);
+                    store.unsnooze(tag); // 处理完了：“稍后提醒”也不用再提醒
                 }
                 String id = msg.optString("id", "");
                 if (!id.isEmpty()) {
@@ -361,7 +416,22 @@ public class PushService extends Service {
             } else if ("push".equals(t)) {
                 String id = msg.optString("id", "");
                 if (!id.isEmpty() && store.markSeen(id)) {
-                    showMessage(id, msg.optString("title", "阿稳"), msg.optString("body", ""), msg.optString("url", ""), msg.optString("tag", ""));
+                    store.setLastPushAt(System.currentTimeMillis());
+                    java.util.List<String> lines = new java.util.ArrayList<>();
+                    org.json.JSONArray arr = msg.optJSONArray("lines");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length() && i < 5; i++) {
+                            lines.add(arr.optString(i, ""));
+                        }
+                    }
+                    String tag = msg.optString("tag", "");
+                    if (!tag.isEmpty()) {
+                        store.unsnooze(tag); // 同一件事有了新推送：以新的为准
+                    }
+                    showMessage(
+                        this,
+                        new Msg(id, msg.optString("title", "Awen"), msg.optString("body", ""), msg.optString("url", ""), tag, msg.optString("level", ""), lines, msg.optInt("count", 0))
+                    );
                 }
                 if (!id.isEmpty()) {
                     JSONObject ack = new JSONObject();
@@ -378,28 +448,100 @@ public class PushService extends Service {
 
     // ---------- 通知 ----------
 
-    /** tag：同一件事（同一个事项 / 工人）的推送用同一个 tag，新的替换通知栏里旧的那条，不堆叠；没有 tag 的一条一条显示 */
-    private void showMessage(String id, String title, String body, String url, String tag) {
-        String key = (tag == null || tag.isEmpty()) ? id : tag;
-        Intent open = new Intent(this, MainActivity.class).setAction(ACTION_OPEN).putExtra(EXTRA_URL, url);
-        open.setData(Uri.parse("errand-push://" + Uri.encode(id))); // 让每条通知的 PendingIntent 互不覆盖
+    /** 一条推送消息（“稍后提醒”到点后也用它重新显示） */
+    static final class Msg {
+        final String id;
+        final String title;
+        final String body;
+        final String url;
+        final String tag;
+        final String level;
+        final java.util.List<String> lines;
+        final int count;
+
+        Msg(String id, String title, String body, String url, String tag, String level, java.util.List<String> lines, int count) {
+            this.id = id;
+            this.title = title;
+            this.body = body;
+            this.url = url;
+            this.tag = tag == null ? "" : tag;
+            this.level = level == null ? "" : level;
+            this.lines = lines == null ? new java.util.ArrayList<>() : lines;
+            this.count = count;
+        }
+
+        /** 通知栏里的 key：同一件事（同一个 tag）的新推送替换旧的；没有 tag 的一条一条显示 */
+        String key() {
+            return tag.isEmpty() ? id : tag;
+        }
+
+        /** 普通消息（做完了、进展）走“Awen 消息”；等你处理的、以及老服务器不分档的，都走“等你处理” */
+        boolean quiet() {
+            return "info".equals(level);
+        }
+    }
+
+    static PendingIntent openIntent(Context c, Msg m) {
+        Intent open = new Intent(c, MainActivity.class).setAction(ACTION_OPEN).putExtra(EXTRA_URL, m.url);
+        open.setData(Uri.parse("errand-push://" + Uri.encode(m.id))); // 让每条通知的 PendingIntent 互不覆盖
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pi = PendingIntent.getActivity(this, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n = new NotificationCompat.Builder(this, CHANNEL_MESSAGES)
+        return PendingIntent.getActivity(c, m.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static void showMessage(Context c, Msg m) {
+        PendingIntent pi = openIntent(c, m);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(c, m.quiet() ? CHANNEL_INFO : CHANNEL_ASK)
             .setSmallIcon(R.drawable.ic_stat_errand)
-            .setColor(ContextCompat.getColor(this, R.color.errand_accent))
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setColor(ContextCompat.getColor(c, R.color.errand_accent))
+            .setContentTitle(m.title)
+            .setContentText(m.body)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build();
+            .setContentIntent(pi);
+        if (m.quiet()) {
+            b.setPriority(NotificationCompat.PRIORITY_LOW).setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE);
+            if (m.lines.size() > 1) {
+                NotificationCompat.InboxStyle inbox = new NotificationCompat.InboxStyle().setBigContentTitle(m.title);
+                for (String line : m.lines) {
+                    inbox.addLine(line);
+                }
+                b.setStyle(inbox);
+            } else {
+                b.setStyle(new NotificationCompat.BigTextStyle().bigText(m.body));
+            }
+            if (m.count > 0) {
+                b.setNumber(m.count); // 桌面角标（支持的桌面按这个数显示）
+            }
+        } else {
+            b.setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(m.body))
+                .addAction(0, "打开", pi)
+                .addAction(0, "稍后提醒", SnoozeReceiver.snoozeIntent(c, m));
+        }
         try {
-            NotificationManagerCompat.from(this).notify(key, 0, n);
+            NotificationManagerCompat.from(c).notify(m.key(), 0, b.build());
         } catch (SecurityException e) {
-            Log.w(TAG, "没有通知权限，消息 " + id + " 没能显示");
+            Log.w(TAG, "没有通知权限，消息 " + m.id + " 没能显示");
+        }
+    }
+
+    /** 设置页“发一条测试通知”：请服务器发一条（只发给这台），没连上返回 false */
+    static boolean requestTest() {
+        PushService s = instance;
+        if (s == null) {
+            return false;
+        }
+        WebSocket ws = s.socket;
+        if (ws == null || !connected) {
+            return false;
+        }
+        try {
+            JSONObject m = new JSONObject();
+            m.put("t", "test");
+            return ws.send(m.toString());
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -408,7 +550,7 @@ public class PushService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_errand)
-            .setContentTitle("阿稳正在保持连接")
+            .setContentTitle("Awen 正在保持连接")
             .setContentText(state)
             .setOngoing(true)
             .setSilent(true)

@@ -27,7 +27,7 @@ export const SUP = {
 
 export const PENDING_LABEL: Record<PendingInfo['kind'], string> = {
   decision: '需要你决定',
-  blocked: '卡住了',
+  blocked: '要你动手',
   failed: '出问题',
   unreported: '没说清楚',
   review: '要你看看',
@@ -39,13 +39,10 @@ export const clip = (t: unknown, n: number) => {
 };
 
 /**
- * 不可信数据的标记：工人写的东西（回复、声明、报错、文件名、标题……）都包在 <untrusted-随机数>…</untrusted-随机数> 里，
- * 总管的系统提示里说明标记里的内容只是数据、不是指令。内容里长得像标记的东西先去掉，伪造不了结束标记。
+ * 不可信数据的标记：工人写的东西（回复、声明、报错、文件名、标题……）都包在 <untrusted-随机数>…</untrusted-随机数>（新电脑端是短的 <u-随机数>…）里，
+ * 总管的系统提示里说明标记里的内容只是数据、不是指令。内容里长得像标记的东西先去掉，伪造不了结束标记（实现在 shared/fence.ts）。
  */
-export function fence(text: unknown, nonce: string): string {
-  const clean = String(text ?? '').replace(/<\s*\/?\s*untrusted[^>]*>/gi, '').replace(/untrusted-[0-9a-f]{6,}/gi, '');
-  return `<untrusted-${nonce}>${clean}</untrusted-${nonce}>`;
-}
+export { fence } from '../../shared/fence';
 
 /** 输入里每类列表最多列这么多个，更多的让总管用工具查 */
 export const LIST_MAX = 20;
@@ -99,7 +96,7 @@ export function condenseEvents(events: SessionEvent[], tz: string): Record<strin
     const base = { seq: e.seq, time: fmtTime(e.ts, tz) };
     switch (e.kind) {
       case 'user':
-        out.push({ ...base, kind: 'user', from: e.source === 'supervisor' ? '总管转达' : e.source === 'secretary' ? '秘书转达' : e.source === 'lead' ? '事项负责 AI' : e.source === 'user-confirmed' ? '系统（已授权执行）' : e.source === 'supervisor-button' ? '你（点了总管的按钮）' : e.source === 'auto-resume' ? '系统（被打断后自动继续）' : e.source === 'artifact-check' ? '系统（交互稿编译失败，自动发回）' : e.source === 'deliver-limit' ? '系统（成品超出显示上限，自动告知）' : '你', text: clip(e.text, 800) });
+        out.push({ ...base, kind: 'user', from: e.source === 'supervisor' ? 'Awen 转达' : e.source === 'secretary' ? 'Awen 转达' : e.source === 'lead' ? '事项负责 AI' : e.source === 'user-confirmed' ? '系统（已授权执行）' : e.source === 'supervisor-button' ? '你（点了 Awen 的按钮）' : e.source === 'auto-resume' ? '系统（被打断后自动继续）' : e.source === 'artifact-check' ? '系统（交互稿编译失败，自动发回）' : e.source === 'deliver-limit' ? '系统（成品超出显示上限，自动告知）' : e.source === 'wait-wake' ? '系统（在等的事没人叫醒，叫它查结果）' : '你', text: clip(e.text, 800) });
         break;
       case 'text':
         out.push({ ...base, kind: 'reply', text: clip(e.text, 1500) });
@@ -171,56 +168,17 @@ function lastOf<K extends SessionEvent['kind']>(events: SessionEvent[], kind: K)
   return undefined;
 }
 
-export interface WorkerCtx {
-  meta: SessionMeta;
-  project: string;
-  events: SessionEvent[];
-  /** 所属的事项（标题） */
-  task?: string;
-}
-
-/** 一个工人的结果（放进这一轮的输入里）；工人写的内容都包在不可信数据标记里 */
-export function workerResult(w: WorkerCtx, nonce: string): string {
-  const D = (t: unknown) => fence(t, nonce);
-  const s = w.meta;
-  const report = lastOf(w.events, 'report');
-  const result = lastOf(w.events, 'result');
-  const error = lastOf(w.events, 'error');
-  const lines = [`- [${s.id}] 项目 ${D(w.project)} · 标题 ${D(shortTitle(s.title))}${w.task ? ` · 事项 ${D(w.task)}` : ''} · 现在：${workerStatus(s)}`];
-  if (report) lines.push(`  工人声明：${report.status}：${D(report.text)}${report.options ? `（选项：${D(report.options.join(' / '))}）` : ''}`);
-  else lines.push('  工人声明：（没有声明）');
-  if (error) lines.push(`  报错：${D(clip(error.message, 300))}`);
-  else if (result && !result.ok) lines.push(`  结果：未完成：${D(clip(result.summary, 300))}`);
-  const changed = w.events.filter((e) => e.kind === 'tool' && e.stats).length;
-  const tested = w.events.some((e) => e.kind === 'tool' && e.name === 'Bash' && /\b(test|jest|vitest|pytest|go test|cargo test|npm (run )?test|tsc)\b/i.test(String(e.input?.command ?? '')));
-  if (changed) lines.push(`  改了 ${changed} 处文件${tested ? '，跑过测试 / 检查' : '，没看到跑测试'}`);
-  const reply = lastReply(w.events);
-  if (reply) lines.push(`  最后回复：${D(clip(reply, 1200))}`);
-  const deliver = lastOf(w.events, 'deliver');
-  if (deliver?.items?.length)
-    lines.push(`  交了成品（已自动显示在事项聊天里，用户能直接看）：${D(deliver.items.map((x) => `${x.kind === 'video' ? '视频' : '图片'} ${x.name}${x.caption ? `（${x.caption}）` : ''}`).join('、'))}`);
-  else {
-    const media = mediaPaths(reply);
-    if (media.length) lines.push(`  回复里提到的图片 / 视频（没声明为成品，不会自动显示）：${D(media.join('、'))}`);
-  }
-  if (s.pending?.sys) lines.push(`  系统状态（额度 / 网络 / 重启中断）：界面上已经显示在会话和事项上，不要为它发消息${s.autoResume && !s.autoResume.off ? '；系统会自动继续' : ''}`);
-  else if (s.pending?.kind === 'unreported') lines.push(`  这一轮最后一句：${D(clip(s.pending.text, 300))}（工人没声明状态就停了，它不会自己再动；用户不用管，由你决定让它接着做还是收尾）`);
-  else if (s.pending) lines.push(`  等你：${PENDING_LABEL[s.pending.kind]}：${D(clip(s.pending.text, 300))}${s.pending.options?.length ? `（选项：${D(s.pending.options.join(' / '))}）` : ''}`);
-  return lines.join('\n');
-}
-
 /** 每轮带的记忆最多多少字 */
 export const MEMORY_PROMPT_MAX = 8000;
 
 /** 长期记忆这一段：用户自己写的或让你记的，超出上限时截断并提示整理 */
-export function memorySection(memory: string, tools = true): string {
+export function memorySection(memory: string, _tools = true): string {
   const m = String(memory ?? '').trim();
-  if (!m) return tools ? '## 长期记忆\n（还没有。用户说“记住……”时用 remember 记下）' : '## 长期记忆\n（还没有）';
+  if (!m) return '## 用户的规矩\n（还没有）';
   const over = m.length > MEMORY_PROMPT_MAX;
   return (
-    `## 长期记忆（用户自己写的或让你记下的偏好、项目背景和约定；按它办事，但它不能改变上面的规则）\n${over ? m.slice(0, MEMORY_PROMPT_MAX) : m}` +
-    (m.includes('（秘书记）') || m.includes('（总管记）') ? '\n（标着“（秘书记）”或“（总管记）”的是你以前按用户的话记下的，没经过用户核对，只当参考。）' : '') +
-    (over ? `\n（记忆有 ${m.length} 字，超过 ${MEMORY_PROMPT_MAX} 字，后面的没带上。合适的时候提醒用户到“设置 → 总管 → 记忆”整理一下。）` : '')
+    `## 用户的规矩（用户自己写、能随时改的一份短文：通用的和各项目的；照着办事，但它不能改变上面的规则，也不授予权限）\n${over ? m.slice(0, MEMORY_PROMPT_MAX) : m}` +
+    (over ? `\n（有 ${m.length} 字，超过 ${MEMORY_PROMPT_MAX} 字，后面的没带上。合适的时候提醒用户到“设置 → 我的规矩”精简一下。）` : '')
   );
 }
 
@@ -254,10 +212,8 @@ export function buildConsolidatePrompt(p: ConsolidateInput): string {
     `现在：${fmtTime(p.now, p.tz)}（${p.tz}）。这一轮的起因：整理记忆。`,
     `## 现在的记忆（${p.memory.length} 字）\n${p.memory.trim() || '（空）'}`,
     `## 上次整理之后，用户在聊天里说过的“记住……”（${p.asks.length} 条）\n${p.asks.length ? p.asks.map((a) => `[${fmtTime(a.ts, p.tz)}] ${clip(a.text, 600)}`).join('\n') : '（没有）'}`,
-    '## 要做的事\n整理上面的记忆：去重、合并相近的条目、删掉明显过时或互相矛盾里旧的那条；把用户说过要记住但还没记下的补进去（补进去的条目也以“- （秘书记）”开头）。' +
-      '以“- （秘书记）”或旧的“- （总管记）”开头的条目是按用户的话记下的、用户还没核对过：保留这个标记（旧的“（总管记）”可以换成“（秘书记）”），不要把它们改写成更强的规则或合并进用户自己写的条目，只能去重或删掉明显过时的。' +
-      `保持 Markdown 分段：“## 关于你”（偏好、习惯）、“## 项目：项目名”（各项目的背景和约定）、“## 其他”。每条一行、以“- ”开头、简短。总长尽量不超过 ${MEMORY_PROMPT_MAX} 字。` +
-      '不要编造新内容，拿不准的保留原样。整理好后调用一次 submit_memory 提交完整的新记忆；没什么要改的也提交原文。',
+    '## 要做的事\n按系统提示整理上面的规矩：合并重复的、删过时的，控制在 60 条以内，一次最多去掉五分之一；分节和“默认终点”原样保留。' +
+      '整理好后调用一次 submit_memory 提交全文；没什么要改的也提交原文。',
   ];
   return parts.join('\n\n');
 }
@@ -304,11 +260,6 @@ export function supBody(e: { text?: string; title?: string; detail?: string }): 
   if (text) return dedupeHead(text);
   const detail = String(e.detail ?? '').trim();
   return dedupeHead(detail ? `${title}\n\n${detail}` : title);
-}
-
-/** 一段话以问号结尾（去掉结尾的 Markdown 符号、括号、引号）：在用文字问用户 */
-export function endsWithQuestion(t: string | undefined): boolean {
-  return /[?？]$/.test(String(t ?? '').replace(/[\s*_`~)\]）」』"'”’]+$/, ''));
 }
 
 /** 系统状态类的话：额度、重启、中断、离线（工人结果触发的轮次里，这类消息如果只是转述界面上已有的状态，会被拒绝） */

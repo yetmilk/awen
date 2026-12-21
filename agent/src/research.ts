@@ -146,7 +146,7 @@ export class Research {
 
   private async runOpenAi(prompt: string, providers: Avail, signal: AbortSignal, progress: Progress) {
     const { apiKey } = openAiAuth(this.cfg);
-    if (!apiKey) throw new Error('OpenAI 联网调研要 API Key（设置 → 模型账号 → 这台电脑 → 填 API Key）');
+    if (!apiKey) throw new Error('OpenAI 联网调研要 API Key（设置 → AI 模型 → 模型账号和额度 → 这台电脑 → 填 API Key）');
     const listed = providers.lists.find((l) => l.source === 'openai_api')?.models.find((m) => m.kind === 'text' && /^gpt-/i.test(m.id) && !/mini|nano/i.test(m.id))?.id;
     const model = this.cfg.openai?.researchModel || listed || OPENAI_FALLBACK;
     progress('search');

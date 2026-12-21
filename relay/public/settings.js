@@ -1,25 +1,53 @@
 'use strict';
 
 // ============ 设置（#/settings 及子页） ============
-// 首页是分组列表（这台手机 / 电脑 / AI 助手 / 项目 / 账号与安全），每行一句摘要，点进子页：
-//   #/settings/notify        通知（App 里只显示 App 推送；浏览器里是网页推送、ntfy）
-//   #/settings/version       版本（手机 App 安装包、网页分开说）
-//   #/settings/m/<电脑 id>   一台电脑：电脑端版本和更新、内存、硬盘、资源保护、这台的 Claude 账号、接入令牌
-//   #/settings/add           添加电脑（装桌面 App + 配对，见 pairing.js；高级里手动生成接入令牌）
-//   #/settings/ai            模型和工作方式
-//   #/settings/p/<项目 id>   一个项目：简介、工人怎么分工、要带进独立分支的本地文件，一个保存
-//   #/settings/account       我的账号：用户名、时区、改密码
-//   #/settings/security      终端和接入令牌
-//   #/settings/members       成员（管理员）
-//   #/settings/feedback      反馈问题（feedback.js：Awen 本身的毛病告诉开发者，发前看全部内容）
-// “记忆”是 #/settings/prefs 和 #/settings/memory 两个标签（app.js 的 renderPrefs / renderMemory）。
-// App 才有的东西（App 推送、App 更新）由 native.js 填进 data-nslot 的占位里，只出现在这些占位处。
-// 本文件在 app.js 之前加载，只定义函数；用到的 S、view、esc、ic、api、request、toast、sheet… 都是 app.js 的全局。
+// 首页、左栏、面包屑和直达链接的返回路径共用同一份分类。保留旧网址，ai / routing、account / security 分别指向合并后的同一页。
+const SETTINGS_CATEGORIES = [
+  ['model', 'AI 模型', 'sparkles', '用哪个模型、登录账号、额度、用不了时换谁'],
+  ['work', 'AI 怎么干活', 'tool', '上线前问不问你、改进建议、在哪台电脑跑'],
+  ['mem', '我的规矩', 'read', 'Awen 和干活的 AI 照着办事的一份短文'],
+  ['wakes', '自动唤醒', 'alarm', '到点叫 Awen 起来办事：排待办、提醒、事项回头看'],
+  ['pcs', '电脑', 'monitor', '版本、硬盘、添加电脑'],
+  ['projects', '项目', 'folder', '添加项目、简介、多个事项同时改时怎么分'],
+  ['notify', '通知', 'bell', '手机和电脑怎么提醒你'],
+  ['security', '登录与安全', 'key', '密码、时区、远程终端、接入令牌'],
+  ['members', '成员', 'users', '使用申请、邀请和管理成员'],
+  ['version', '更新与反馈', 'install', 'Awen 的版本、出毛病了告诉开发者'],
+];
+const SETTINGS_TITLE = {
+  peer: '跨账号协作',
+  ...Object.fromEntries(SETTINGS_CATEGORIES.map(([k, title]) => [k, title])),
+  ai: 'AI 模型', routing: 'AI 模型', impact: '查看影响', models: '模型账号和额度', swap: '模型用不了时换谁',
+  prefs: '我的规矩', memory: '我的规矩', rules: '我的规矩', m: '电脑', dd: '硬盘和文件位置',
+  add: '添加电脑', p: '项目', account: '登录与安全', feedback: '反馈问题', notes: '更新公告',
+};
+const SETTINGS_PARENT = { peer: 'model', impact: 'model', ai: 'model', routing: 'model', models: 'model', swap: 'model', prefs: 'mem', memory: 'mem', rules: 'mem', m: 'pcs', dd: 'm', add: 'pcs', p: 'projects', feedback: 'version', notes: 'version' };
+const settingsCategories = () => SETTINGS_CATEGORIES.filter(([k]) => k !== 'members' || (S.settings?.me ?? S.me)?.role === 'admin');
+function settingsParent(sub, id) {
+  // 手机上设置最深两层：这些页的上一级直接是设置首页（setmobile.js）
+  const parent = sub === 'models' && id ? 'models' : setFlat() && sub in SETTINGS_FLAT_PARENT ? SETTINGS_FLAT_PARENT[sub] : SETTINGS_PARENT[sub];
+  return parent ? '#/settings/' + parent + (parent === 'm' ? '/' + encodeURIComponent(id) : '') : '#/settings';
+}
+const SET_SCOPE = { account: '所有设备和电脑通用', machine: '每台电脑各设各的', project: '每个项目各设各的', device: '只管这台设备', admin: '整个 Awen（管理员）' };
+const setHeading = (label, scope = 'account') => `<h2 class="sg-heading">${label}<small>${SET_SCOPE[scope]}</small></h2>`;
+const setRelated = (links) => `<div class="sg-related">相关${links.map(([key, name]) => `<a href="#/settings/${key}">${name}</a>`).join('')}</div>`;
 
-const SETTINGS_TITLE = { notify: '通知', version: '版本', ai: '模型和工作方式', account: '我的账号', security: '终端和接入令牌', members: '成员', add: '添加电脑', rules: '规则', feedback: '反馈问题', routing: '按能力分工', models: '模型账号' };
+function settingsNav(cat) {
+  return `<nav class="sg-nav" data-category="${esc(cat)}" aria-label="设置分类">${settingsCategories().map(([key, label, icon]) =>
+    `<a href="#/settings/${key}"${key === cat ? ' aria-current="page"' : ''}>${ic(icon)}${label}</a>`).join('')}</nav>`;
+}
+
+function settingsFrame(sub, title, body, small = '') {
+  const cat = sub === 'account' ? 'security' : sub === 'dd' ? 'pcs' : SETTINGS_PARENT[sub] || sub;
+  const nav = sub ? settingsNav(cat) : '';
+  const crumbs = setFlat() ? [small] : ['设置', title !== SETTINGS_TITLE[cat] && SETTINGS_TITLE[cat], sub === 'models' && route().id && SETTINGS_TITLE.models, small, title].filter(Boolean);
+  return `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>
+    <div class="title">${esc(title)}${sub && crumbs.filter(Boolean).length ? `<small>${esc(crumbs.filter(Boolean).join(' › '))}</small>` : small ? `<small>${esc(small)}</small>` : ''}</div></header>
+    <div class="sg-layout">${nav}${body}</div>`;
+}
 const ISO_TEXT = { worktree: '各干各的', shared: '排队一个一个来' };
 /** 在安卓 App / 桌面版里（native.js 会接管推送和 App 更新） */
-const setInApp = () => !!window.ErrandAndroid?.isApp || /ErrandAndroid\//.test(navigator.userAgent);
+const setInApp = () => !!window.ErrandAndroid?.isApp || !!window.ErrandIOS?.isApp || /Errand(Android|IOS)\//.test(navigator.userAgent);
 const setInDesktop = () => !!window.errandDesktop?.isDesktopApp;
 
 /** 一行：标题、摘要、右边的值 / 按钮；href 有值就整行可点（带 ›） */
@@ -57,7 +85,7 @@ function machineSummary(x) {
   const { m, tok } = x;
   if (!x.online) return `离线${tok?.lastUsedAt ? ` · ${timeAgo(tok.lastUsedAt)}连过` : ''}`;
   const parts = [netLine(m) || '在线'];
-  if (S.supervisor?.online && S.supervisor.machineId === x.id) parts.push('秘书在这台');
+  if (S.supervisor?.online && S.supervisor.machineId === x.id) parts.push('Awen 在这台');
   if (m?.mem) parts.push(`内存可用 ${fmtGB(m.mem.avail)}`);
   return parts.join(' · ');
 }
@@ -73,7 +101,7 @@ function machineBadge(x) {
 
 function projSummary(p) {
   const m = S.machines.find((x) => x.id === p.machineId);
-  const iso = p.isolation ?? (p.isGit ? 'worktree' : 'shared');
+  const iso = !p.isGit && p.multiRepo ? 'worktree' : p.isolation ?? (p.isGit ? 'worktree' : 'shared');
   return [S.machines.length > 1 ? m?.name : '', ISO_TEXT[iso], p.desc ? gistText(p.desc, 16) : ''].filter(Boolean).map(esc).join(' · ');
 }
 const gistText = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + '…' : String(t));
@@ -86,54 +114,80 @@ function webStale() {
 
 // ---------------- 首页 ----------------
 
-function settingsMain(st, me, isAdmin) {
-  const inApp = setInApp();
-  const ms = setMachines();
-  const projects = S.projects.filter((p) => !p.chat);
-  const prefsN = (S.prefs?.info?.items ?? []).filter((p) => p.status === 'pending').length;
-  const sup = S.supervisor;
-  const ver = S.relay?.version ? `网页 ${esc(S.relay.version)}` : '网页';
-  loadTermSettings();
-  const term = S.termSettings;
-  const legacy = me?.legacyToken;
-  return `<div data-nslot="alert"></div>
-    ${setGroup(inApp ? '这台手机' : '这台设备', [
-      setRow('通知', `<span data-nslot="pushsum">${inApp ? 'App 推送' : setInDesktop() ? '桌面通知' : '网页推送、ntfy'}</span>`, '<span data-nslot="pushwarn"></span>', '#/settings/notify'),
-      setRow('版本', `<span data-nslot="appsum"></span>${ver}${webStale() ? ' 有新内容' : ''}`, webStale() ? warnTxt('可刷新') : '', '#/settings/version'),
-    ].join(''))}
-    ${setGroup('电脑', ms.map((x) => setRow(`<span class="online-dot${x.online && !netBad(x.m) ? ' on' : ''}"></span>${esc(x.name)}`, esc(machineSummary(x)), machineBadge(x), `#/settings/m/${encodeURIComponent(x.id)}`)).join('') +
-      setRow(`<span class="sg-add">${ic('plus')}添加电脑</span>`, '', '', '#/settings/add'))}
-    ${setGroup('AI 助手', [
-      sup ? setRow('模型和工作方式', esc(`秘书 ${supModelName(sup.settings?.model)} · 负责 AI ${lmDefaultLabel()} · 复盘${(REVIEW_EVERY.find(([v]) => v === (sup.settings?.reviewEveryDays ?? REVIEW_DEFAULT_DAYS)) ?? [0, ''])[1]}`), '', '#/settings/ai') : '',
-      sup ? setRow('记忆', '记得的偏好 · 背景笔记', prefsN ? warnTxt(`${prefsN} 条待确认`) : '', '#/settings/prefs') : '',
-      rulesSettingsRow(), // 秘书规则 / 项目规则（rules.js）
-      typeof connectSettingsRow === 'function' ? connectSettingsRow() : '', // 模型账号（connect.js）
-      typeof routingSettingsRow === 'function' ? routingSettingsRow() : '', // 按能力分工（routing.js）
-    ].join(''))}
-    ${setGroup('项目', projects.map((p) => setRow(esc(p.name), projSummary(p), '', `#/settings/p/${encodeURIComponent(p.id)}`)).join('') + addpSettingsRow())}
-    ${setGroup('账号与安全', [
-      setRow('我的账号', `${esc(me?.username ?? '')} · 时区 · 改密码`, '', '#/settings/account'),
-      setRow('终端和接入令牌', [term ? `终端：${term.enabled ? '打开' : '关掉'}` : '终端', legacy ? `旧版令牌：${legacy.enabled ? '启用中' : '已停用'}` : ''].filter(Boolean).join(' · '), '', '#/settings/security'),
-      isAdmin ? setRow('成员', st.members ? `${st.members.length} 人 · 你是管理员` : '你是管理员', '', '#/settings/members') : '',
-    ].join(''))}
-    ${typeof feedbackSettingsRow === 'function' ? setGroup('帮助', feedbackSettingsRow()) : ''}
+function settingsLink(id, label, icon, sub, right = '') {
+  return `<a class="row sg-row sg-tap sg-link" href="#/settings/${id}"><span class="sg-icon">${ic(icon)}</span>
+    <div class="row-main"><div class="sg-title">${label}${id === 'members' ? ' <span class="tag git">管理员</span>' : ''}</div>
+    <div class="sg-sub">${sub}</div></div>${right}<span class="sg-chev">${ic('right')}</span></a>`;
+}
+
+function settingsMain(st) {
+  const names = (items) => items.slice(0, 3).map(x => gistText(x.name, 12)).join('、') + (items.length > 3 ? '…' : '');
+  const ms = names(setMachines());
+  const projects = names(S.projects.filter(p => !p.chat));
+  const links = settingsCategories().map(([id, label, icon, hint]) => {
+    if (id === 'pcs' && ms) hint = ms + ' · ' + hint;
+    if (id === 'projects' && projects) hint = projects;
+    if (id === 'members' && st.members) hint = st.members.length + ' 人 · ' + hint;
+    const badge = id === 'version' && webStale() ? warnTxt('可刷新') : '';
+    return settingsLink(id, label, icon, id === 'notify' ? `<span data-nslot="pushsum">${hint}</span>` : esc(hint),
+      id === 'notify' ? '<span data-nslot="pushwarn"></span>' : badge);
+  });
+  return `<div data-nslot="alert"></div><div class="sg-grid">${[links.slice(0, 4), links.slice(4, 6), links.slice(6)].map(group => setGroup('', group.join(''))).join('')}</div>
     <button class="sg-logout" data-action="logout-ask">退出登录</button>`;
 }
 
-// ---------------- 子页 ----------------
+function settingsComputers() {
+  return setGroup('', setMachines().map(x => setRow(`<span class="online-dot${x.online && !netBad(x.m) ? ' on' : ''}"></span>${esc(x.name)}`, esc([machineSummary(x), setFlat() && x.online && setQuotaText(x.m) && '额度 ' + setQuotaText(x.m)].filter(Boolean).join(' · ')), machineBadge(x), `#/settings/m/${encodeURIComponent(x.id)}`)).join('') +
+    setRow(`<span class="sg-add">${ic('plus')}添加电脑</span>`, '装 Awen，输入 6 位配对码', '', '#/settings/add')) + '<div data-local="unpaired"></div>';
+}
+
+function settingsProjects() {
+  return setGroup('', S.projects.filter(p => !p.chat).map(p => setRow(esc(p.name), projSummary(p), '', `#/settings/p/${encodeURIComponent(p.id)}`)).join('') + addpSettingsRow());
+}
+
+function settingsModelLinks() {
+  return setGroup('账号与接手', settingsLink('models', '模型账号和额度', 'globe', 'Claude、ChatGPT 登录，API Key') +
+    settingsLink('swap', '模型用不了时换谁', 'refresh', '没额度、断线时先问你还是自动换'));
+}
+
+function settingsMemoryHome() {
+  return setGroup('', settingsLink('memory', '我的规矩', 'edit', '通用的和各项目的规矩、默认终点'));
+}
+
+/** iPhone / iPad 的浏览器（不在 App 里） */
+const setOnIPhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** 从主屏幕图标打开的（iPhone 只有这样才能收网页推送，iOS 16.4 起） */
+const setStandalone = () => navigator.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
+
+/** iPhone 网页版的通知：Safari 标签页里收不到推送，先引导添加到主屏幕；从主屏幕打开的才给“打开通知” */
+function settingsNotifyIPhone() {
+  if (!setStandalone())
+    return `<div class="card set-card" id="iphone-push-guide"><p class="small"><b>iPhone 要先把 Awen 添加到主屏幕，才能收通知</b></p>
+      <ol class="small iphone-steps"><li>用 <b>Safari</b> 打开这个网页（微信、Chrome 里打开的先换到 Safari）</li>
+      <li>点底部的“分享”按钮（方框加向上箭头）→ 往下找“添加到主屏幕”→ 添加</li>
+      <li>以后从桌面的 Awen 图标打开，回到这里点“打开通知”</li></ol>
+      <p class="hint muted small">需要 iOS 16.4 及以上。详细图文步骤：<a href="/ios?page=1" target="_blank" rel="noopener">iPhone 安装说明</a></p></div>`;
+  return `<div class="card set-card" id="iphone-push"><p class="small">从主屏幕打开的 Awen 能像 App 一样收通知：点“打开通知”，系统问的时候选“允许”。</p>
+      <div class="set-actions"><button class="small-btn" data-action="enable-push">打开通知</button>
+      <button class="small-btn ghost" data-action="test-push">发一条试试</button></div>
+      <p id="push-status" class="muted small"></p>
+      <p class="hint muted small">收不到？到 iPhone 的“设置 → 通知 → Awen”看看是不是被关了；专注模式下通知会被收起来。</p></div>`;
+}
 
 function settingsNotify(me, isAdmin) {
   const inApp = setInApp() || setInDesktop();
   const web = inApp
     ? ''
-    : `<h2>网页推送和 ntfy</h2><div class="card set-card">
-        <div class="set-actions"><button class="small-btn" data-action="enable-push">开启网页推送通知</button>
+    : setOnIPhone()
+      ? settingsNotifyIPhone()
+      : `<div class="card set-card">
+        <div class="set-actions"><button class="small-btn" data-action="enable-push">浏览器通知</button>
         <button class="small-btn ghost" data-action="test-push">发一条试试</button></div>
         <p id="push-status" class="muted small">国内安卓手机网页推送常因连不上 Google 而失败，建议用 ntfy App 接收通知，或者装 Awen 安卓 App。</p>
-        <form class="sg-field" id="ntfy-form"><label for="ntfy-topic">ntfy 主题</label><div class="set-row"><input id="ntfy-topic" placeholder="${isAdmin ? '不填用服务器默认主题' : '可选'}" value="${esc(me?.ntfyTopic ?? '')}" autocapitalize="off" />
+        </div>${setHeading('其他收通知的地方')}<div class="card set-card"><form class="sg-field" id="ntfy-form"><label for="ntfy-topic">用 ntfy App 收通知（ntfy 主题）</label><div class="set-row"><input id="ntfy-topic" placeholder="${isAdmin ? '不填用服务器默认主题' : '可选'}" value="${esc(me?.ntfyTopic ?? '')}" autocapitalize="off" />
         <button type="submit" class="small-btn ghost">保存</button></div></form></div>`;
-  return `${setInDesktop() ? '<div class="card set-card"><p class="small">桌面版：窗口不在前台时，有事等你处理会弹系统通知。</p><div class="set-actions"><button class="small-btn ghost" data-action="test-push">发一条试试</button></div><p id="push-status" class="muted small"></p></div>' : ''}
-    <div data-nslot="push"></div>${web}`;
+  return `${setHeading('这台设备', 'device')}${setInDesktop() ? '<div class="card set-card"><p class="small">桌面通知：窗口不在前台时，有事等你处理会弹系统通知。</p><div class="set-actions"><button class="small-btn ghost" data-action="test-push">发一条试试</button></div><p id="push-status" class="muted small"></p></div>' : ''}
+    ${web}<div data-nslot="push"></div>`;
 }
 
 function settingsVersion() {
@@ -141,26 +195,22 @@ function settingsVersion() {
   const stale = webStale();
   const main = r.version ? `网页版本 ${esc(r.version)}` : r.commit ? '网页版本：未知（这次部署还没有版本号）' : '网页版本：本地开发版';
   const meta = [r.commit ? `提交 <code>${esc(r.commit.slice(0, 7))}</code>` : '', r.deployedAt ? `${esc(fmtClock(r.deployedAt))} 部署` : ''].filter(Boolean).join(' · ');
-  return `<div data-nslot="alert"></div><div data-nslot="appver"></div>
+  return `${setHeading('更新', 'device')}<div data-nslot="alert"></div><div data-nslot="appver"></div><div data-local="update"></div>
     <h2>网页（刷新就会变${setInApp() ? '，App 不变' : ''}）</h2>
     <div class="list sg-list" id="errand-ver">${setRow(main, `${meta ? meta + ' · ' : ''}${stale ? '服务器上有新内容，刷新就能用上' : '网页内容更新只要刷新'}`,
-      stale ? '<button class="small-btn" data-action="web-reload">刷新</button>' : '<span class="ok-text">最新</span>')}</div>`;
+      stale ? '<button class="small-btn" data-action="web-reload">刷新</button>' : '<span class="ok-text">最新</span>')}</div>
+    ${window.rnSettingsRow?.() ?? ''}${setHeading('反馈问题')}${setGroup('', feedbackSettingsRow())}`;
 }
 
 function settingsMachine(id) {
   const x = setMachines().find((y) => y.id === id);
   if (!x) return '<p class="muted small sg-empty">没有这台电脑</p>';
-  const { m, tok, other } = x;
+  const { m, tok } = x;
   const mid = esc(id);
-  const tokenRow = tok
-    ? setRow('接入令牌', `专属令牌 · ${tok.online ? '在用' : tok.lastUsedAt ? `上次连接 ${timeAgo(tok.lastUsedAt)}` : '还没连上过'}`, `<button class="small-btn ghost" data-action="revoke-token" data-id="${esc(tok.id)}" data-name="${esc(x.name)}">吊销</button>`)
-    : other
-      ? setRow('接入令牌', other.legacy ? '现在用的是旧版共享令牌，建议换成这台专用的' : '没有专属令牌', '<button class="small-btn ghost" data-action="add-machine" data-mid="' + mid + '" data-name="' + esc(x.name) + '">换成专用令牌</button>')
-      : '';
-  const limits = setRow('资源', '由系统自动管理：不限工人和 Unity 个数；内存 / 磁盘快耗尽时新工人自动排队，并自动关空闲的 Unity、回收可清理的 worktree');
+  const more = `<div data-local="machine"></div>` + setRelated([['models/' + encodeURIComponent(id), '模型账号和额度'], ['security', '远程终端、接入令牌']]);
+  const heading = setHeading('状态', 'machine');
   if (!x.online || !m)
-    return `${setGroup('', setRow(`<span class="online-dot"></span>离线`, `${tok?.lastUsedAt ? `${timeAgo(tok.lastUsedAt)}连过。` : ''}连上以后这里会显示版本、内存、硬盘和 Claude 账号。`))}
-      ${setGroup('设置', limits + tokenRow)}`;
+    return heading + setGroup('', setRow('<span class="online-dot"></span>离线', `${tok?.lastUsedAt ? `${timeAgo(tok.lastUsedAt)}连过。` : ''}连上以后这里会显示版本、内存和硬盘。`)) + more;
   // Awen 电脑端：版本、更新
   const v = m.version;
   const u = m.update;
@@ -178,33 +228,52 @@ function settingsMachine(id) {
   const upRight = busy ? '<span class="ok-text">更新中</span>' : canUp ? `<button class="small-btn" data-action="update-agents" data-mids="${mid}">更新</button>` : '';
   const upLine = u ? `<div class="mver-up u-${esc(u.phase)}">${busy ? '<span class="spinner"></span>' : ic(u.phase === 'done' ? 'ok' : 'alert')}<span>${esc(u.text)}</span><time>${timeAgo(u.at)}</time></div>` : '';
   const memRow = m.mem
-    ? setRow('内存', `可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}${m.mem.level && m.mem.level !== 'ok' ? `（${MEM_LEVEL_TEXT[m.mem.level]}）` : ''}${m.resQueued ? ` · ${m.resQueued} 个工人排队等资源` : ''} · 资源由系统自动管理`)
-    : limits;
-  // 谁在吃内存：占用最多的程序、各工人占用（新版电脑端每分钟报）
+    ? setRow('内存', `可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}${m.mem.level && m.mem.level !== 'ok' ? `（${MEM_LEVEL_TEXT[m.mem.level]}）` : ''}${m.resQueued ? ` · ${m.resQueued} 个会话排队等资源` : ''} · 资源由系统自动管理，内存或硬盘紧张时新会话会排队，系统会关闭空闲的 Unity、回收可清理的工作副本`)
+    : setRow('内存', '资源由系统自动管理');
+  // 谁在吃内存：占用最多的程序、各会话占用（新版电脑端每分钟报）
   const memDetail = [
     m.mem?.top?.length ? `占内存最多：${m.mem.top.map((g) => `${esc(g.name)}${g.count > 1 ? `×${g.count}` : ''} ${fmtGB(g.bytes)}`).join('、')}` : '',
-    m.mem?.workers?.length ? `工人占用：${m.mem.workers.map((w) => `${esc(S.sessions.get(w.sessionId)?.title || w.label)} ${fmtGB(w.bytes)}`).join('、')}` : '',
+    m.mem?.workers?.length ? `各会话占用：${m.mem.workers.map((w) => `${esc(S.sessions.get(w.sessionId)?.title || w.label)} ${fmtGB(w.bytes)}`).join('、')}` : '',
     ...(m.disk?.notes ?? []).map(esc),
   ].filter(Boolean).map((x) => `<p class="hint">${x}</p>`).join('');
-  const diskRow = m.disk ? setActRow('硬盘', `${esc(m.disk.text)}${(m.disk.worktrees ?? []).length ? ` · 工作副本 ${esc(m.disk.worktrees.map((w) => `${w.projectId} ${w.count}/${w.limit}`).join('、'))}` : ''}`, m.disk.level !== 'ok' ? warnTxt('紧张') : '检查可清理的', 'wt-reclaim', `data-mid="${mid}"`) : '';
-  // 这台电脑的 Claude 账号
+  const ddRow = settingsLink('dd/' + encodeURIComponent(id), '硬盘和文件位置', 'drive', esc(m.disk?.text || '查看占用、清理或换个盘'));
+  const quota = setFlat() && (m.usage || m.claudeAccounts) ? setGroup('额度', setActRow('Claude 额度', esc(setQuotaText(m) || '点开看各账号的额度'), '', 'usage', `data-machine="${mid}"`)) : ''; // 手机：电脑页直接看额度
+  return `${heading}${quota}${setGroup('', `<div class="row sg-row" data-mver="${mid}"><div class="row-main"><div class="sg-title">Awen 电脑端版本</div><div class="sg-sub">${verParts.filter(Boolean).join(' · ')}</div>${upLine}</div>${upRight ? `<span class="sg-right">${upRight}</span>` : ''}</div>` + memRow + ddRow)}
+    ${memDetail}
+    ${more}`;
+}
+
+function settingsStorage(id) {
+  const m = S.machines.find(x => x.id === id);
+  const mid = esc(id);
+  if (!m?.online) return setGroup('', setRow('电脑离线', '连上以后可以查看硬盘和文件位置'));
+  // 新版电脑端：工作目录占用排行、收起、防爆盘策略（storage.js）
+  if (m.stow) return storagePage(id) + setHeading('文件位置', 'machine') + (m.datadir ? settingsDataDir(id) : '');
+  const diskRow = m.disk ? setActRow('硬盘空间', `${esc(m.disk.text)}${(m.disk.worktrees ?? []).length ? ` · 工作副本 ${esc(m.disk.worktrees.map((w) => `${w.projectId} ${w.count}/${w.limit}`).join('、'))}` : ''}`, m.disk.level !== 'ok' ? warnTxt('紧张') : '检查可清理的', 'wt-reclaim', `data-mid="${mid}"`) : '';
+  return setHeading('腾空间', 'machine') + (diskRow ? setGroup('', diskRow) : '') +
+    (m.datadir ? settingsDataDir(id) : setGroup('', setRow('文件放在哪个盘', '更新这台电脑的 Awen 电脑端后，可以在这里看占用、搬到别的盘')));
+}
+
+function settingsClaude(m, provider) {
+  const mid = esc(m.id);
   const acc = m.claudeAccounts;
   const profiles = (acc?.profiles ?? []).map((p) => {
     const cur = acc.active === p.id;
-    const status = [p.identity, CLAUDE_LOGIN_STATUS[p.auth] ?? '登录状态待确认'].filter(Boolean).join(' · ');
+    const pos = acc.rotation?.filter(id => id !== acc.active).indexOf(p.id);
+    const rotation = pos == null || cur ? '' : pos < 0 ? '不自动轮换' : '备用顺序 ' + (pos+1);
+    const limits = Object.entries(p.limitedModels || {}).filter(([,at]) => at > Date.now()).map(([model,at]) => mpResolve(model)+' 限额至 '+fmtClock(at));
+    const status = [rotation, ...limits, p.limitedUntil > Date.now() && '限额至 ' + fmtClock(p.limitedUntil), p.identity, CLAUDE_LOGIN_STATUS[p.auth] ?? '登录状态待确认'].filter(Boolean).join(' · ');
     return m.manageClaudeAccounts
-      ? setActRow(`${esc(p.label)}${cur ? ' <span class="tag git">在用</span>' : ''}`, esc(status), '管理', 'claude-profile', `data-machine="${mid}" data-profile="${esc(p.id)}" aria-label="管理 ${esc(p.label)}"`)
-      : setRow(`${esc(p.label)}${cur ? ' <span class="tag git">在用</span>' : ''}`, esc(status));
+      ? setActRow(`${esc(p.label)}${cur ? ' <span class="tag git">新会话默认</span>' : ''}`, esc(status), '管理', 'claude-profile', `data-machine="${mid}" data-profile="${esc(p.id)}" aria-label="管理 ${esc(p.label)}"`)
+      : setRow(`${esc(p.label)}${cur ? ' <span class="tag git">新会话默认</span>' : ''}`, esc(status));
   }).join('');
   const claude = m.manageClaudeAccounts || acc
-    ? setGroup('这台电脑上的 Claude 账号', (profiles || setRow('<span class="muted">正在读取 Claude 登录…</span>')) +
-        (m.manageClaudeAccounts ? setActRow(`<span class="sg-add">${ic('plus')}添加账号</span>`, '', '', 'claude-add', `data-machine="${mid}"`) : '') +
+    ? setGroup('', (profiles || setRow('<span class="muted">正在读取 Claude 登录…</span>')) +
+        (m.manageClaudeAccounts ? setActRow(`<span class="sg-add">${ic('plus')}添加账号</span>`, acc?.rotation ? '新账号默认不参与轮换，登录后可在管理里加入。' : '', '', 'claude-add', `data-machine="${mid}"`) : '') +
         setActRow('额度用了多少', '', '', 'usage', `data-machine="${mid}"`))
-    : setGroup('Claude', setActRow('额度用了多少', '', '', 'usage', `data-machine="${mid}"`));
-  return `${setGroup('', `<div class="row sg-row" data-mver="${mid}"><div class="row-main"><div class="sg-title">Awen 电脑端</div><div class="sg-sub">${verParts.filter(Boolean).join(' · ')}</div>${upLine}</div>${upRight ? `<span class="sg-right">${upRight}</span>` : ''}</div>` + memRow + diskRow)}
-    ${memDetail}
-    ${claude}
-    ${setGroup('高级', (m.mem ? limits : '') + tokenRow)}`;
+    : setGroup('', setActRow('额度用了多少', '', '', 'usage', `data-machine="${mid}"`));
+  const detail = provider ? `<div class="sg-detail">${esc(provider.note || (provider.ready ? '已登录' : '未登录'))}${cnLists(provider)}</div>` : '';
+  return setHeading('Claude 账号', 'machine') + claude + detail + '<div data-local="key"></div>';
 }
 
 function settingsAdd(st) {
@@ -218,9 +287,9 @@ function settingsAdd(st) {
         <button class="small-btn ghost" data-action="dismiss-new">我已保存</button></div></div>`;
   const a = st.adding ?? {};
   // 新方式（装 Awen 桌面 App + 配对）的几块由 pairing.js 填进 #pair-box；手抄令牌的老方式收进“高级”
-  const legacy = !!a.machineId;
+  const legacy = !!a.machineId || route().id === 'token';
   return `<div id="pair-box" class="pair-box"></div>
-    <details class="card set-card pair-legacy"${legacy ? ' open' : ''}><summary>高级：手动生成接入令牌（命令行 / git 方式的电脑）</summary>
+    <details class="card set-card pair-legacy"${legacy ? ' open' : ''}><summary>手动生成接入令牌（高级）</summary>
     <form class="sg-form" id="add-machine-form">
       <label class="sg-field">电脑 ID<input id="m-id" placeholder="例如 office-laptop" value="${esc(a.machineId ?? '')}" autocapitalize="off" required /></label>
       <label class="sg-field">显示名称<input id="m-name" placeholder="例如 公司笔记本" value="${esc(a.machineName ?? '')}" /></label>
@@ -229,11 +298,11 @@ function settingsAdd(st) {
       <button type="button" class="small-btn ghost" data-action="back">取消</button></div></form></details>`;
 }
 
-function settingsAi() {
+function settingsAi(sub) {
   const sup = S.supervisor;
   if (!sup) return (S.machines.length
-    ? '<p class="muted small sg-empty">还没有能跑秘书的电脑（电脑端要更新到新版）。</p>'
-    : '<p class="muted small sg-empty">还没有接入电脑：秘书在你自己的电脑上运行。<a class="link" href="#/settings/add">去添加电脑</a></p>');
+    ? '<p class="muted small sg-empty">还没有能跑 Awen 的电脑（电脑端要更新到新版）。</p>'
+    : '<p class="muted small sg-empty">还没有接入电脑：Awen 在你自己的电脑上运行。<a class="link" href="#/settings/add">去添加电脑</a></p>');
   const opts = [
     `<option value=""${sup.settings?.machineId ? '' : ' selected'}>自动（第一台在线的电脑）</option>`,
     ...sup.machines.map((id) => {
@@ -242,50 +311,65 @@ function settingsAi() {
     }),
   ].join('');
   const sel = (id, label, html, note = '') => `<label class="sg-field">${label}<select id="${id}">${html}</select>${note ? `<small>${note}</small>` : ''}</label>`;
-  // 选模型：全产品共用的选型号面板（modelpick.js），显示友好名
-  const pickF = (action, label, val, note, dot = val) => `<div class="sg-field">${label}<button type="button" class="mp-field" data-action="${action}">${mpDot(dot)}<span class="mp-field-t">${esc(val)}</span>${ic('right')}</button>${note ? `<small>${note}</small>` : ''}</div>`;
-  // 思考强度：型号能调才显示（modelpick.js）
-  const effF = (action, label, model, eff) =>
-    mpEfforts(model).length ? `<div class="sg-field">${label}<button type="button" class="mp-field" data-action="${action}">${ic('gauge')}<span class="mp-field-t">${esc(eff ? `${mpEffLabel(eff)} · ${MP_EFF[eff][1]}` : '默认（跟随电脑上的设置）')}</span>${ic('right')}</button></div>` : '';
-  return `<div class="card set-card sg-form">
-      ${pickF('sup-model', '秘书用的模型', supModelName(sup.settings?.model), '秘书只在你发消息时跑', sup.settings?.model || SEC_DEFAULT_MODEL)}
-      ${effF('sup-effort-pick', '秘书的思考强度', sup.settings?.model || SEC_DEFAULT_MODEL, sup.settings?.effort)}
-      ${pickF('lead-model-pick', '负责 AI 默认模型', lmDefaultLabel(), '每件事项由一个负责 AI 盯着；新事项和秘书开的事项默认用它，事项里随时能换（Claude、OpenAI 都能选）', sup.settings?.models?.lead || LEAD_DEFAULT_MODEL)}
-      ${effF('lead-effort-pick', '负责 AI 的思考强度', sup.settings?.models?.lead || LEAD_DEFAULT_MODEL, sup.settings?.leadEffort)}
-      ${lmFallbackField(sel)}
-      ${sel('ship-ask-set', '合并和部署', `<option value="ask"${sup.settings?.shipAsk ? ' selected' : ''}>先问我</option><option value="auto"${sup.settings?.shipAsk ? '' : ' selected'}>做完直接上</option>`, '先问我：改好后先给你看，你点“同意”才合并、推送、部署。做完直接上：测试通过就自动合并上线，冲突、要强推这类情况仍会停下问你')}
-      ${sel('sup-machine', '秘书在哪台电脑上跑', opts, `用那台电脑的 Claude 额度。${sup.online ? `现在在 ${esc(supMachineName())} 上。` : '现在不在线。'}负责 AI 优先也在这台跑，它不在线时换别的能跑的电脑。`)}
+  if (sub === 'swap') return swSettings(sup, sel);
+  if (sub !== 'work') {
+    const role = (key, action, label, note, value) =>
+      `<div class="row sg-row lm-role"><div class="row-main"><div class="sg-title">${label}</div><div class="sg-sub">${note}</div></div>
+       <button type="button" class="mp-field" data-action="${action}" data-role="${key}" aria-label="${label}默认模型，${esc(value)}">${mpDot(value)}<code class="mp-field-t">${esc(value).replace(/^默认 · (.+)$/, '默认 · <span>$1</span>')}</code>${ic('right')}</button></div>`;
+    return setHeading('角色默认模型') + setGroup('',
+      role('secretary', 'sup-model', 'Awen', '和你聊天' + awenChatSaidHtml(), supModelName(sup.settings?.model)) + awenJobsHtml() +
+      role('lead', 'lead-model-pick', '事项执行会话与旧版负责 AI', '<a class="link" href="#/settings/impact">查看影响 ›</a>', lmDefaultLabel()) +
+      role('light', 'light-model-pick', '整理记忆', '笔记和偏好', mpLabel(sup.settings?.models?.light || '', sup.lightDefault || 'haiku')));
+  }
+  return `${setHeading('旧版负责 AI 的确认方式')}<div class="card set-card sg-form">
+      ${sel('ship-ask-set', '合并、上线前要不要先问我', `<option value="ask"${sup.settings?.shipAsk ? ' selected' : ''}>先问我</option><option value="auto"${sup.settings?.shipAsk ? '' : ' selected'}>做完直接上</option>`, '先问我：改好后先给你看，你点“同意”才合并、推送、部署。做完直接上：测试通过就自动合并上线，冲突、要强推这类情况仍会停下问你')}
     </div>
-    <div class="list sg-list">${setRow('负责 AI 可以自己回答工人的技术问题', '它回答的内容会记在事项聊天里', setSwitch('id="lead-answers"', sup.settings?.leadAnswersWorkers !== false, '负责 AI 可以自己回答工人的技术问题'))}</div>
-    <div class="card set-card sg-form">
-      ${sel('sup-review-set', '多久复盘一次、给改进建议', REVIEW_EVERY.map(([v, name]) => `<option value="${v}"${(sup.settings?.reviewEveryDays ?? REVIEW_DEFAULT_DAYS) === v ? ' selected' : ''}>${esc(name)}</option>`).join(''), '读最近的摩擦记录，在秘书聊天里发改进提案（数据不够不发）。在秘书聊天里说“现在复盘”也一样。')}
-      <div class="set-actions"><button class="small-btn ghost" id="sup-review-now">现在复盘一次</button></div>
+    ${setHeading('改进建议')}<div class="card set-card sg-form">
+      ${sel('sup-review-set', '多久给我一次改进建议', REVIEW_EVERY.map(([v, name]) => `<option value="${v}"${(sup.settings?.reviewEveryDays ?? REVIEW_DEFAULT_DAYS) === v ? ' selected' : ''}>${esc(name)}</option>`).join(''), '读最近的摩擦记录，在 Awen 聊天里发改进提案（数据不够不发）。在 Awen 聊天里说“现在复盘”也一样。')}
+      <div class="set-actions"><button class="small-btn ghost" id="sup-review-now">现在就给一次建议</button></div>
     </div>
-    <p class="hint">秘书用所在电脑上的 Claude 登录；它不能读写文件、不能运行命令，只能查事项和工人、开事项、在事项之间传话。</p>`;
+    ${setHeading('在哪运行')}<div class="card set-card sg-form">
+      ${sel('sup-machine', 'Awen 在哪台电脑上跑', opts, `优先用那台电脑上已接入的模型。${sup.online ? `现在在 ${esc(supMachineName())} 上。` : '现在不在线。'}新事项在所选项目的电脑上执行。`)}
+    </div><p class="hint">Awen 按设置使用所在电脑上的模型。它不能读写文件、不能运行命令，只能查事项和会话、开事项、在事项之间传话。</p>`;
+}
+
+function settingsEfforts() {
+  const st = S.supervisor?.settings;
+  if (!st) return '';
+  const effort = (action, label, model, eff) => mpEfforts(model).length
+    ? setActRow(label, '', esc(eff ? `${mpEffLabel(eff)} · ${MP_EFF[eff][1]}` : '默认（跟随电脑上的设置）'), action) : '';
+  const rows = effort('sup-effort-pick', 'Awen 的思考强度', st.model || SEC_DEFAULT_MODEL, st.effort) +
+    effort('lead-effort-pick', '事项的默认思考强度', st.models?.lead || LEAD_DEFAULT_MODEL, st.leadEffort);
+  return rows ? setHeading('思考强度') + setGroup('', rows) : '';
 }
 
 function settingsProject(pid) {
   const p = S.projects.find((x) => x.id === pid && !x.chat);
   if (!p) return '<p class="muted small sg-empty">没有这个项目（电脑离线时项目列表可能还没加载）。</p>';
   const iso = p.isolation ?? (p.isGit ? 'worktree' : 'shared');
-  return `<form class="card set-card sg-form" id="proj-form" data-project="${esc(p.id)}">
-      <label class="sg-field">这个项目是做什么的<textarea name="desc" rows="3" maxlength="400" placeholder="例如：Unity 手游，管战斗和关卡（秘书按它挑项目）">${esc(p.desc ?? '')}</textarea>
+  const canRemove = machineOf(pid)?.manageProjects;
+  return `${setHeading('项目设置', 'project')}<form class="card set-card sg-form" id="proj-form" data-project="${esc(p.id)}">
+      <label class="sg-field">这个项目是做什么的<textarea name="desc" rows="3" maxlength="400" placeholder="例如：Unity 手游，管战斗和关卡（Awen 按它挑项目）">${esc(p.desc ?? '')}</textarea>
         ${p.autoDesc && p.desc !== p.autoDesc ? `<small>自动生成的：${esc(p.autoDesc)}（清空保存就用它）</small>` : ''}</label>
       ${p.isGit
-        ? `<label class="sg-field">几个工人同时干活时<select name="isolation"><option value="worktree"${iso === 'worktree' ? ' selected' : ''}>各干各的，互不影响（推荐）</option><option value="shared"${iso === 'shared' ? ' selected' : ''}>排队一个一个来（Unity 这类大项目）</option></select>
-            <small>各干各的：每个工人一份独立的代码副本（git worktree）。排队：都在项目目录里干活，同一时间只跑一个。</small></label>
-          <label class="sg-field">工人要用、但不在代码库里的文件<input name="copy" value="${esc((p.copyIgnored ?? []).join(', '))}" placeholder="例如 .env*, .claude/settings.local.json" autocapitalize="off" spellcheck="false" ${iso === 'worktree' ? '' : 'disabled'} />
-            <small>比如密钥文件 .env，用逗号隔开，最后一段可以带 *。各干各的时，会复制进每个工人的副本。</small></label>`
-        : '<p class="muted small">不是 git 项目：工人只能排队一个一个来。</p>'}
+        ? `<label class="sg-field">几个会话同时改这个项目时<select name="isolation"><option value="worktree"${iso === 'worktree' ? ' selected' : ''}>各干各的，互不影响（推荐）</option><option value="shared"${iso === 'shared' ? ' selected' : ''}>排队一个一个来（Unity 这类大项目）</option></select>
+            <small>各干各的：每个会话一份独立的代码副本（git worktree）。排队：都在项目目录里干活，同一时间只跑一个。</small></label>
+          <label class="sg-field">会话要用、但不在代码库里的文件<input name="copy" value="${esc((p.copyIgnored ?? []).join(', '))}" placeholder="例如 .env*, .claude/settings.local.json" autocapitalize="off" spellcheck="false" ${iso === 'worktree' ? '' : 'disabled'} />
+            <small>比如密钥文件 .env，用逗号隔开，最后一段可以带 *。各干各的时，会复制进每个会话的副本。</small></label>`
+        : p.multiRepo
+          ? '<p class="muted small">项目目录下有多个 git 子仓库：各会话各干各的，要改哪个子仓库就给它开自己的 worktree。</p>'
+          : '<p class="muted small">不是 git 项目：会话只能排队一个一个来。</p>'}
       <p class="muted small">${esc(p.path)}</p>
-      <button type="submit" class="sg-save">保存</button></form>`;
+      <button type="submit" class="sg-save">保存</button></form>
+      ${setGroup('', setActRow('<span class="sg-danger">从列表移除这个项目</span>', canRemove ? '不会删除电脑上的文件，会话历史保留' : '电脑不在线或程序是旧版本', '', 'settings-remove', `data-project="${esc(pid)}"${canRemove ? '' : ' disabled'}`))}
+      ${setRelated([['rules/' + encodeURIComponent(pid), '这个项目学到的规矩']])}`;
 }
 
 function settingsAccount(me) {
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const tzBtn = me && browserTz && me.timezone !== browserTz ? `<button class="small-btn ghost" data-action="set-tz" data-tz="${esc(browserTz)}">改成 ${esc(browserTz)}</button>` : '';
   const open = !!S.settings?.pwOpen;
-  return `${setGroup('', [
+  return `${setHeading('我的账号')}${setGroup('', [
       setRow('用户名', '', esc(me?.username ?? '')),
       setRow('时区', tzBtn ? `这台设备是 ${esc(browserTz)}` : '', `${esc(me?.timezone ?? '')}${tzBtn}`),
       setActRow('改密码', '改完后其他设备上的登录会失效', '', 'pw-toggle'),
@@ -301,18 +385,21 @@ function settingsSecurity(st, me, isAdmin) {
   const ts = S.termSettings;
   loadTermSettings();
   const term = ts
-    ? setRow('允许在手机上开电脑终端', '能做的事和坐在那台电脑前一样，账号密码要像 SSH 密钥一样保管。关掉后，开着的终端会立即结束', setSwitch('data-term-switch', ts.enabled, '允许开终端')) +
-      S.machines.map((m) => setRow(esc(m.name) + (m.online ? '' : ' <span class="muted small">离线</span>'), '', setSwitch(`data-term-mswitch="${esc(m.id)}"${ts.enabled ? '' : ' disabled'}`, !ts.machinesOff.includes(m.id), `${m.name} 可以开终端`))).join('')
-    : setRow('<span class="muted">加载中…</span>');
+    ? setGroup('', setRow('允许远程开电脑终端', '能做的事和坐在那台电脑前一样，账号密码要像 SSH 密钥一样保管。关掉后，开着的终端会立即结束', setSwitch('data-term-switch', ts.enabled, '允许开终端'))) +
+      (S.machines.length ? setHeading('每台电脑的终端开关', 'machine') + setGroup('', S.machines.map((m) => setRow(esc(m.name) + (m.online ? '' : ' <span class="muted small">离线</span>'), '', setSwitch(`data-term-mswitch="${esc(m.id)}"${ts.enabled ? '' : ' disabled'}`, !ts.machinesOff.includes(m.id), `${m.name} 可以开终端`))).join('')) : '')
+    : setGroup('', setRow('<span class="muted">加载中…</span>'));
   const legacy = me?.legacyToken;
   const tokens = (st.tokens ?? []).map((t) => setRow(`<span class="online-dot${t.online ? ' on' : ''}"></span>${esc(t.machineName)}`, `${esc(t.machineId)} · ${t.online ? '在线' : t.lastUsedAt ? `上次连接 ${timeAgo(t.lastUsedAt)}` : '还没连上过'}`,
     `<button class="small-btn ghost" data-action="revoke-token" data-id="${esc(t.id)}" data-name="${esc(t.machineName)}">吊销</button>`)).join('');
-  return `${setGroup('终端', term)}
+  const others = setMachines().filter(x => !x.tok && x.other).map(x =>
+    setRow(esc(x.name), x.other.legacy ? '现在用的是旧版共享令牌' : '没有专属令牌',
+      `<button class="small-btn ghost" data-action="add-machine" data-mid="${esc(x.id)}" data-name="${esc(x.name)}">换成专用令牌</button>`)).join('');
+  return `${setHeading('远程终端')}${term}
     <p class="hint">也可以在那台电脑的 agent/config.json 里写 "terminal": false 彻底关掉。</p>
-    ${setGroup('接入令牌', (tokens || setRow('<span class="muted">还没有专属令牌</span>')) +
+    ${setHeading('电脑的接入令牌', 'machine')}${setGroup('', others + (tokens || setRow('<span class="muted">还没有专属令牌</span>')) +
       (legacy ? setRow('旧版共享令牌', legacy.enabled ? '还在用（.env 的 RELAY_AGENT_TOKEN，任何电脑 ID 都能用它接入）。每台电脑换成专用令牌后，建议停掉' : '已停用',
         `<button class="small-btn ghost" data-action="legacy-token" data-enabled="${legacy.enabled ? '' : '1'}">${legacy.enabled ? '停用' : '重新启用'}</button>`) : '') +
-      setRow(`<span class="sg-add">${ic('plus')}给一台电脑生成令牌</span>`, '', '', '#/settings/add'))}`;
+      setRow(`<span class="sg-add">${ic('plus')}给一台电脑生成令牌</span>`, '', '', '#/settings/add/token'))}`;
 }
 
 function settingsMembers(st) {
@@ -325,7 +412,7 @@ function settingsMembers(st) {
         <pre class="cfg">${esc(st.invite.url)}</pre>
         <div class="set-actions"><button class="small-btn" data-action="copy-invite">复制链接</button></div></div>`
     : '';
-  return `<div id="apply-admin"></div>${setGroup('成员', rows || setRow('<span class="muted">加载中…</span>'))}
+  return `${setHeading('申请', 'admin')}<div id="apply-admin"></div>${setHeading('成员', 'admin')}${setGroup('', rows || setRow('<span class="muted">加载中…</span>'))}
     <div class="set-actions sg-acts"><button class="small-btn ghost" data-action="invite">${ic('plus')}邀请成员</button></div>${inv}
     <p class="hint">停用后，这个账号立即退出登录，它的电脑全部断开。你看不到其他成员的会话。</p>`;
 }
@@ -341,51 +428,78 @@ function renderSettings() {
   const key = `${sub}/${r.id ?? ''}`;
   // 有输入框的子页：数据更新时不重画（会冲掉正在输入的字），只有换页才画
   const page = $('#settings-page');
-  if (page && page.dataset.key === key && (sub === 'p' || sub === 'account' || sub === 'rules' || sub === 'routing' || sub === 'models' || sub === 'feedback' || (sub === 'add' && !st.newMachine && page.dataset.nm !== '1'))) return;
+  const same = page?.dataset.key === key;
+  if (same && ((sub === 'p' && $('#proj-form')) || (!sub && $('#sg-search')?.value) || ['rules', 'feedback'].includes(sub) ||
+      (sub === 'dd' && $('#dd-root') && (storageMachineChanged(r.id), true)) || (sub === 'add' && !st.newMachine && page.dataset.nm !== '1'))) return;
+  // 账号面板单独刷新，保留正在输入的 Key。更新终端开关时也不要清空密码框。
+  if (same && sub === 'peer') return peerRefresh();
+  if (same && sub === 'models') {
+    const name = setMachines().find(x => x.id === r.id)?.name;
+    if (!name || page.dataset.machineName === name) return cnPaint();
+  }
+  const password = same && st.pwOpen && $('#pw-form');
+  const active = document.activeElement;
+  const topic = same && $('#ntfy-topic');
   const prevScroll = page && page.dataset.key === key ? page.scrollTop : restoreScroll();
   let title = SETTINGS_TITLE[sub] ?? '设置';
   let small = '';
   let body;
-  if (sub === 'notify') body = settingsNotify(me, isAdmin);
+  if (sub === 'model' || sub === 'ai' || sub === 'routing') {
+    body = settingsAi(sub) + setGroup('', setRow('跨账号协作', '授权成员自动使用指定模型，查看进度或撤销授权', '', '#/settings/peer')) + settingsRouting(!same);
+    if (sub === 'ai') body += setRelated([['work', 'AI 怎么干活'], ['swap', '模型用不了时换谁']]);
+  }
+  else if (sub === 'peer') body = peerSettings();
+  else if (sub === 'impact') body = lmImpact();
+  else if (sub === 'mem') body = settingsMemoryHome();
+  else if (sub === 'pcs') body = settingsComputers();
+  else if (sub === 'projects') body = settingsProjects();
+  else if (sub === 'notify') body = settingsNotify(me, isAdmin);
   else if (sub === 'version') body = settingsVersion();
   else if (sub === 'm') {
     const x = setMachines().find((y) => y.id === r.id);
     title = x?.name ?? '电脑';
-    small = x ? (x.online ? '在线' : '离线') : '';
     body = settingsMachine(r.id);
+  } else if (sub === 'dd') {
+    const x = setMachines().find((y) => y.id === r.id);
+    small = x?.name ?? '';
+    body = settingsStorage(r.id);
   } else if (sub === 'add') body = settingsAdd(st);
-  else if (sub === 'ai') body = settingsAi();
+  else if (sub === 'work' || sub === 'swap') body = settingsAi(sub);
   else if (sub === 'p') {
     const p = S.projects.find((x) => x.id === r.id);
     title = p?.name ?? '项目';
     small = p ? (S.machines.find((m) => m.id === p.machineId)?.name ?? '') : '';
     body = settingsProject(r.id);
-  } else if (sub === 'account') body = settingsAccount(me);
-  else if (sub === 'security') body = settingsSecurity(st, me, isAdmin);
-  else if (sub === 'rules') body = settingsRules();
-  else if (sub === 'routing') body = settingsRouting();
-  else if (sub === 'models') body = settingsModels();
+  } else if (setFlat() && sub === 'account') { title = '我的账号'; body = settingsAccount(me); } // 手机上账号和安全分开（setmobile.js）
+  else if (setFlat() && sub === 'security') { title = '远程终端和接入令牌'; body = settingsSecurity(st, me, isAdmin); }
+  else if (sub === 'account' || sub === 'security') body = settingsAccount(me) + settingsSecurity(st, me, isAdmin);
+  else if (sub === 'rules') body = settingsRules(r.id);
+  else if (sub === 'models') {
+    if (r.id) title = setMachines().find(x => x.id === r.id)?.name ?? '电脑';
+    body = settingsModels();
+  }
   else if (sub === 'feedback') body = settingsFeedback();
+  else if (sub === 'notes') body = window.rnSettingsPage?.() ?? '';
+  else if (sub === 'wakes') body = window.wkSettingsPage?.() ?? ''; // wakes.js
   else if (sub === 'members') body = isAdmin ? settingsMembers(st) : '<p class="muted small sg-empty">只有管理员能看</p>';
   else {
-    small = me ? `${me.username}${isAdmin ? ' · 管理员' : ''}` : '';
-    body = settingsMain(st, me, isAdmin);
+    small = me && !setFlat() ? `${me.username}${isAdmin ? ' · 管理员' : ''}` : '';
+    body = setFlat() ? settingsMobileHome(st, me) : settingsMain(st); // 手机：按常见 App 的分法归类（setmobile.js）
   }
-  view.innerHTML = `
-    <header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>
-      <div class="title">${esc(title)}${small ? `<small>${esc(small)}</small>` : ''}</div></header>
-    <main class="page home settings sg-page${sub ? '' : ' sg-main'}" id="settings-page" data-key="${esc(key)}" data-nm="${st.newMachine ? '1' : ''}">
+  view.innerHTML = settingsFrame(sub, title, `
+    <main class="page home settings sg-page${sub ? '' : ' sg-main'}" id="settings-page" data-key="${esc(key)}" data-machine-name="${esc(title)}" data-nm="${st.newMachine ? '1' : ''}">
       ${st.error ? `<p class="err-text small">${esc(st.error)}</p>` : ''}
       ${body}
-    </main>`;
+    </main>`, small);
+  if (sub === 'peer') peerRefresh();
+  if (password && $('#pw-form')) $('#pw-form').replaceWith(password);
+  if (topic && $('#ntfy-topic')) $('#ntfy-topic').replaceWith(topic);
+  if (active && (active === topic || password?.contains?.(active))) active.focus({ preventScroll: true });
+  fillLocalSettings();
+  bindSwitchSettings();
   $('.page').scrollTop = prevScroll;
   bindSupSettings();
   window.dispatchEvent(new Event('errand-settings')); // native.js 填 App 推送、App 更新这些占位
-  if (!sub && S.supervisor && !S.prefs?.info && !S.prefs?.loadingForSettings) {
-    // 首页“记忆”一行要显示待确认几条：顺手加载一次
-    S.prefs.loadingForSettings = true;
-    loadPrefs().finally(() => route().name === 'settings' && !route().sub && renderSettings());
-  }
   bindSettingsForms();
 }
 
@@ -462,7 +576,7 @@ function bindSettingsForms() {
 function settingsMachineChanged(mid) {
   const r = route();
   if (r.name !== 'settings') return;
-  if (!r.sub || (r.sub === 'm' && r.id === mid) || r.sub === 'security') renderSettings();
+  if (!r.sub || ['pcs', 'models', 'security', 'account', 'projects'].includes(r.sub) || (['m', 'dd'].includes(r.sub) && r.id === mid)) renderSettings();
 }
 
 // 设置页里的开关和动作（在 app.js 的点击处理之前处理，不冒泡给它）
@@ -482,7 +596,12 @@ document.addEventListener('change', async (e) => {
 });
 
 const SETTINGS_UI_ACTIONS = {
-  'logout-ask': () => setConfirm('退出登录？', '退出', '退出后这台手机收不到通知，下次要重新输入密码。', () => logout()),
+  'local-settings': async el => {
+    try { await window.errandDesktop.openSettings(el.dataset.section); }
+    catch { toast('无法打开本机设置，请从 Awen 托盘菜单打开', 'err'); }
+  },
+  'settings-remove': el => removeProject(el.dataset.project),
+  'logout-ask': () => setConfirm('退出登录？', '退出', '退出后这台手机收不到通知，下次要重新输入密码。', () => logout(true)),
   'pw-toggle': () => {
     S.settings.pwOpen = !S.settings.pwOpen;
     const f = $('#pw-form');
@@ -493,3 +612,44 @@ const SETTINGS_UI_ACTIONS = {
   },
   'web-reload': () => reloadKeepingPlace(),
 };
+
+// 只给支持本机设置的新外壳显示入口。切换账号、打开另一台电脑时不把本机操作挂到远程电脑上。
+async function fillLocalSettings() {
+  const slot = $('[data-local]');
+  const desktop = window.errandDesktop;
+  if (!slot || !desktop?.isDesktopApp || !desktop.settingsInfo || !desktop.openSettings) return;
+  const r = route();
+  const link = (section, title, note = '', value = '') => setActRow(title, note, value, 'local-settings', `data-section="${section}"`);
+  try {
+    const info = await desktop.settingsInfo(S.me?.username);
+    if (!slot.isConnected || !info) return;
+    const kind = slot.dataset.local;
+    if (kind === 'update') {
+      slot.innerHTML = setGroup('', link('update', '桌面 App 更新', '检查并安装更新', esc(info.version)));
+      return;
+    }
+    if (kind === 'unpaired') {
+      if (!info.mode || info.mode === 'view') slot.innerHTML = setGroup('', link('home', '这台电脑干不干活', '打开本机设置'));
+      return;
+    }
+    if (!info.machineId || info.machineId !== r.id) { slot.replaceChildren(); return; }
+    if (kind === 'key') {
+      slot.innerHTML = setGroup('', link('key', 'Claude API Key', '在本机窗口添加，按量付费'));
+      return;
+    }
+    const auto = desktop.setAutostart ? setRow('开机自动启动', '登录后在后台待命，不弹窗口',
+      setSwitch('data-local-auto', info.autostart, '开机自动启动')) : '';
+    slot.innerHTML = setHeading('只能在这台电脑上改', 'machine') + setGroup('', auto +
+      link('env', 'Claude Code 和 Git 装好没') + link('logs', '打开日志文件夹') +
+      link('home', '这台电脑干不干活', '打开本机设置', info.mode === 'view' ? '只看网页' : '用来干活') +
+      (info.mode === 'agent' ? link('unpair', '<span class="sg-danger">解除配对（Awen 不再用这台电脑）</span>', '在本机窗口确认') : ''));
+    const toggle = slot.querySelector('[data-local-auto]');
+    if (toggle) toggle.onchange = async () => {
+      toggle.disabled = true;
+      try { toggle.checked = await desktop.setAutostart(toggle.checked); }
+      catch { toggle.checked = !toggle.checked; toast('开机自动启动设置失败', 'err'); }
+      finally { toggle.disabled = false; }
+    };
+  } catch { /* 外壳不支持时沿用托盘里的本机设置。 */ }
+}
+window.addEventListener('focus', fillLocalSettings);

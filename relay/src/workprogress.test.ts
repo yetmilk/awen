@@ -61,7 +61,7 @@ const F = ctx.AwenLeadFeed;
 
 test('leadfeed：系统提示分轻重', () => {
   assert.equal(F.sysTone('工人都停了，负责 AI 已经 5 分钟没有接着做。已催负责 AI 处理（第 1 次）'), 'warn');
-  assert.equal(F.sysTone('秘书这一轮出错了：xx'), 'warn');
+  assert.equal(F.sysTone('Awen 这一轮出错了：xx'), 'warn');
   assert.equal(F.sysTone('立即发送没送进去（x），消息放回了排队'), 'warn');
   assert.equal(F.sysTone('工人「接入模型入口交互稿」这一轮没说清楚就停了'), '');
   assert.equal(F.sysTone('反馈已发出，编号 12'), '');

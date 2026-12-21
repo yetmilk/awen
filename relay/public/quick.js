@@ -1,59 +1,136 @@
 'use strict';
 
-// ============ 快速查询卡片（秘书的 quick_query，见 relay/src/quickquery.ts） ============
-// 秘书聊天里的 sup_msg 带 quick { id, state, q }：
-// - running：“我先只读查一下”，带转圈和【改成开事项】；同一个查询后面有了结果（另一条 sup_msg），这张卡就改成“查完了，结果在下面”，按钮收起；
-// - done / needs_task / timeout / failed：结果那一条，开头加一行“只读查询”标签。
-// app.js 的 supMsgHtml 调 window.awenQuick.head(ev) 拿标签，调 settle(ev) 在结果到了以后收起之前那张卡。
+// ============ 快速查询（秘书的 quick_query，见 relay/src/quickquery.ts） ============
+// 秘书聊天里“正在查”的那条（sup_msg，quick.state = running，没有正文）：接在 Awen 这一轮的话下面，只显示一行状态
+// “在「电脑」上查 · 0:32”（转圈、计时）；查完（同一个查询后面有了结果：看不见的 quick_back，或兜底发的模板那条）变成“查过了 · 2 分 10 秒”。
+// 点开：一步步查了什么（读了哪些文件、跑了哪些命令，从查询会话里取）、查的什么、【停下，改成事项】（还在查时）。
+// 结果交给 Awen（relay/src/quickback.ts），她消化后自己说，就是一条普通的 Awen 消息，不加标签。
+// app.js 的 supMsgHtml 调 head(ev, list) 拿状态行，hideBody / hideOptions 让 running 那条不显示正文和按钮行，settle(ev) 在结果到了以后更新状态行
+// （renderSupEvent 收到 quick_back 也调 settle）。
 
 (() => {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const LABEL = {
-    running: '正在只读查询',
-    done: '只读查询 · 查到了',
-    needs_task: '只读查询 · 要改东西，停下了',
-    timeout: '只读查询 · 超时停下了',
-    failed: '只读查询 · 没查成',
-  };
+  const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-  /** 同一个查询后面有没有结果了（按秘书聊天里已有的消息看） */
-  function finished(list, id, seq) {
-    return (list ?? []).some((e) => e.seq > seq && e.kind === 'sup_msg' && e.quick?.id === id && e.quick.state !== 'running');
+  /** 同一个查询后面的结果那条（按秘书聊天里已有的消息看） */
+  function resultOf(list, id, seq) {
+    return (list ?? []).find((e) => e.seq > seq && ((e.kind === 'quick_back' && e.id === id) || (e.kind === 'sup_msg' && e.quick?.id === id && e.quick.state !== 'running')));
+  }
+  const finished = (list, id, seq) => !!resultOf(list, id, seq);
+
+  /** 用了多久：“48 秒” / “2 分 10 秒” */
+  function took(ms) {
+    const s = Math.max(1, Math.round(ms / 1000));
+    return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : '钟'}`;
+  }
+  /** 计时：“0:32” */
+  function clock(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
-  /** 卡片开头的标签（running 且还没结果时带转圈） */
+  /** running 的那条：没有正文（Awen 这一轮自己说话） */
+  const running = (ev) => !!ev.quick && ev.quick.state === 'running';
+
+  // 状态行不带查询原文（那是 Awen 写给查询的话，不是给你看的；点开“查的什么”能看）
+  function lineText(q, ev, end) {
+    if (end) return `查过了 · ${took(end.ts - ev.ts)}`;
+    return `${q.where ? `在「${esc(q.where)}」上查资料` : '在查资料'} · <span class="qline-clock">${clock(Date.now() - ev.ts)}</span>`;
+  }
+
+  /** 状态行（只给 running 那条；结果那条是 Awen 的普通消息，不加标签） */
   function head(ev, list) {
     const q = ev.quick;
-    if (!q) return '';
-    const done = q.state === 'running' && finished(list, q.id, ev.seq);
-    const label = done ? '只读查询 · 查完了，结果在下面' : LABEL[q.state] ?? '只读查询';
-    const spin = q.state === 'running' && !done ? '<span class="spinner" aria-hidden="true"></span>' : '';
-    return `<div class="quick-head q-${esc(done ? 'over' : q.state)}" data-quick-head="${esc(q.id)}" data-quick-seq="${ev.seq}">${spin}<span>${esc(label)}</span></div>`;
+    if (!running(ev)) return '';
+    const end = resultOf(list, q.id, ev.seq);
+    const old = !end && Date.now() - ev.ts > 30 * 60_000; // 很久以前的、结果没在已加载的消息里：不再转圈
+    const spin = !end && !old ? '<span class="spinner" aria-hidden="true"></span>' : '';
+    const stop = !end && !old && ev.options?.length
+      ? `<button class="link qline-stop" data-action="sup-opt" data-seq="${ev.seq}" data-i="0">${esc(ev.options[0].label)}</button>`
+      : '';
+    return `<details class="qline${end || old ? ' q-over' : ' q-live'}${q.alone ? ' q-alone' : ''}" data-quick-head="${esc(q.id)}" data-quick-seq="${ev.seq}" data-quick-at="${ev.ts}">
+      <summary>${spin}<span class="qline-t">${old ? '查过了' : lineText(q, ev, end)}</span><span class="qline-more" aria-hidden="true"></span></summary>
+      <div class="qline-body"><div class="qline-steps" data-quick-steps="${esc(q.id)}"><span class="qline-muted">正在取过程…</span></div>
+        <details class="qline-q"><summary>查的什么</summary><div class="qline-qtext">${esc(q.q)}</div></details>${stop}</div></details>`;
   }
 
-  /** 结果到了：把之前“正在查”的那张卡改成查完了、收起它的【改成开事项】 */
+  /** 结果到了：之前那行改成“查过了 · 用时”，收起停下按钮 */
   function settle(ev) {
-    const q = ev.quick;
+    const q = ev.kind === 'quick_back' ? { id: ev.id, state: ev.state } : ev.quick;
     if (!q || q.state === 'running') return;
     setTimeout(() => {
       for (const h of document.querySelectorAll(`[data-quick-head="${CSS.escape(q.id)}"]`)) {
-        if (Number(h.dataset.quickSeq) >= ev.seq || !h.classList.contains('q-running')) continue;
-        h.className = 'quick-head q-over';
-        h.innerHTML = '<span>只读查询 · 查完了，结果在下面</span>';
-        h.closest('.sup-msg')?.querySelector('.sup-opts')?.remove();
+        if (Number(h.dataset.quickSeq) >= ev.seq || !h.classList.contains('q-live')) continue;
+        h.classList.replace('q-live', 'q-over');
+        h.querySelector(':scope > summary .spinner')?.remove();
+        h.querySelector('.qline-stop')?.remove();
+        const t = h.querySelector(':scope > summary .qline-t');
+        if (t) t.textContent = `查过了 · ${took(ev.ts - Number(h.dataset.quickAt))}`;
+        if (h.open) loadSteps(h);
       }
     }, 0);
   }
+
+  /** 一步的说法：读了哪个文件、跑了什么命令 */
+  function stepText(e) {
+    const i = e.input ?? {};
+    const short = (p) => String(p ?? '').split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+    switch (e.name) {
+      case 'Read': return `看 ${short(i.file_path)}`;
+      case 'Glob': return `找文件 ${i.pattern ?? ''}`;
+      case 'Grep': return `搜 “${i.pattern ?? ''}”`;
+      case 'WebFetch': return `看网页 ${String(i.url ?? '').replace(/^https?:\/\//, '').split('/')[0]}`;
+      case 'WebSearch': return `搜网页 “${i.query ?? ''}”`;
+      case 'Bash':
+      case 'PowerShell': {
+        const cmd = String(i.command ?? '').replace(/^\S*(?:ba|z)?sh\s+-l?c\s+/, '').replace(/^(['"])([\s\S]*)\1$/, '$2');
+        return i.description ? String(i.description) : `跑 ${cmd}`;
+      }
+      case 'TodoWrite': return '';
+      default: return e.name.startsWith('mcp__errand__') ? '' : e.name.replace(/^mcp__/, '').replace(/__/g, ' · ');
+    }
+  }
+
+  /** 取查询工人的过程（它的会话），列在展开的那块里 */
+  async function loadSteps(h) {
+    const box = h.querySelector('[data-quick-steps]');
+    if (!box || typeof request !== 'function') return;
+    try {
+      const { events } = await request({ t: 'history', sessionId: h.dataset.quickHead, limit: 300 });
+      const steps = (events ?? []).filter((e) => e.kind === 'tool').map(stepText).filter(Boolean);
+      const live = h.classList.contains('q-live');
+      box.innerHTML = steps.length
+        ? `<ol>${steps.map((s, k) => `<li${live && k === steps.length - 1 ? ' class="cur"' : ''}>${esc(clip(s, 90))}</li>`).join('')}</ol>`
+        : `<span class="qline-muted">${live ? '刚开始查…' : '没有用到文件和命令'}</span>`;
+    } catch {
+      box.innerHTML = '<span class="qline-muted">过程取不到了</span>';
+    }
+  }
+
+  // 点开时取过程；还在查的每秒走表、开着的每 3 秒刷新一次过程
+  document.addEventListener('toggle', (e) => {
+    const h = e.target;
+    if (h instanceof HTMLElement && h.matches?.('details.qline') && h.open) loadSteps(h);
+  }, true);
+  let tick = 0;
+  setInterval(() => {
+    tick++;
+    for (const h of document.querySelectorAll('details.qline.q-live')) {
+      const c = h.querySelector('.qline-clock');
+      if (c) c.textContent = clock(Date.now() - Number(h.dataset.quickAt));
+      if (h.open && tick % 3 === 0) loadSteps(h);
+    }
+  }, 1000);
 
   /** 按钮的提示 */
   function tip(o) {
     return o.quick.act === 'task' ? '开一个事项交给负责 AI（带上已经查到的）' : '不开事项';
   }
 
-  /** running 的卡片后面已经有结果：不再显示它的按钮 */
-  function hideOptions(ev, list) {
-    return !!ev.quick && ev.quick.state === 'running' && finished(list, ev.quick.id, ev.seq);
-  }
+  /** running 那条：按钮在展开的那块里，不再单独一行 */
+  const hideOptions = (ev) => running(ev);
+  /** running 那条：不显示正文（老消息里的“我先只读查一下……”也不显示） */
+  const hideBody = (ev) => running(ev);
 
-  window.awenQuick = { head, settle, tip, hideOptions, finished };
+  window.awenQuick = { head, settle, tip, hideOptions, hideBody, finished };
 })();

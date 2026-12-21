@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionEvent, TaskInfo } from '../../shared/protocol';
-import { FOLLOW, closedHow, closedRelayError, followHint, followTarget, followupReason, followupText } from './followup';
+import { FOLLOW, closedRelayError, followHint, followTarget, followupReason } from './followup';
 import { newMessagesSection } from './secretary';
 import { resultMessage } from './taskresult';
 
@@ -17,13 +17,6 @@ test('只有用户轮能重开已关闭的事项；后台协调轮 / 汇报轮�
   assert.equal(closedRelayError(task('a'), 'user'), undefined);
   assert.match(closedRelayError(task('a'), 'relay')!, /已经关闭了.*用户本人/);
   assert.match(closedRelayError(task('a'), 'report')!, /已经关闭了/);
-});
-
-test('各种关闭状态都能重开，事项聊天里说清楚是哪种', () => {
-  assert.match(followupText(task('a')), /^你在秘书聊天里追问了这件事：已关闭的事项重新打开/);
-  assert.equal(closedHow(task('a', { outcome: { failed: true, at: 1 } })), '办不成关闭的');
-  assert.equal(closedHow(task('a', { watch: { id: 'w', since: 1, until: 2, endedAt: 2 } as TaskInfo['watch'] })), '观察期结束后关闭的');
-  assert.equal(closedHow(task('a', { outcome: { answer: 'x', at: 1 } })), '已关闭的');
 });
 
 test('原因：去控制字符、截断', () => {
@@ -47,11 +40,11 @@ test('紧跟在结果后面说的话：认得出是追问哪个事项；中间�
   assert.equal(followTarget([sup(1, T0, '你好'), user(2, T0, '嗯')], { seq: 2, ts: T0 }), undefined);
 });
 
-test('秘书输入：“用户的新消息”里标出多半在追问哪个事项（已关闭的说明会自动重开）', () => {
+test('Awen 输入：“用户的新消息”里标出多半在追问哪个事项（已关闭的说明会自动重开）', () => {
   const chat = [result(3, T0, 'A'), user(4, T0 + H, '那几张是我的？')];
   const s = newMessagesSection([chat[1]], { tz: 'Asia/Taipei', chat, tasks: [task('A', { title: '查工单' })] });
   assert.match(s, /紧跟在系统发的「查工单」\[task:A\] 的结果后面说的/);
-  assert.match(s, /relay_to_task 转给它，事项已关闭，转过去系统会自动重新打开，不要另开事项/);
+  assert.match(s, /relay_to_task 转给它，事项已关闭，转过去系统会自动重新打开，仅查询直接回答，另一个目标独立开事项/);
   // 没关闭的（观察中）不说重开
   const s2 = newMessagesSection([chat[1]], { tz: 'Asia/Taipei', chat, tasks: [task('A', { title: '查工单', status: 'in_progress' })] });
   assert.ok(!s2.includes('自动重新打开'));
@@ -61,6 +54,8 @@ test('秘书输入：“用户的新消息”里标出多半在追问哪个事�
   assert.equal(followHint(undefined), '');
 });
 
-test('结果消息里告诉用户可以直接在秘书聊天里接着问', () => {
-  assert.match(resultMessage(task('A'), { result: 'x', by: 'done' }).text, /还有问题直接在这里接着问/);
+test('结果消息只说结论，附事项卡片（追问直接在聊天里问，Awen 读 full 回答）', () => {
+  const m = resultMessage(task('A'), { result: 'x', by: 'done' });
+  assert.equal(m.detail, 'x');
+  assert.deepEqual(m.taskCards, ['A']);
 });

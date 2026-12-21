@@ -617,7 +617,7 @@
       const ok = h('button', { class: 'ad-btn primary ad-impl-ok', onclick: () => doImplement(ok, vi, ta.value.trim()) }, `交给${to}`);
       showSheet(
         h('div', { class: 'ad-sheet-title' }, `按 ${ver.label} 实现`),
-        h('div', { class: 'ad-impl-desc' }, `把「${art.title}」${ver.label} 作为要做成的样子交给${to}，由它派工人做进项目里。`),
+        h('div', { class: 'ad-impl-desc' }, `把「${art.title}」${ver.label} 作为要做成的样子交给${to}，由它安排执行 AI 做进项目里。`),
         h('ul', { class: 'ad-impl-list' },
           h('li', { text: `${ver.label} 的页面${ver.note ? `（${ver.note}）` : ''}` }),
           h('li', { text: n ? `这一版还没发的 ${n} 条标注意见` : '这一版没有还没发的标注' }),

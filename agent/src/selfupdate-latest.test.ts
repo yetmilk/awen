@@ -61,7 +61,7 @@ test('latestAction：要求重启才重启；手动启动的不重启并说清�
   assert.ok(!m.restart && /没有重启/.test(m.text));
 });
 
-test('已是最新 + restart（秘书 / 负责 AI 安排的）：照样重启，不报 done', async () => {
+test('已是最新 + restart（Awen / 负责 AI 安排的）：照样重启，不报 done', async () => {
   const x = hooks();
   await selfUpdate(x.h, { now: true, restart: true });
   await sleep(700);

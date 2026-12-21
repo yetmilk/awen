@@ -27,6 +27,9 @@ export interface UploadRec {
   timeline?: string;
   /** 给秘书 / 负责 AI 直接看的帧（frames 的一部分） */
   modelFrames?: string[];
+  /** 视频时长（秒）、旁白转文字的状态：收完就回的上传，发消息时按它补全附件行（见 server.ts fillVideoLines） */
+  duration?: number;
+  transcript?: string;
 }
 
 const KEEP_MS = 30 * 24 * 3600_000;

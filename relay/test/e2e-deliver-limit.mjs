@@ -1,6 +1,6 @@
 // 端到端：真 relay + 假电脑 + 假网页（不跑模型）。一个事项一小时里交超过 20 件成品：
-// 1. 超过 20 件的照样在事项聊天、工人会话里出卡片（以前第 21 件起悄悄丢掉）；
-// 2. 超过每小时上限（这里设成 25）的：不登记，但工人会话、事项聊天各出一条提示写明哪几件，
+// 1. 超过 20 件的照样在执行会话里出卡片（以前第 21 件起悄悄丢掉）；
+// 2. 超过每小时上限（这里设成 25）的：不登记，但执行会话里出一条提示写明哪几件，
 //    并在工人这一轮结束后自动发消息告诉工人（来源 deliver-limit）；没显示的再交不算重复。
 // 用法（在仓库根目录）：node relay/test/e2e-deliver-limit.mjs relay
 import { spawn } from 'node:child_process';
@@ -22,7 +22,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 
-const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'lead', 'secretary', 'help', 'sup_images', 'video_timeline'];
+const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'secretary', 'sup_images', 'video_timeline'];
 
 async function fakeAgent(id, name, features, projects) {
   const msgs = [];
@@ -52,7 +52,7 @@ async function fakeAgent(id, name, features, projects) {
 
 const chatProj = { id: 'chat', name: '普通对话', path: '/desk/chat', isGit: false, chat: true };
 const desk = await fakeAgent('desk', '台式机', FULL, [chatProj, { id: 'p1', name: 'deskproj', path: 'D:/code/x', isGit: true }]);
-const mac = await fakeAgent('mac', 'MacBook', [...FULL.filter((f) => f !== 'supervisor' && f !== 'lead' && f !== 'secretary'), 'deliver'], [{ ...chatProj, path: '/mac/chat' }, { id: 'p2', name: 'game', path: '/Users/me/code/game', isGit: true }]);
+const mac = await fakeAgent('mac', 'MacBook', [...FULL.filter((f) => f !== 'supervisor' && f !== 'secretary'), 'deliver'], [{ ...chatProj, path: '/mac/chat' }, { id: 'p2', name: 'game', path: '/Users/me/code/game', isGit: true }]);
 
 const login = await (await fetch(`http://127.0.0.1:${port}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'pw123456' }) })).json();
 const client = new WebSocket(`ws://127.0.0.1:${port}/ws?role=client&token=${login.token}`);
@@ -74,18 +74,14 @@ const vid = () => {
 };
 
 try {
-  // ---------- 准备：秘书开事项，负责 AI 派工人到 MacBook ----------
+  // ---------- 准备：秘书在 MacBook 上开事项 ----------
   csend({ t: 'sup_send', text: '关卡新内容分别录视频' });
-  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
-  const ct = await desk.call(sec.roundId, 'create_task', { title: '关卡新内容分别录视频', text: '每段单独录' });
+  const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
+  const ct = await desk.call(sec.roundId, 'create_task', { title: '关卡新内容分别录视频', text: '每段内容录一段视频交上来', project: 'game', machine: 'MacBook' });
   const T = ct.data?.taskId;
+  check(!!T, '秘书开了事项', ct.error);
   desk.done(sec.roundId);
-  const lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T, '负责 AI 第一轮');
-  const cw = await desk.call(lead.roundId, 'create_worker', { project: 'game', machine: 'MacBook', text: '每段内容录一段视频交上来' });
-  const W = cw.data?.sessionId;
-  desk.done(lead.roundId);
-  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
-  const leadId = (await cwait((m) => m.t === 'tasks' && m.tasks.some((t) => t.id === T && t.leadId), '事项列表')).tasks.find((t) => t.id === T).leadId;
+  const W = (await mac.waitFor((m) => m.t === 'run', '执行会话开始')).sessionId;
 
   // ---------- 1. 一小时里交 24 件（4 次，每次 6 件）：都显示 ----------
   cmsgs.length = 0;
@@ -95,11 +91,10 @@ try {
     await sleep(150);
   }
   await sleep(500);
-  const leadCards = eventsOf(leadId).filter((e) => e.kind === 'deliver');
-  const shown = leadCards.flatMap((e) => e.items);
-  check(leadCards.length === 4 && shown.length === 24 && new Set(shown.map((x) => x.id)).size === 24, '超过 20 件（24 件）全都在事项聊天里出卡片', `${leadCards.length} 张卡片 ${shown.length} 件`);
-  check(eventsOf(W).filter((e) => e.kind === 'deliver').flatMap((e) => e.items).length === 24, '工人会话里也是 24 件');
-  check(!eventsOf(W).some((e) => e.kind === 'notice') && !eventsOf(leadId).some((e) => e.kind === 'notice'), '没超上限：没有提示');
+  const cards = eventsOf(W).filter((e) => e.kind === 'deliver');
+  const shown = cards.flatMap((e) => e.items);
+  check(cards.length === 4 && shown.length === 24 && new Set(shown.map((x) => x.id)).size === 24, '超过 20 件（24 件）全都在执行会话里出卡片', `${cards.length} 张卡片 ${shown.length} 件`);
+  check(!eventsOf(W).some((e) => e.kind === 'notice' && !e.handoff), '没超上限：没有提示（终点那一行不算）');
 
   // ---------- 2. 再交 6 件：上限 25，只显示 1 件，另外 5 件提示出来、告诉工人 ----------
   cmsgs.length = 0;
@@ -109,11 +104,8 @@ try {
   const wn = (await cwait((m) => m.t === 'events' && m.sessionId === W && m.events.some((e) => e.kind === 'notice'), '工人会话里的提示')).events.find((e) => e.kind === 'notice');
   const missing = batch.slice(1).map((x) => x.name);
   check(missing.every((nm) => wn.text.includes(nm)) && !wn.text.includes(batch[0].name) && wn.text.includes(`超过 ${LIMIT} 件`), '工人会话提示写明没显示的 5 件', wn.text);
-  const ln = (await cwait((m) => m.t === 'events' && m.sessionId === leadId && m.events.some((e) => e.kind === 'notice'), '事项聊天里的提示')).events.find((e) => e.kind === 'notice');
-  check(missing.every((nm) => ln.text.includes(nm)) && /工人「/.test(ln.text), '事项聊天里也提示没显示的 5 件（带是哪个工人）', ln.text);
-  const card = eventsOf(leadId).find((e) => e.kind === 'deliver');
-  check(card?.items.length === 1 && card.items[0].name === batch[0].name, '这次只出 1 件的卡片', JSON.stringify(card?.items?.map((x) => x.name)));
   const wd = eventsOf(W).filter((e) => e.kind === 'deliver');
+  check(wd.length === 1 && wd[0].items.length === 1 && wd[0].items[0].name === batch[0].name, '这次只出 1 件的卡片', JSON.stringify(wd[0]?.items?.map((x) => x.name)));
   check(wd.length === 1 && wd[0].seq < wn.seq, '工人会话里提示排在这次的卡片后面', `${wd[0]?.seq} ${wn.seq}`);
 
   // 工人这一轮结束：自动发消息告诉工人是哪几件、怎么办

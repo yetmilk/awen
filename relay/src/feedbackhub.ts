@@ -33,7 +33,7 @@ export class FeedbackHub {
     const admin = this.d.adminId();
     const fwd = this.d.forwardUrl ? '，并转发到服务器配置的反馈地址' : '';
     if (!admin) return `存在这台服务器上${fwd}`;
-    return admin === acc ? `存在这台服务器上（管理员就是你）${fwd}` : `发给这台服务器的管理员（在管理员的秘书聊天里看到，不带你的账号名）${fwd}`;
+    return admin === acc ? `存在这台服务器上（管理员就是你）${fwd}` : `发给这台服务器的管理员（在管理员的 Awen 聊天里看到，不带你的账号名）${fwd}`;
   }
 
   private draft(acc: string, src: FbSource, a: Record<string, unknown>, client?: string) {
@@ -87,7 +87,7 @@ export class FeedbackHub {
     if (this.d.dev(acc))
       return {
         ok: false,
-        note: '这个账号在开发 Awen 本身，不用反馈：Awen 的毛病照旧处理（秘书当大事告诉用户、开事项到 Awen 的项目里修；负责 AI 用 tell_secretary 告诉秘书）',
+        note: '这个账号在开发 Awen 本身，不用反馈：Awen 的毛病照旧处理（Awen 当大事告诉用户、开事项到 Awen 的项目里修；负责 AI 用 tell_secretary 告诉 Awen）',
       };
     const where: FbWhere | undefined = a.where == null ? (src === 'lead' ? 'lead' : 'secretary') : undefined;
     const { rec, dup } = this.draft(acc, src, where ? { ...a, where } : a);
@@ -96,12 +96,12 @@ export class FeedbackHub {
       { label: '发送', feedback: { id: rec.id, act: 'send' } },
       { label: '不发', feedback: { id: rec.id, act: 'skip' } },
     ];
-    const by = src === 'lead' ? `事项${taskTitle ? `「${taskTitle}」` : ''}的负责 AI` : '秘书';
+    const by = src === 'lead' ? `事项${taskTitle ? `「${taskTitle}」` : ''}的负责 AI` : 'Awen';
     const text = `${CARD_HEAD}\n（${by}${/[A-Za-z]$/.test(by) ? ' ' : ''}发现的；${this.destination(acc)}）\n\n${fbText(rec, this.d.store.serverId)}`;
     this.d.appendSup(acc, { kind: 'sup_msg', title: '反馈 Awen 的问题？', text, options, alert: true });
     return {
       ok: true,
-      note: '已在秘书聊天里给用户出了一张反馈卡，用户看过、点【发送】才会发出去（你不用再催）。对用户只说清对事项的影响和怎么绕过去；不要开事项、不要派工人去改 Awen',
+      note: '已在 Awen 聊天里给用户出了一张反馈卡，用户看过、点【发送】才会发出去（你不用再催）。对用户只说清对事项的影响和怎么绕过去；不要开事项、不要派工人去改 Awen',
     };
   }
 

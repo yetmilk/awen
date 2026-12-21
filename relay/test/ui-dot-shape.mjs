@@ -13,12 +13,13 @@ const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 
 const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let relayLog = ''; relay.stdout.on('data', (d) => (relayLog += d)); relay.stderr.on('data', (d) => (relayLog += d));
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'help', 'report', 'self_update'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'self_update'];
 const agentMsgs = []; const replies = new Map(); let rq = 0;
 const mac = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=agtok-123456`);
 mac.onmessage = (e) => {
   const m = JSON.parse(e.data); agentMsgs.push(m);
   if (m.t === 'sup_reply') replies.get(m.reqId)?.(m);
+  else if (m.t === 'git' && m.op === 'info') mac.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: { mode: 'worktree', dirty: 0, ahead: 0, gh: false } }));
   else if (m.reqId) mac.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (mac.onopen = r));
@@ -33,23 +34,23 @@ await new Promise((r) => (client.onopen = r)); await sleep(200);
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 200; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('无回复 ' + m.t); };
 const aev = (sessionId, event) => mac.send(JSON.stringify({ t: 'event', sessionId, event }));
-const newTask = async (title, fn) => {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
+/** 开一个事项（新流程：绑一个执行会话），再按需要发几条执行会话的事件 */
+const newTask = async (title, evs = []) => {
+  const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/game', machineId: 'mac' });
   const id = c.data?.task?.id ?? c.task?.id;
-  const r = await agentWait((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id, title);
-  if (fn) await fn(r.roundId);
-  mac.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
+  const r = await agentWait((m) => m.t === 'run', title);
+  for (const e of evs) aev(r.sessionId, e);
   await sleep(150); return id;
 };
-const A = await newTask('登录页改版', (rid) => call(rid, 'say', { text: '按钮用什么颜色？', awaitUser: true, brief: '按钮颜色？', options: ['黑色', '蓝色'] }));
-await newTask('支付对接', (rid) => call(rid, 'update_status', { text: '支付回调写好了' }));
-await newTask('推送文案', (rid) => call(rid, 'mark_done', { result: '改好了' }));
-const mk = async (text, taskId) => (await creply({ t: 'create_session', projectId: 'mac/game', text, taskId })).data.session.id;
-const w1 = await mk('改登录页样式', A); aev(w1, { kind: 'status', state: 'running' });
+const A = await newTask('登录页改版', [{ kind: 'status', state: 'running' }, { kind: 'report', status: 'needs_decision', text: '按钮用什么颜色？', options: ['黑色', '蓝色'] }, { kind: 'status', state: 'idle' }]);
+await newTask('支付对接', [{ kind: 'status', state: 'running' }, { kind: 'report', status: 'in_progress', text: '支付回调写好了' }]);
+await newTask('推送文案', [{ kind: 'status', state: 'running' }, { kind: 'report', status: 'done', goalDone: true, text: '改好了' }, { kind: 'status', state: 'idle' }]);
+const mk = async (text) => (await creply({ t: 'create_session', projectId: 'mac/game', text })).data.session.id;
+const w1 = await mk('改登录页样式'); aev(w1, { kind: 'status', state: 'running' });
 const w2 = await mk('零散的活'); aev(w2, { kind: 'status', state: 'idle' });
 // 秘书这一轮不结束：左栏“秘书”行显示运行状态点
 csend({ t: 'sup_send', text: '看看进展' });
-await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', '秘书');
+await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', 'Awen');
 await sleep(300);
 
 const dport = await freePort();
@@ -75,7 +76,7 @@ for (const [label, metrics] of [['宽屏', { width: 1280, height: 800, deviceSca
   await load('#/');
   if (label === '宽屏') {
     const d = await ev(`(() => { const e = document.querySelector('.side-nav .side-link .sdot'); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; })()`);
-    check(d && d[0] === 8 && d[1] === 8, '宽屏左栏“秘书”行的运行状态点是 8×8 圆点', JSON.stringify(d));
+    check(d && d[0] === 8 && d[1] === 8, '宽屏左栏“Awen”行的运行状态点是 8×8 圆点', JSON.stringify(d));
     await shot('dot-shape-side', { x: 0, y: 0, width: 300, height: 260 });
   }
   for (const h of pages) {

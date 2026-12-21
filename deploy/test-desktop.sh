@@ -3,7 +3,7 @@
 #   sh deploy/test-desktop.sh
 # 测：服务器上还没有更新包时打包并放上去（版本号 = 这次的 YYYY.MM.DD.N 换成 YYYY.MMDD.N）；只改服务器不打包；只改接活程序只打接活程序；
 #     打包失败不拦服务器部署（服务器照常更新、退出码 12、更新包不动），下次部署再打；--skip-desktop；放的时候出错不回滚服务器（退出码 12）；
-#     旧版本文件只留最近 3 个版本；--status 显示电脑端版本；安卓安装包的流程不受影响（没改原生部分不打包）
+#     旧版本文件默认只留最新 1 个版本（DEPLOY_DESKTOP_KEEP 可改回多留）；--status 显示电脑端版本；安卓安装包的流程不受影响（没改原生部分不打包）
 set -u
 TOP=$(git rev-parse --show-toplevel)
 T=$(mktemp -d "${TMPDIR:-/tmp}/errand-desk-test.XXXXXX")
@@ -114,7 +114,8 @@ check '只改接活程序：部署成功' [ "$RC" = 0 ]
 check '只改接活程序：只打了接活程序' has "假打包 $(sv 3) agent" && hasnt "agent app"
 check '只改接活程序：接活程序是第 3 版' [ "$(dver agent)" = "$(sv 3)" ]
 check '只改接活程序：桌面 App 还是第 1 版' [ "$(dver app)" = "$(sv 1)" ]
-check '只改接活程序：旧版本文件保留' [ -f "$ROOT/desktop/agent/errand-agent-$(sv 1)-darwin-arm64.tgz" ]
+check '只改接活程序：旧版本文件删了（默认只留最新 1 个版本）' [ ! -f "$ROOT/desktop/agent/errand-agent-$(sv 1)-darwin-arm64.tgz" ]
+check '只改接活程序：桌面 App 的文件没被误删' [ -f "$ROOT/desktop/app/Awen-$(sv 1)-arm64-mac.zip" ]
 
 # 4. shared 改了（接活程序用到）、打包失败：服务器照常部署，退出码 12，更新包不动
 echo '// x' >>shared/protocol.ts
@@ -154,12 +155,17 @@ check '放的时候出错：说明了' has '电脑端更新包里有不认识的
 check '放的时候出错：清单没换' [ "$(dver agent)" = "$(sv 5)" ]
 check '放的时候出错：坏文件没放上去' [ ! -e "$ROOT/desktop/agent/evil.sh" ]
 
-# 8. 再改、部署 3 次：只留最近 3 个版本的文件（放失败那次留下的文件也会被清掉）
+# 8. 再改、部署 3 次：默认只留最新 1 个版本的文件（放失败那次留下的文件也会被清掉）
 ALL=0
-for i in 1 2 3; do echo "// $i" >>agent/src/main.ts; commit_push "agent $i"; deploy; [ "$RC" = 0 ] || ALL=1; done
+for i in 1 2; do echo "// $i" >>agent/src/main.ts; commit_push "agent $i"; deploy; [ "$RC" = 0 ] || ALL=1; done
+N=$(ls "$ROOT/desktop/agent" | grep -c '\.tgz$')
+check "多次部署：接活程序默认只留最新 1 个版本（$N 个文件）" [ "$N" = 3 ]
+# DEPLOY_DESKTOP_KEEP 还能改回多留
+echo "// 3" >>agent/src/main.ts; commit_push "agent 3"; export DEPLOY_DESKTOP_KEEP=3; deploy; unset DEPLOY_DESKTOP_KEEP; [ "$RC" = 0 ] || ALL=1
 check '多次部署：都成功' [ "$ALL" = 0 ]
 N=$(ls "$ROOT/desktop/agent" | grep -c '\.tgz$')
-check "多次部署：接活程序只留 3 个版本（$N 个文件）" [ "$N" = 9 ]
+check "DEPLOY_DESKTOP_KEEP=3：留 2 个版本（之前的已删，$N 个文件）" [ "$N" = 6 ]
+check 'DEPLOY_DESKTOP_KEEP=3：上一版还在' [ -f "$ROOT/desktop/agent/errand-agent-$(sv 9)-win32-x64.tgz" ]
 check '多次部署：最新的在' [ -f "$ROOT/desktop/agent/errand-agent-$(sv 10)-win32-x64.tgz" ]
 check '多次部署：第 5 版删掉了' [ ! -f "$ROOT/desktop/agent/errand-agent-$(sv 5)-win32-x64.tgz" ]
 check '多次部署：桌面 App 第 1 版没被删（它就是最新的）' [ -f "$ROOT/desktop/app/Awen-$(sv 1)-arm64-mac.zip" ]

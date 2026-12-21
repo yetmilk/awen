@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头，手机尺寸 + 触摸）：秘书的快速查询（只读，不开事项）：
-// “正在查”卡片带转圈和【改成开事项】，结果到了以后它改成“查完了，结果在下面”、按钮收起；答案卡片带【转成事项接着办】；
-// 查到一半要改东西的卡片标“要你处理”，点【开事项】开了事项、出事项卡片。手机竖屏和电脑宽屏各截一张：out/quick-*.png
+// “正在查”是一行状态，接在 Awen 这一轮的话下面（她没说话就自己带上在查什么），点开看过程和【停下，改成事项】；查完变“查过了 · 用时”，结果是 Awen 的普通消息；
+// 查到一半只读办不了：自动转成事项接着查，卡片带已查到的和事项卡片，不出按钮、不算要你处理。手机竖屏和电脑宽屏各截一张：out/quick-*.png
 // 用法（在仓库根目录）：node relay/test/ui-quickquery.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -61,64 +61,76 @@ const ev = async (expr) => (await cmd('Runtime.evaluate', { expression: expr, re
 const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
 
 const sev = (sid, event) => agent.send(JSON.stringify({ t: 'event', sessionId: sid, event }));
-async function quick(text, q) {
+async function quick(text, q, say = '') {
   csend({ t: 'sup_send', text });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const r = await call(sec.roundId, 'quick_query', { question: q, project: 'proj' });
-  done(sec.roundId);
+  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: say }));
   const run = await waitFor((m) => m.t === 'run', '只读工人 run');
   return run.sessionId;
 }
-const cards = () => ev(`JSON.stringify([...document.querySelectorAll('#timeline .sup-quick')].map((m) => ({ head: m.querySelector('.quick-head')?.textContent, cls: m.querySelector('.quick-head')?.className, spin: !!m.querySelector('.quick-head .spinner'), btns: [...m.querySelectorAll('.sup-opts button')].map((b) => b.textContent.trim()), act: !m.querySelector('.sup-flag.act')?.hidden, text: m.textContent })))`).then(JSON.parse);
+const lines = () => ev(`JSON.stringify([...document.querySelectorAll('#timeline .sup-msg')].map((m) => ({ line: m.querySelector('.qline > summary')?.textContent?.trim(), cls: m.querySelector('.qline')?.className ?? '', who: getComputedStyle(m.querySelector('.sup-who')).display !== 'none', spin: !!m.querySelector('.qline .spinner'), btns: [...m.querySelectorAll('.sup-opts button')].map((b) => b.textContent.trim()), stop: !!m.querySelector('.qline-stop'), body: m.querySelector('.sup-body')?.textContent ?? '', steps: [...m.querySelectorAll('.qline-steps li')].map((x) => x.textContent), act: !m.querySelector('.sup-flag.act')?.hidden })))`).then(JSON.parse);
 try {
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await cmd('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
   await sleep(2000);
-  const errs = [];
-  await cmd('Runtime.enable');
 
-  // 1. 查行数：先看“正在查”
-  const A = await quick('看下 server.ts 有多少行', 'relay/src/server.ts 有多少行');
+  // 1. Awen 说了一句再查：状态行接在她的话下面（不单独出“Awen 时间”），不带固定的“我先只读查一下”
+  const A = await quick('把 Awen 的产品理念按时间整理一下，有些文档过时了', '只读，不改代码，用中文回答。按时间整理 Awen 产品理念的各个来源，找出过时的说法。\n1. 列出 README.md、docs/、secretary.ts 里的说法，用 git log 查日期', '好，我去仓库里把讲理念的地方都翻一遍，按改动时间排一排。');
   sev(A, { kind: 'status', state: 'running' });
-  await sleep(800);
-  let c = await cards();
-  check(c.length === 1 && c[0].spin && /正在只读查询/.test(c[0].head) && c[0].btns.join() === '改成开事项' && !c[0].act, '正在查：转圈 + 【改成开事项】，不算要你处理', JSON.stringify(c));
+  sev(A, { kind: 'tool', id: 't1', name: 'Read', input: { file_path: '/Users/x/errand/README.md' } });
+  sev(A, { kind: 'tool', id: 't2', name: 'Bash', input: { command: 'git log -1 --format=%h %ad --date=short -- README.md' } });
+  sev(A, { kind: 'tool', id: 't3', name: 'Grep', input: { pattern: 'AWEN_IDENTITY' } });
+  await sleep(900);
+  let L = await lines();
+  const run = L.find((x) => x.line);
+  check(run && /在「家里Mac」上查资料 · \d:\d\d/.test(run.line) && run.spin && !run.who && run.btns.length === 0 && !run.body && !run.act, '正在查：一行状态接在 Awen 的话下面，转圈计时，没有固定句子和按钮行', JSON.stringify(L));
+  check(!L.some((x) => /只读查一下|不开事项|上查：/.test(x.body)), '聊天里没有“我先只读查一下，不开事项”“在「X」上查：”', JSON.stringify(L));
+  await ev(`document.querySelector('details.qline > summary').click(); 1`);
+  await sleep(1200);
+  L = await lines();
+  const open = L.find((x) => x.line);
+  check(open.steps.length === 3 && /看 errand\/README\.md/.test(open.steps[0]) && /git log/.test(open.steps[1]) && /AWEN_IDENTITY/.test(open.steps[2]) && open.stop, '点开：一步步的过程 + 【停下，改成事项】', JSON.stringify(open));
+  await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
   await shot('out/quick-running.png');
-  sev(A, { kind: 'text', text: 'relay/src/server.ts 现在一共 **7832 行**。' });
-  sev(A, { kind: 'report', status: 'done', text: '7832 行' });
+  sev(A, { kind: 'text', text: '按改动时间排，最新的是 CLAUDE.md（12-17）。README 里“沉稳的老搭档”（11-02）已经过时。' });
+  sev(A, { kind: 'report', status: 'done', text: '整理好了' });
   sev(A, { kind: 'status', state: 'idle' });
-  await sleep(1000);
-  c = await cards();
-  check(c.length === 2 && !c[0].spin && /查完了，结果在下面/.test(c[0].head) && c[0].btns.length === 0, '结果到了：之前的卡片改成查完了、按钮收起', JSON.stringify(c[0]));
-  check(/查到了/.test(c[1].head) && /7832 行/.test(c[1].text) && /没有开事项/.test(c[1].text) && c[1].btns.join() === '转成事项接着办', '答案卡片：答案 + 【转成事项接着办】', JSON.stringify(c[1]));
-
-  // 2. 查到一半要改东西
-  const B = await quick('登录页为什么点了没反应', '登录页为什么点登录没反应');
-  sev(B, { kind: 'status', state: 'running' });
-  sev(B, { kind: 'text', text: '【需要开事项】要修好得改 login.js 第 88 行。\nsubmit 按钮没有绑定点击事件。' });
-  sev(B, { kind: 'status', state: 'idle' });
-  await sleep(1000);
-  c = await cards();
-  const nt = c[c.length - 1];
-  check(/要改东西，停下了/.test(nt.head) && nt.btns.join() === '开事项,算了' && nt.act, '要改东西：问【开事项】【算了】，标要你处理', JSON.stringify(nt));
+  await sleep(1200);
+  L = await lines();
+  const over = L.find((x) => x.line);
+  const res = L[L.length - 1];
+  check(/^查过了 · \d+ 秒/.test(over.line) && !over.spin && !over.stop, '查完：状态行变成“查过了 · 用时”，停下按钮收起', JSON.stringify(over));
+  check(/CLAUDE\.md/.test(res.body) && !res.line && !/只读|没有开事项/.test(res.body) && res.who, '结果是一条普通的 Awen 消息（没有“只读查询”标签）', JSON.stringify(res));
   await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
   await sleep(300);
-  await shot('out/quick-phone.png');
-  // 点【开事项】
-  await ev(`(() => { const ms = [...document.querySelectorAll('#timeline .sup-quick')]; ms[ms.length - 1].querySelector('.sup-opts button').click(); return 1; })()`);
+  await shot('out/quick-done.png');
+
+  // 2. Awen 这一轮没说话：状态行自己一条，带上在查什么（不没头没尾）
+  const B = await quick('server.ts 多少行', 'relay/src/server.ts 有多少行');
+  sev(B, { kind: 'status', state: 'running' });
+  await sleep(800);
+  L = await lines();
+  const alone = L.filter((x) => x.line).at(-1);
+  check(/在「家里Mac」上查资料 · \d/.test(alone.line) && !/server\.ts/.test(alone.line) && alone.who, 'Awen 没说话：状态行带“Awen 时间”，不带查询原文', JSON.stringify(alone));
+  await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
+  await shot('out/quick-alone.png');
+
+  // 3. 查到一半只读办不了：自动转成事项
+  sev(B, { kind: 'text', text: '【需要开事项】要修好得改 login.js 第 88 行。\nsubmit 按钮没有绑定点击事件。' });
+  sev(B, { kind: 'status', state: 'idle' });
   await sleep(1500);
-  const tcard = await ev(`(() => { const ms = [...document.querySelectorAll('#timeline .sup-msg')]; const m = ms[ms.length - 1]; return JSON.stringify({ text: m.textContent, card: !!m.querySelector('[data-tcard]') }); })()`).then(JSON.parse);
-  check(/开了事项「接着办：登录页为什么点登录没反应」/.test(tcard.text) && tcard.card, '点了【开事项】：开了事项，带事项卡片', JSON.stringify(tcard));
-  c = await cards();
-  check(c[c.length - 1].btns.length === 2 && /✓|chosen/.test(await ev(`(() => { const ms = [...document.querySelectorAll('#timeline .sup-quick')]; return ms[ms.length - 1].querySelector('.sup-opts').innerHTML; })()`)), '按钮变成已选');
+  L = await lines();
+  const nt = L[L.length - 1];
+  check(/转成事项/.test(nt.body) && nt.btns.length === 0 && !nt.act, '只读办不了：自动转成事项，不出按钮、不算要你处理', JSON.stringify(nt));
 
   // 电脑宽屏
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
   await sleep(800);
-  await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
-  await sleep(300);
+  await ev(`for (const d of document.querySelectorAll('details.qline')) d.open = true; document.querySelector('#timeline').scrollTop = 1e6; 1`);
+  await sleep(1200);
   await shot('out/quick-desktop.png');
   const hscroll = await ev(`document.documentElement.scrollWidth > innerWidth + 1`);
   check(!hscroll, '宽屏没有横向滚动');

@@ -32,6 +32,10 @@ final class PushStore {
     private static final String K_AUTH_FAILED = "auth_failed";
     private static final String K_SEEN = "seen_ids";
     private static final int SEEN_MAX = 200;
+    private static final String K_LAST_PUSH = "last_push_at";
+    private static final String K_CHECKLIST_SHOWN = "checklist_shown";
+    /** “稍后提醒”中的推送：snooze:<key> → 推送内容（JSON） */
+    private static final String K_SNOOZE = "snooze:";
 
     private final SharedPreferences prefs;
 
@@ -99,7 +103,16 @@ final class PushStore {
     }
 
     void setGuideShown() {
-        prefs.edit().putBoolean(K_GUIDE_SHOWN, true).apply();
+        prefs.edit().putBoolean(K_GUIDE_SHOWN, true).putBoolean(K_CHECKLIST_SHOWN, true).apply();
+    }
+
+    /** 通知分两档后的“消息提醒设置”清单：已经开着推送的老用户升级后自动打开一次 */
+    boolean checklistShown() {
+        return prefs.getBoolean(K_CHECKLIST_SHOWN, false);
+    }
+
+    void setChecklistShown() {
+        prefs.edit().putBoolean(K_CHECKLIST_SHOWN, true).apply();
     }
 
     /** 记下已经弹过通知的消息 id；返回 false 表示之前见过（服务端重发），不要再弹 */
@@ -120,6 +133,33 @@ final class PushStore {
         }
         prefs.edit().putString(K_SEEN, String.join("\n", ids)).apply();
         return true;
+    }
+
+    long lastPushAt() {
+        return prefs.getLong(K_LAST_PUSH, 0);
+    }
+
+    void setLastPushAt(long at) {
+        prefs.edit().putLong(K_LAST_PUSH, at).apply();
+    }
+
+    void snooze(String key, String json) {
+        prefs.edit().putString(K_SNOOZE + key, json).apply();
+    }
+
+    /** 到点了取出来（取了就删）；已经处理过（被 unsnooze）的返回 null */
+    synchronized String takeSnoozed(String key) {
+        String v = prefs.getString(K_SNOOZE + key, null);
+        if (v != null) {
+            prefs.edit().remove(K_SNOOZE + key).apply();
+        }
+        return v;
+    }
+
+    void unsnooze(String key) {
+        if (key != null && !key.isEmpty() && prefs.contains(K_SNOOZE + key)) {
+            prefs.edit().remove(K_SNOOZE + key).apply();
+        }
     }
 
     private static SecretKey key() throws Exception {

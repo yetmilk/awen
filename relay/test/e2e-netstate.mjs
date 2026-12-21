@@ -82,9 +82,9 @@ try {
 
   // 2. 秘书避开台式机，在 Mac 上跑，提示里看得到台式机网络不可用的原因
   csend({ t: 'sup_send', text: '现在情况怎样' });
-  const sec = await mac.waitFor(isSec, 'Mac 上的秘书轮');
-  check(!desk.msgs.some(isSec), '台式机没收到秘书轮');
-  check(sec.prompt.includes('网络不可用：Claude API 被拦截') && sec.prompt.includes('1.2.3.4'), '秘书看到台式机网络不可用的原因和出口 IP');
+  const sec = await mac.waitFor(isSec, 'Mac 上的 Awen 轮');
+  check(!desk.msgs.some(isSec), '台式机没收到 Awen 轮');
+  check(sec.prompt.includes('网络不可用：Claude API 被拦截') && sec.prompt.includes('1.2.3.4'), 'Awen 看到台式机网络不可用的原因和出口 IP');
   mac.send({ t: 'sup_done', roundId: sec.roundId, ok: true, text: '' });
 
   // 3. 在台式机的项目上开工人：不发给台式机，先排队等网络
@@ -129,7 +129,7 @@ try {
   csend({ t: 'sup_send', text: '电脑都好吗' });
   let sec2 = null;
   for (let i = 0; i < 150 && !sec2; i++) { sec2 = [...desk.msgs, ...mac.msgs].find(isSec) ?? null; if (!sec2) await sleep(30); }
-  check(!!sec2 && sec2.prompt.includes('OpenAI / Codex 被拦截') && sec2.prompt.includes('只是不派这个引擎的活'), '秘书看到 Mac 的 OpenAI / Codex 不可用（部分不可用）', sec2?.prompt?.match(/MacBook Pro[^\n]*/)?.[0]);
+  check(!!sec2 && sec2.prompt.includes('OpenAI / Codex 被拦截') && sec2.prompt.includes('只是不派这个引擎的活'), 'Awen 看到 Mac 的 OpenAI / Codex 不可用（部分不可用）', sec2?.prompt?.match(/MacBook Pro[^\n]*/)?.[0]);
   if (sec2) for (const a of [desk, mac]) if (a.msgs.includes(sec2)) a.send({ t: 'sup_done', roundId: sec2.roundId, ok: true, text: '' });
   // Codex 恢复：排着的 Codex 工人自动开始
   const at2 = Date.now();

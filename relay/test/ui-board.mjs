@@ -111,7 +111,7 @@ try {
     await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); localStorage.removeItem('errand.board.seen'); location.hash = '#/'; location.reload(); 1`);
     await sleep(2500);
     let s = await st();
-    check(s.shown && !s.open, `${name}：秘书聊天顶上有看板，默认折叠`, JSON.stringify(s));
+    check(s.shown && !s.open, `${name}：Awen 聊天顶上有看板，默认折叠`, JSON.stringify(s));
     check(s.h <= 44, `${name}：折叠时只是薄薄一条`, s.h);
     check(/1 件等你/.test(s.bar) && s.ask, `${name}：有等你回答时折叠条上醒目提示`, s.bar);
     check(!/新/.test(s.bar), `${name}：第一次打开不标变化`, s.bar);
@@ -146,7 +146,7 @@ try {
       await ev(`document.querySelector('.bgroup.t-waiting .bgroup-head').click(); 1`);
       await sleep(300);
       s = await st();
-      check(/求助了，等秘书接手/.test(s.groups?.[2]?.rows?.[0]?.line ?? ''), `${name}：求助没人接：在等条件（等秘书接手）`, JSON.stringify(s.groups?.[2]));
+      check(/求助了，等 Awen 接手/.test(s.groups?.[2]?.rows?.[0]?.line ?? ''), `${name}：求助没人接：在等条件（等 Awen 接手）`, JSON.stringify(s.groups?.[2]));
       check(!(await ev(`!!document.querySelector('.brow-more')`)), `${name}：没有“⋯看全文”按钮`);
       await shot(`out/board-mobile-open.png`);
       await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
@@ -171,12 +171,12 @@ try {
       check(await ev(`location.hash`) === `#/t/${A}`, `${name}：点一行进那个事项`, await ev(`location.hash`));
       await ev(`history.back(); 1`);
       await sleep(1200);
-      check((await st()).open, `${name}：回到秘书聊天，看板还是展开的`);
+      check((await st()).open, `${name}：回到 Awen 聊天，看板还是展开的`);
       csend({ t: 'heartbeat', visible: true });
       await sleep(1500);
-      check(!agentMsgs.some((m) => m.t === 'sup_run' && m.trigger === 'report'), `${name}：秘书不再跑定时汇报轮`);
+      check(!agentMsgs.some((m) => m.t === 'sup_run' && m.trigger === 'report'), `${name}：Awen 不再跑定时汇报轮`);
       const sup = await ev(`JSON.stringify([...(S.events.get(S.supervisor.id) ?? [])].filter((e) => e.kind === 'sup_msg' && e.report).length)`);
-      check(sup === '0', `${name}：秘书聊天里没有“事项进展”汇报消息`, sup);
+      check(sup === '0', `${name}：Awen 聊天里没有“事项进展”汇报消息`, sup);
     } else {
       await shot(`out/board-desktop.png`);
     }

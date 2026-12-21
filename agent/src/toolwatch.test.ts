@@ -1,10 +1,10 @@
 // 轮次中途的工具失败（suptools.ts 的 ToolWatch / ToolsLost / callWithRetry）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEAD_TOOLS } from './lead';
 import { ToolWatch, ToolsLost, ToolsNotLoaded, callWithRetry, classifyToolError, runWithToolsLoaded, toolNamesNote } from './suptools';
 
-const names = LEAD_TOOLS.map((t) => t.name);
+// 工具名只是名字（以前负责 AI 的那套，测的是 suptools 的通用逻辑）
+const names = ['list_workers', 'read_worker', 'create_worker', 'send_to_worker', 'say', 'update_status', 'request_confirm', 'check_commit', 'mark_done', 'list_tasks', 'read_task'];
 const use = (id: string, name: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
 const res = (id: string, text: string, isError = false) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: [{ type: 'text', text }] }] } });
 

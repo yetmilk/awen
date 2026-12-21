@@ -31,9 +31,9 @@ test('normRemote：ssh / https / 大小写 / .git / token / 端口 都归一成�
   assert.notEqual(normRemote('git@github.com:yetmilk/awen.git'), normRemote('git@github.com:someone/Errand.git'));
 });
 
-test('按 id 删改：短 id 能用，删掉的记下来、系统自动记的同一句不再加回来；秘书当场记的照记', () => {
+test('按 id 删改：短 id 能用，删掉的记下来、系统自动记的同一句不再加回来；Awen 当场记的照记', () => {
   const s = new LessonStore(tmp());
-  const a = s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '规则甲：先查再答', by: 'secretary' }).rule!;
+  const a = s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '规则甲：先查再答', by: 'secretary' }).rule!;
   const b = s.add('acc', P('Foo'), 'Foo', { rule: '规则乙：部署前看锁', problem: '锁被占', by: 'lead' }).rule!;
   assert.equal(s.find('acc', shortId(a))!.rule.id, a.id);
   assert.equal(s.find('acc', `[r:${shortId(b)}]`)!.key, P('Foo'));
@@ -46,8 +46,8 @@ test('按 id 删改：短 id 能用，删掉的记下来、系统自动记的同
   assert.equal(s.scope('acc', SECRETARY_SCOPE), undefined);
   assert.throws(() => s.removeById('acc', shortId(a)), /找不到/);
   // 复盘提案（by user）/ 事项沉淀（by lead）一模一样的不再加回来
-  assert.equal(s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '规则甲：先查再答', by: 'user' }).result, 'skipped');
-  assert.equal(s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '规则甲：先查再答', by: 'secretary' }).result, 'added');
+  assert.equal(s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '规则甲：先查再答', by: 'user' }).result, 'skipped');
+  assert.equal(s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '规则甲：先查再答', by: 'secretary' }).result, 'added');
   // 持久化
   const s2 = new LessonStore(path.dirname(s['dir']));
   assert.equal(s2.scope('acc', P('foo'))!.rules[0].rule, '规则乙：部署前先 --status 看锁');
@@ -145,7 +145,7 @@ function seedProd(dir: string) {
       name: 'errand',
       rules: [mk('77bb5d10', '部署前点以后不用问'), mk('fd8a311b', '改安卓原生代码时同时把 versionCode 加 1', 'versionCode 没加'), mk('8f1d6ce8', '被 versionCode 拦住用 --skip-apk', '只能 --skip-apk'), mk('d307e870', '入口要醒目')],
     },
-    secretary: { key: 'secretary', name: '秘书', rules: [mk('5045d321', '查事要读事项聊天'), { ...mk('cd027696', DUP_SECRETARY_RULE, '秘书：求助经常被退回 / 没人接'), by: 'user' as const }] },
+    secretary: { key: 'secretary', name: 'Awen', rules: [mk('5045d321', '查事要读事项聊天'), { ...mk('cd027696', DUP_SECRETARY_RULE, 'Awen：求助经常被退回 / 没人接'), by: 'user' as const }] },
   };
   fs.writeFileSync(path.join(dir, 'lessons', 'acc1.json'), JSON.stringify(data));
   // 另一个账号：只有 errand，没有 Remote Claude；有同一句秘书规则
@@ -153,14 +153,14 @@ function seedProd(dir: string) {
   return s;
 }
 
-test('迁移：不再删别人记下的秘书规则、关联 Remote Claude 和 errand、versionCode 两条并成一条；再跑一遍不改东西；别的账号不受影响', () => {
+test('迁移：不再删别人记下的 Awen 规则、关联 Remote Claude 和 errand、versionCode 两条并成一条；再跑一遍不改东西；别的账号不受影响', () => {
   const dir = tmp();
   seedProd(dir);
   const s = new LessonStore(dir);
   const log = migrateLessons(s);
   assert.equal(log.length, 3, log.join('\n'));
-  assert.match(log[2], /acc1：加了 \d+ 条初始秘书规则/);
-  assert.equal(s.scope('acc2', SECRETARY_SCOPE), undefined, '别的账号不加初始秘书规则');
+  assert.match(log[2], /acc1：加了 \d+ 条初始 Awen 规则/);
+  assert.equal(s.scope('acc2', SECRETARY_SCOPE), undefined, '别的账号不加初始 Awen 规则');
   // 用户自己记下的秘书规则不再被迁移悄悄删掉（以前按我们账号的情况删，对所有账号都跑）
   assert.ok(s.text('acc1', SECRETARY_SCOPE).includes('求助时写清'));
   assert.ok(s.text('acc1', SECRETARY_SCOPE).includes('查事要读事项聊天'));
@@ -178,36 +178,17 @@ test('迁移：不再删别人记下的秘书规则、关联 Remote Claude 和 e
   assert.deepEqual(migrateLessons(new LessonStore(dir)), []);
   assert.equal(fs.readFileSync(path.join(dir, 'lessons', 'acc1.json'), 'utf8'), before);
   // 已经有这一句：再记不会重复
-  assert.notEqual(s.add('acc1', SECRETARY_SCOPE, '秘书', { rule: DUP_SECRETARY_RULE, by: 'user' }).result, 'added');
+  assert.notEqual(s.add('acc1', SECRETARY_SCOPE, 'Awen', { rule: DUP_SECRETARY_RULE, by: 'user' }).result, 'added');
   // 别的账号：没有 Remote Claude，不动
   assert.equal(s.scope('acc2', P('errand'))!.rules.length, 1);
   assert.equal(s.aliasNames('acc2', P('errand')).length, 0);
 });
 
-test('秘书工具：删改只认用户这一轮亲口打的字；只在用户轮有；list_rules 带 id', () => {
+test('秘书输入：能删改的那一轮规则带 [r:id] 和用法说明；不能删改的没有', () => {
   const s = new LessonStore(tmp());
-  const r = s.add('acc', P('Foo'), 'Foo', { rule: '要删的规则', by: 'lead' }).rule!;
-  const listed = ruleTool(s, 'acc', 'list_rules', {}, undefined) as { scopes: { scope: string; rules: { id: string }[] }[] };
-  assert.equal(listed.scopes[0].rules[0].id, shortId(r));
-  assert.throws(() => ruleTool(s, 'acc', 'forget_rule', { id: shortId(r) }, undefined), /只有用户自己/);
-  assert.throws(() => ruleTool(s, 'acc', 'update_rule', { id: shortId(r), rule: 'x' }, '  '), /只有用户自己/);
-  assert.ok(s.find('acc', shortId(r)), '没删');
-  const up = ruleTool(s, 'acc', 'update_rule', { id: shortId(r), rule: '改过的规则' }, '把那条改成…') as { note: string };
-  assert.match(up.note, /已改成（Foo）/);
-  const del = ruleTool(s, 'acc', 'forget_rule', { id: shortId(r) }, '删掉那条') as { note: string };
-  assert.match(del.note, /已删掉/);
-  for (const t of ['list_rules', 'forget_rule', 'update_rule'] as const) {
-    assert.equal(SUP_TOOL_ROUNDS[t], 'user');
-    assert.equal(supToolAllowed(t, 'user'), true);
-    for (const tr of ['relay', 'report', 'extract', 'consolidate'] as const) assert.equal(supToolAllowed(t, tr), false, `${t} ${tr}`);
-  }
-});
-
-test('秘书输入：能删改的那一轮规则带 [r:id] 和用法说明；后台协调轮没有', () => {
-  const s = new LessonStore(tmp());
-  const r = s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '转话当场转', by: 'secretary' }).rule!;
+  const r = s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '转话当场转', by: 'secretary' }).rule!;
   const withIds = secretaryRulesSection({ rules: secretaryRules(s, 'acc', { ids: true }), nonce: 'n', trigger: 'user', canLesson: true, canEditRules: true });
   assert.ok(withIds.includes(`[r:${shortId(r)}]`) && withIds.includes('forget_rule'));
-  const relay = secretaryRulesSection({ rules: secretaryRules(s, 'acc'), nonce: 'n', trigger: 'relay', canLesson: true, canEditRules: false });
+  const relay = secretaryRulesSection({ rules: secretaryRules(s, 'acc'), nonce: 'n', trigger: 'consolidate', canLesson: true, canEditRules: false });
   assert.ok(!relay.includes('[r:') && !relay.includes('forget_rule'));
 });

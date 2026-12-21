@@ -15,7 +15,7 @@ export interface CodexCmd {
 
 let npmRoot: string | null | undefined;
 
-function globalNpmRoot(): string | null {
+export function globalNpmRoot(): string | null {
   if (npmRoot !== undefined) return npmRoot;
   try {
     const r = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', timeout: 15_000, windowsHide: true, shell: process.platform === 'win32' });
@@ -28,7 +28,7 @@ function globalNpmRoot(): string | null {
 
 const asCmd = (p: string): CodexCmd => (/\.(c|m)?js$/i.test(p) ? { cmd: process.execPath, pre: [p] } : { cmd: p, pre: [] });
 
-function onPath(name: string): string | undefined {
+export function onPath(name: string): string | undefined {
   const exts = process.platform === 'win32' ? ['.exe'] : [''];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     for (const e of exts) {
@@ -177,9 +177,10 @@ export function startDeviceLogin(c: CodexCmd, env: NodeJS.ProcessEnv, onCode: (x
 }
 
 /** Codex 有没有用 ChatGPT 账号登录（看 auth.json 里有没有令牌，不读出令牌） */
-export function chatgptLoggedIn(codexHome: string): boolean {
+export function chatgptLoggedIn(codexHome: string, subscriptionOnly = false): boolean {
   try {
     const auth = JSON.parse(fs.readFileSync(path.join(codexHome, 'auth.json'), 'utf8'));
+    if (subscriptionOnly && (auth?.OPENAI_API_KEY || (auth?.auth_mode && auth.auth_mode !== 'chatgpt'))) return false;
     return !!(auth?.tokens?.access_token || auth?.tokens?.refresh_token);
   } catch {
     return false;

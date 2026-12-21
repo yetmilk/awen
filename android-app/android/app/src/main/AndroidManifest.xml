@@ -48,7 +48,7 @@
         <activity
             android:name=".PushGuideActivity"
             android:exported="false"
-            android:label="推送设置"
+            android:label="消息提醒设置"
             android:theme="@style/AppTheme.NoActionBar" />
 
         <!-- 推送常驻连接。specialUse：targetSdk 35+ 上 dataSync 每天最多跑 6 小时，且不能开机自启 -->
@@ -60,6 +60,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a WebSocket to the user's own self-hosted Errand relay to deliver push notifications without Google Play services (FCM is unavailable)." />
         </service>
+
+        <!-- “等你处理”通知上的“稍后提醒” -->
+        <receiver
+            android:name=".SnoozeReceiver"
+            android:exported="false" />
 
         <!-- 开机 / App 更新后恢复推送连接 -->
         <receiver
@@ -106,4 +111,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 保存图片到相册：Android 10+ 走 MediaStore 不要权限，9 及以下才要 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- 麦克风：网页 getUserMedia({audio:true}) 录语音消息、通话。运行时申请由 Capacitor 的 BridgeWebChromeClient.onPermissionRequest 完成，
+         两个权限都要在这里声明，否则申请结果是“拒绝”，网页拿不到麦克风 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 </manifest>

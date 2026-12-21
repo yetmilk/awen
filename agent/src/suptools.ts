@@ -199,8 +199,23 @@ export class ToolWatch {
 }
 
 /**
+ * 把文字里提到的 errand 工具简称（say、update_status、send_to_worker…）改成真实调用名（mcp__errand__say…）。
+ *
+ * 12-13 14:04–14:36 两台电脑 16 轮负责 AI 失败，报错全是 “No such tool available: update_status” 这种不带前缀的名字
+ * （带前缀的完整名一次也没报过不存在）：模型照系统提示 / relay 报错里写的简称去调。所以发给 Claude 的系统提示和
+ * relay 回的报错（“先 say(awaitUser) …”）里不再出现简称，模型看到的名字就是能调的名字。
+ * 只换整词（前后不是字母、数字、下划线），已经带前缀的不会再加一遍。Codex 那条路工具名本来就不带前缀，不要用。
+ */
+export function withFullToolNames(text: string, names: readonly string[]): string {
+  const list = [...new Set(names)].filter((n) => /^[A-Za-z][\w-]*$/.test(n)).sort((a, b) => b.length - a.length);
+  if (!list.length || !text) return text;
+  const re = new RegExp(`(?<![A-Za-z0-9_])(${list.join('|')})(?![A-Za-z0-9_])`, 'g');
+  return text.replace(re, (n) => TOOL_PREFIX + n);
+}
+
+/**
  * 附在秘书 / 负责 AI 系统提示末尾：写清工具的真实调用名。
- * 系统提示里为了好读都写简称（say、send_to_worker…），但进程内 MCP 工具的真实名字带 mcp__errand__ 前缀，
+ * 系统提示里的工具名已经用 withFullToolNames 换成完整名；但输入（relay 写的说明、工人的回复）里还可能有简称，
  * 模型有时照简称调，报 “No such tool available”，然后整轮放弃（12-13 14:20–14:31 连续多轮）。
  */
 export function toolNamesNote(names: readonly string[]): string {
@@ -209,13 +224,13 @@ export function toolNamesNote(names: readonly string[]): string {
   return `
 
 ## 工具的调用名（重要）
-上面说到的工具名（${names.slice(0, 4).join('、')}…）都是简称。调用时名字必须带前缀 ${TOOL_PREFIX}，例如 ${ex} 要调 ${TOOL_PREFIX}${ex}。
+工具的真实调用名都带前缀 ${TOOL_PREFIX}，例如 ${ex} 要调 ${TOOL_PREFIX}${ex}。输入、工具结果里出现不带前缀的简称（${names.slice(0, 4).join('、')}…）时，指的就是带前缀的那个工具。
 这一轮能用的工具（完整调用名）：${names.map((n) => TOOL_PREFIX + n).join('、')}。
 万一报 “No such tool available”，多半是名字没带前缀：马上换成带前缀的完整名字重调，不要说工具不可用，也不要因此放弃这一轮。`;
 }
 
 /** 只读的工具：服务器响应超时时可以原样再调一次（不会重复做事） */
-export const READ_ONLY_TOOLS = new Set(['list_workers', 'read_worker', 'check_commit', 'list_closed_tasks', 'list_tasks', 'read_task']);
+export const READ_ONLY_TOOLS = new Set(['list_workers', 'read_worker', 'check_commit', 'list_closed_tasks', 'list_tasks', 'read_task', 'read_chat']);
 
 /** 只读工具调服务器：超时再试一次（别的错误、写操作不重试） */
 export async function callWithRetry<T>(name: string, call: () => Promise<T>, tries = 2): Promise<T> {

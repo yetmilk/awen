@@ -1,7 +1,9 @@
 // 三端共用的消息协议。relay 和 agent 用 `import type` 引用，网页客户端按同样的结构手写。
+import type { DataDirProgress, DataDirScope } from './datadir';
 import type { ModelList, ProviderId, ProviderInfo, ResearchOutput, ResearchStep } from './routing';
 import type { ConnectAction, ConnectState } from './connect';
 import type { EffortLevel } from './effort';
+import type { AwenAgentTiming } from './awentiming';
 
 export interface ProjectInfo {
   /** agent 发来的是电脑内的项目 id；relay 发给网页时改成 `<电脑 id>/<项目 id>`，保证多台电脑之间不重复 */
@@ -26,6 +28,10 @@ export interface ProjectInfo {
   /** git 远程地址（origin，没有就是第一个远程；归一化成“主机/路径”，不带用户名和 token，见 shared/gitremote.ts）：
    * 几台电脑上项目名不同但远程地址一样的，项目规则自动关联成一份 */
   remote?: string;
+  /** relay 发给网页时带上：同一个仓库在几台电脑上算一个项目（按远程地址归组，见 relay/src/projectgroup.ts） */
+  group?: { key: string; name: string };
+  /** 项目目录不是 git 仓库、下面有 git 子仓库（agent/src/multirepo.ts）：工人不排队、并行，改哪个子仓库就给它开自己的 worktree */
+  multiRepo?: boolean;
 }
 
 /** 工人隔离方式：worktree 每个工人一个 git worktree；shared 都在项目目录里干活，同一时间只跑一个 */
@@ -77,6 +83,8 @@ export interface GitInfo {
   base?: string;
   /** 工作目录里没提交的改动数 */
   dirty: number;
+  /** 请求带了 from（工人分支切出来的分支，不是 base）：切出来的那一点已经在远端的 base 上（不会把别的分支的提交一起推上去） */
+  forkOnBase?: boolean;
   /** 分支上比 base 多的提交数 */
   ahead: number;
   /** 有没有远程仓库 */
@@ -89,6 +97,8 @@ export interface GitInfo {
   /** 这版 agent 支持一键收尾（ship）；shipBlocked 和 mergeBlocked 一样，只是工人分支没提交的改动不算（会先提交） */
   ship?: boolean;
   shipBlocked?: string;
+  /** 工人分支自己动过没有（提交 / 合并……，看 reflog，agent/src/closecheck.ts）：false = 只读查询那种一个改动都没有；旧版 agent 不报 */
+  touched?: boolean;
 }
 
 /** ship：一键收尾——提交、把远端 base 合进工人分支、合并到本地 base、推送 base；有冲突就停 */
@@ -106,15 +116,13 @@ export interface MachineInfo {
   /** agent 支持在手机上添加 / 移除项目 */
   manageProjects?: boolean;
   /** 这台电脑的 agent 支持 worktree 隔离（新会话在独立分支里干活） */
+  canCollaborate?: boolean;
   worktree?: boolean;
   /** 这台电脑的 agent 支持文件面板和提交 / 推送 / PR */
   files?: boolean;
   /** 这台电脑的 agent 能运行总管 */
   supervisor?: boolean;
-  /** 这台电脑的 agent 能运行事项负责 AI（features 有 lead） */
-  lead?: boolean;
-  /** 能用 Codex 跑负责 AI（电脑端报了 lead_codex） */
-  leadCodex?: boolean;
+  secretaryCodex?: boolean;
   /** 电脑端的代码版本（agent 所在 git 仓库；不是 git 仓库或老版 agent 没有） */
   version?: AgentVersionInfo;
   /** 谁在管这个 agent 进程（退出后会不会自动起来） */
@@ -137,6 +145,14 @@ export interface MachineInfo {
   release?: string;
   /** 在线时这台电脑的网络能不能调通它用的模型引擎；ok 为 false（用到的引擎全不通）时按离线处理，界面显示“网络不可用：reason”；部分引擎不通见 net.engines */
   net?: NetStatus;
+  /** 支持在设置里看 / 搬数据目录、清理半成品工作目录（features 有 datadir，见 shared/datadir.ts） */
+  datadir?: boolean;
+  /** 硬盘和文件位置能看每个工作目录的占用、收起、改防爆盘策略（features 有 stow） */
+  stow?: boolean;
+  /** 这台电脑能用 Antigravity CLI 跑 Awen（聊天、后台判断） */
+  secretaryGemini?: boolean;
+  /** Claude 以外两家的额度（电脑上报 providers 时带的）：openai 是 Codex 的 5 小时 / 每周窗口，google 是 agy usage 按型号的剩余 */
+  quotas?: { openai?: PlanUsage; google?: import('./gemini').GeminiQuota };
 }
 
 /** 电脑端的代码版本 */
@@ -153,6 +169,8 @@ export interface AgentVersionInfo {
   behind?: number;
   /** 上次 git fetch 成功的时间 */
   fetchedAt?: number;
+  /** 这个进程启动时代码目录的提交（commit 是代码目录现在的，合并 / 拉代码后会变，进程跑的还是启动时的） */
+  running?: string;
   /** 安装包版（桌面 App / 一行命令安装）：这台的版本号，例如 1.4.0（git 版没有） */
   pkg?: string;
   /** 安装包版：服务器上最新发布的版本号 */
@@ -176,18 +194,49 @@ export interface UpdateStatus {
   auto?: boolean;
 }
 
+export type SwitchMode = 'ask' | 'auto' | 'wait';
+export interface Switching {
+  claude: SwitchMode;
+  codex: SwitchMode;
+  toCodex?: string;
+  toClaude?: string;
+  /** Gemini 用不了时（老设置没有 = 先问我） */
+  gemini?: SwitchMode;
+  /** 换到 Gemini 时用哪个型号 */
+  toGemini?: string;
+  /** 谁先接手（按顺序找第一个这台电脑能用的；老设置没有 = Claude ↔ ChatGPT 互相接手，Gemini 不参与） */
+  order?: ('claude' | 'openai' | 'google')[];
+}
+export interface SwitchWait {
+  since: number;
+  id: string;
+  reason: string;
+  model: string;
+  backup?: string;
+  mode: SwitchMode;
+}
+export interface SwitchState {
+  switchWait?: SwitchWait;
+  takeoverModel?: string;
+  switchOnce?: string;
+  fixedModel?: boolean;
+  fixedAccount?: string;
+}
 export interface ClaudeAccountsInfo {
+  rotation?: string[];
   active: string;
   profiles: {
     id: string;
     label: string;
     limitedUntil?: number;
+    limitedModels?: Record<string, number>;
     auth?: 'signed_in' | 'signed_out' | 'signing_in' | 'login_failed';
     identity?: string;
   }[];
 }
 
 export type ClaudeAccountAction =
+  | { action: 'rotation'; ids: string[] }
   | { action: 'add'; label: string }
   | { action: 'login' | 'cancel_login' | 'remove'; accountId: string }
   | { action: 'rename'; accountId: string; label: string }
@@ -228,7 +277,11 @@ export interface ContextUsage {
 
 export type SessionState = 'idle' | 'running' | 'error' | 'stopped';
 
-export interface SessionMeta {
+export interface SessionMeta extends SwitchState {
+  /** 上次带给执行会话的“你的规矩”的指纹（变了才重新带） */
+  ruleDocKey?: string;
+  /** 仅新建事项时可选；保留绑定，失效时绝不退回本机执行。 */
+  peer?: import('./collaboration').PeerChoice;
   id: string;
   /** 会话类型：工人（默认，没有这个字段）/ 总管（每个账号一个，不在会话列表里）/ 事项负责 AI（每个事项一个，聊天就是事项页） */
   type?: 'worker' | 'supervisor' | 'lead';
@@ -264,6 +317,10 @@ export interface SessionMeta {
   archivedAt?: number;
   /** 运行中发来的消息，等当前任务结束后依次执行（还没进时间线） */
   queued?: QueuedMessage[];
+  /** 本轮不能立即发送的原因，由 relay 按实际运行的引擎判断，和下一轮选的型号无关。 */
+  injectBlocked?: string;
+  /** 仅交互式 Codex 当前轮返回，插话时原样带回，避免跨轮。 */
+  steerTurnId?: string;
   /** 用户点了停止：排队的消息先不自动执行，等用户手动发送或删除 */
   queuePaused?: boolean;
   /** 上下文用量（最近一次任务结束时） */
@@ -298,6 +355,14 @@ export interface SessionMeta {
   quick?: QuickInfo;
   /** 秘书会话：你已经读到第几条（seq）。哪台设备打开秘书聊天都往前挪，各端据此算未读数（见 relay/src/supread.ts） */
   supReadSeq?: number;
+  /** 停靠中（电脑上进程留着等后台任务完成通知，见 agent/src/turnend.ts）：后台任务完成会自己醒；没有就没人叫醒它 */
+  parked?: { bg: number; crons: number; at: number; tasks?: BgTaskInfo[] };
+  /** 留在后台的任务没人接着处理：结束了工人没醒（ended）、进程没了（gone：电脑端重启 / 断开）。工人再开始干活就清掉（见 relay/src/waitwake.ts） */
+  bgLost?: { why: 'ended' | 'gone'; tasks: BgTaskInfo[]; at: number };
+  /** 声明在等、但没有进程会自己醒时，系统叫醒它的记录（见 relay/src/waitwake.ts）：key 是这串等待的开始时间 */
+  waitWake?: { key: number; n: number; at: number };
+  /** 共用目录的项目里不排队：负责 AI 确认它和同目录的工人不冲突（create_worker / send_to_worker 带 parallel，见 relay/src/dirqueue.ts） */
+  dirShare?: boolean;
 }
 
 /** 快速查询的阶段：running 在查 / done 查到了 / needs_task 查到一半发现要改东西，停下问你 / timeout 超时停下 / failed 出错 / tasked 已转成事项 / skipped 你点了算了 */
@@ -319,6 +384,15 @@ export interface QuickInfo {
   project?: string;
   /** 答案里的“建议下一步”（工人写的“建议下一步：X”，从 answer 里拿出来单独放；结果卡片下出【开事项去做】按钮） */
   nextSteps?: string[];
+  /** 结果已交给 Awen、等她消化后回复你（at 交出时间、tries 交了几轮；told 已回过你 / 已照原样发出，见 relay/src/quickback.ts） */
+  back?: { at: number; tries: number; told?: number; note?: string; /** 自动转成事项前是哪一步（needs_task / timeout） */ was?: QuickState };
+  /**
+   * 自动转成的事项第一次报做完时这一轮的结论（见 relay/src/quicktask.ts）：记下了就不再回传第二次（relay 重启后也不重复）。
+   * via back 交给 Awen 消化后跟你说（执行 AI 没说整件事做完）/ result 整件事做完了，走事项原来的结果消息
+   */
+  taskResult?: { at: number; via: 'back' | 'result'; summary: string; answer?: string; nextSteps?: string[] };
+  /** 查询工人起的事项标题（回答里“【事项标题】xxx”那一行，精炼好记）：转成事项时用它，没有才拿问题截短 */
+  taskTitle?: string;
 }
 
 /**
@@ -337,8 +411,13 @@ export interface AutoResume {
   total?: number;
   /** 换个 Claude 账号继续（这台电脑有没被限住的备用账号） */
   failover?: boolean;
+  fallbackModel?: string;
   /** 不再自动继续：你取消了 / 次数用完了（这时就要你处理了） */
   off?: 'cancelled' | 'exhausted';
+  /** 上一次自动继续真正发给工人的时间（之后干了一阵才又被电脑端重启打断的，不算“连着”被打断，见 relay/src/restartresume.ts） */
+  resumedAt?: number;
+  /** 这一串里因为电脑端重启自动继续了几次（防失控的总上限） */
+  restarts?: number;
 }
 
 /** 自动继续时发给工人的话 */
@@ -383,40 +462,55 @@ export interface PendingInfo {
   sys?: 'quota' | 'restart' | 'api';
   /** 额度用完时：预计恢复的时间（来自那台电脑上报的账号状态；不知道就没有） */
   until?: number;
+  /** 等你验收时要你看的成品（视频 / 截图，执行 AI 用 deliverables 交的）：待你处理的卡片上直接放 */
+  media?: DeliverItem[];
+  /** 没走 deliverables 的电脑上的视频 / 截图文件（执行 AI 在汇报里写的路径） */
+  mediaFiles?: { projectId: string; sessionId: string; path: string }[];
 }
 
 /** 总管的设置（存在总管会话里） */
 export interface SupervisorSettings {
+  switching?: Switching;
   /** 秘书在等你打字确认的动电脑操作（你在秘书聊天里回“同意”就执行；说了别的就清掉） */
   confirm?: SupConfirm;
   /** 账号内的电脑 id；不设就用第一台在线、支持总管的电脑 */
   machineId?: string;
-  /** 模型别名（sonnet / haiku / opus）；不设用 sonnet */
+  /** 秘书的 Claude 别名或型号 ID、OpenAI 型号 ID；不设用 opus */
   model?: string;
-  /** 分角色的模型：秘书（以后代替 model）/ 事项负责 AI（默认 sonnet）/ 后台协调轮（预留，先沿用秘书） */
-  models?: { secretary?: string; lead?: string; coordinator?: string };
-  /** 负责 AI 能不能自己回答工人的问题（工人在等回答时）；默认能（false 关掉：只有你发消息那一轮能回） */
-  leadAnswersWorkers?: boolean;
-  /** 秘书主动汇报的间隔（分钟）：你在软件里时每隔这么久、事项有变化才汇报一次；0 关掉；不设用默认（10） */
-  reportEveryMin?: number;
+  /** 分角色的模型：秘书（以后代替 model）/ 事项负责 AI（默认 sonnet）/ 整理记忆（含偏好提炼）/ 后台协调轮 */
+  models?: { secretary?: string; lead?: string; light?: string; coordinator?: string };
   /** 每日复盘提案的间隔（天）：relay 每隔这么久读摩擦记录、在秘书聊天里发改进提案；0 关掉；不设用默认（1） */
   reviewEveryDays?: number;
   /** 当前电脑（账号内的电脑 id）：之后新开的事项、新派的工人都在这台；已经在跑的不迁移。你点顶部的“当前电脑”或对秘书说“现在用台式机”切换 */
   currentMachineId?: string;
-  /** 合并、推送、部署前先问你（新账号第一次使用时选，设置 → 秘书和负责 AI 里能改）：true 时负责 AI 的 request_confirm 挂成确认，你点“同意”才执行；不设 / false 系统直接执行 */
+  /** 合并、推送、部署前先问你（新账号第一次使用时选，设置 → AI 怎么干活 里能改）：true 时负责 AI 的 request_confirm 挂成确认，你点“同意”才执行；不设 / false 系统直接执行 */
   shipAsk?: boolean;
   /** 秘书 / 事项负责 AI 的思考强度（shared/effort.ts）；不设 = 跟随电脑上 Claude Code 的设置 */
   effort?: EffortLevel;
   leadEffort?: EffortLevel;
-  /** 负责 AI 选了 OpenAI（Codex）型号、没有能连上 OpenAI 的电脑时：claude（默认）自动用 Claude 顶上，连上后换回；ask 停下来问你 */
-  leadFallback?: 'claude' | 'ask';
+  /** Claude 不可用时自动切到 Codex：默认只用 ChatGPT 订阅，openai 也允许 API Key，off 关闭。 */
+  claudeFallback?: 'subscription' | 'openai' | 'off';
+  /** Awen 后台几类活各用的型号（relay/src/awenmodels.ts）；没设的跟聊天（model）一样 */
+  awenModels?: Partial<Record<AwenJob, string>>;
+  /** 哪几行是用户在聊天里让 Awen 改的（set_my_model，记时间）；在设置里手动改过就去掉 */
+  awenModelsSaid?: Partial<Record<AwenJob | 'chat', number>>;
+  /** Awen 手动选了别人共享的型号（跨账号授权的 id，relay/src/awenpeer.ts）：能用就每轮借它；选自己的型号时清掉 */
+  peerModel?: string;
+  /** 关了“自己的用不了时借别人共享的”（默认借） */
+  noBorrow?: true;
 }
 
+/** Awen 后台的几类活（和 SupTrigger 同名）：事项有动静时看一眼 / 判断要不要你验收 / 替系统转告你 / 回看你的话改规矩 */
+export type AwenJob = 'manager' | 'accept' | 'voice' | 'habits';
+
 /** 网页看到的总管状态 */
-export interface SupervisorInfo {
+export interface SupervisorInfo extends SwitchState {
   /** 总管会话 id（聊天记录就是它的事件） */
   id: string;
   settings: SupervisorSettings;
+  /** 整理记忆和提炼偏好的出厂型号，可由服务器配置。 */
+  lightDefault?: string;
+  memoryOnline?: boolean;
   /** 实际运行总管的电脑（离线时是指定的那台；没有可用的电脑时为空） */
   machineId?: string;
   /** 总管所在电脑在线、支持总管 */
@@ -426,8 +520,6 @@ export interface SupervisorInfo {
   /** 支持总管的电脑（设置里可以选） */
   machines: string[];
   lastSeq: number;
-  /** 有能跑事项负责 AI 的电脑在线（没有时事项退回“工人结果直接进需要你”） */
-  leadOnline?: boolean;
   /** 跑秘书的那台电脑在线，但电脑端是旧版（跑不了秘书，要更新） */
   outdated?: boolean;
   /** 秘书在等你打字确认的动电脑操作（你在秘书聊天里回“同意”就执行，回“不用了”就取消，说别的确认照旧挂着） */
@@ -438,11 +530,17 @@ export interface SupervisorInfo {
   readSeq?: number;
   /** 秘书说的话里还没读的条数（seq > readSeq 的 sup_msg）；入口上的红色数字 */
   unread?: number;
+  /** 首选模型暂不可用、Awen 正在用的备用型号：顶栏小字显示，不再发进聊天 */
+  fallbackModel?: string;
+  /** Awen 这一轮 / 上一轮借的别人共享的型号（顶栏小字“借用 XX 共享的 …”） */
+  borrowing?: { owner: string; model: string };
 }
 
 /** 总管消息上的按钮：点了以后作为“你”的消息发出去——带 sessionId 的直接发给那个工人，不带的发给总管 */
 export interface SupOption {
   label: string;
+  /** 网页内的链接（#/ 开头）：点了直接打开这个页面，不发消息（系统发的通知用，例如授权后“用它开个事项”） */
+  href?: string;
   /** 实际发送的文字（不填就是 label；发给工人的按钮没有这个字段，只发 label） */
   text?: string;
   sessionId?: string;
@@ -456,6 +554,8 @@ export interface SupOption {
   review?: { id: string; act: 'open' | 'ignore' | 'rule' };
   /** “要不要记下来”的按钮：keep 记下 / skip 不用（id 是偏好条目 id；relay 处理，不发给秘书） */
   pref?: { id: string; act: 'keep' | 'skip' };
+  /** Awen 回看聊天看出来、要先问你的习惯：keep 记进规矩 / skip 不用（relay/src/habits.ts；relay 处理，不发给秘书） */
+  habit?: { id: string; act: 'keep' | 'skip' };
   /** 反馈卡（report_errand_issue 起草的）的按钮：send 发给 Awen 开发者 / skip 不发（id 是草稿 id；relay 处理，不发给秘书，见 relay/src/feedbackhub.ts） */
   feedback?: { id: string; act: 'send' | 'skip' };
   /** 快速查询卡片的按钮：task 改成 / 转成事项（查询还在跑就先停下）/ skip 算了（id 是查询工人的会话 id；relay 处理，不发给秘书，见 relay/src/quickquery.ts） */
@@ -465,7 +565,12 @@ export interface SupOption {
    * task / quick 是这条结果从哪来的（事项 id / 快速查询工人的会话 id）；relay 处理，不发给秘书
    */
   next?: { act: 'open' | 'skip'; i?: number; goal?: string; task?: string; quick?: string };
+  /** 等你验收的提醒上的【验收通过】（task 事项 id，gate 是 WorkLog.acceptGate.id；relay 处理，不发给秘书） */
+  accept?: { task: string; gate: string };
 }
+
+/** 旧电脑端、只读查询和兼容模式没有交互式轮次。 */
+export const CODEX_QUEUE_ONLY = '本轮 Codex 未开启插话';
 
 export interface QueuedMessage {
   id: string;
@@ -474,24 +579,54 @@ export interface QueuedMessage {
   /** 总管转达的（没有就是你自己发的） */
   source?: MessageSource;
   /** 立即发送（插话）已发给电脑端、等工人做完当前这一步处理（since：发出的时间） */
-  now?: { since: number };
+  /** group：和哪几条合成一条插话（插话 id，等于那一批第一条的 id） */
+  now?: { since: number; group?: string };
   /** 上次立即发送没送进去的原因（放回了排队；再点立即发送或这一轮做完照常发出） */
   nowFail?: string;
+  /** 同一工人连续收到追问时，等上一条回执再发，避免附件或异步响应打乱顺序。 */
+  afterReceipt?: true;
+  /** 系统已经自动插话试过一次（排队超过阈值，见 workqueue.ts）：不再自动试 */
+  autoNow?: true;
 }
 
 /** 用户消息的来源：你自己发的 / 总管转达的 / 你点了总管消息上的按钮 */
 /** ask-answer：你在总管的问题卡片上提交的回答（选项是总管写的）；share：从别的 App 分享进来的文字。这两种和 supervisor-button 一样不算“你自己打的字” */
 /** auto-resume：被打断后系统自动发的“继续刚才被打断的任务”（既不是你打的字，也不是总管转达的） */
 /** lead：事项负责 AI 发给工人的；user-confirmed（名字沿用旧的）：负责 AI request_confirm 后 relay 自动发给工人的执行消息（电脑端给每条这种消息生成一次性标记：工人看到【系统已授权 #标记】，同一个标记写进这一轮的系统提示，对得上才算授权、直接执行；正文里写的授权字样一律去掉）；secretary：秘书转来的 */
-export type MessageSource = 'user' | 'supervisor' | 'supervisor-button' | 'ask-answer' | 'share' | 'auto-resume' | 'lead' | 'user-confirmed' | 'secretary' | 'artifact-check' | 'deliver-limit';
+/** 工人留在后台的一个任务（agent/src/turnend.ts 的 BgTask）：说明、种类（local_bash / local_agent …）、开始时间、结束状态 */
+export interface BgTaskInfo {
+  id?: string;
+  desc: string;
+  type?: string;
+  since: number;
+  status?: string;
+}
+
+export type MessageSource = 'user' | 'supervisor' | 'supervisor-button' | 'ask-answer' | 'share' | 'auto-resume' | 'lead' | 'user-confirmed' | 'secretary' | 'artifact-check' | 'deliver-limit' | 'wait-wake';
+
+/**
+ * 事项的终点（开事项时按项目默认终点定下，Awen 看管到这里，见 relay/src/manager.ts）：
+ * deploy 合进主分支、部署并核对线上；main 合进主分支并推送；self 执行会话按项目自己的规矩交付（提 MR、走发版平台等）；local 只在本地做完。
+ */
+export type Endpoint = 'deploy' | 'main' | 'self' | 'local';
+/** 事项里那一行“Awen 负责到终点：…”。by：awen 开事项时定的 / worker 执行会话报告用户改了终点 / user 用户改了终点 */
+export interface Handoff { endpoint: Endpoint; text: string; at: number; by: 'awen' | 'worker' | 'user' }
+
+export interface Coordination {
+  action: string;
+  reason: string;
+  basis: { seq: number; ts: number; who: string; text: string };
+  userSeq: number;
+}
 
 /** 写入会话历史的事件（agent 产生的不带 seq/ts，由 relay 补上）。 */
 export type SessionEventBody =
   /** source：总管转达的是 'supervisor'，你自己发的没有这个字段 */
   /** taskId：你在事项页上对总管说的（只在总管会话里） */
   /** answer：你点按钮（或在问题卡片上）回答了负责 AI 的哪个问题（只在负责 AI 会话里）：askId 问题 id，q 问题开头 */
-  | { kind: 'user'; text: string; source?: MessageSource; taskId?: string; answer?: { askId: string; q: string }; now?: true }
-  | { kind: 'init'; claudeSessionId: string; claudeAccountId?: string; model?: string }
+  /** 发给工人的消息怎么送达的（workqueue.ts）：via direct 直接发 / queue 排队后发 / now 插话；queuedAt 进排队的时间（合并的取最早一条）；merged 合了几条 */
+  | { kind: 'user'; text: string; coordination?: Coordination; source?: MessageSource; taskId?: string; answer?: { askId: string; q: string }; now?: true; retryAfterError?: true; via?: 'direct' | 'queue' | 'now'; queuedAt?: number; merged?: number; /** Awen 聊天里引用回复的那条（shared/quote.ts；事项页的引用拼在 text 里） */ replyTo?: import('./quote').QuoteRef; /** 在待办上点“和 Awen 聊这条”发的：哪条待办（shared/todo.ts） */ todo?: { id: string; title: string }; /** 防回复撞车：用户开始打这条时画面里最新那条消息的编号（relay/src/typebase.ts） */ baseSeq?: number }
+  | { kind: 'init'; steerTurnId?: string; claudeSessionId: string; claudeAccountId?: string; model?: string }
   | { kind: 'snapshot'; commit: string; reason: 'task' | 'before_rollback' }
   | { kind: 'snapshot_skipped'; reason: string }
   | { kind: 'text'; text: string }
@@ -503,15 +638,16 @@ export type SessionEventBody =
       stats?: { path?: string; added: number; removed: number };
     }
   | { kind: 'tool_result'; id: string; ok: boolean; output: string }
-  | { kind: 'status'; state: SessionState }
-  | { kind: 'result'; ok: boolean; summary: string; costUsd?: number; durationMs?: number; turns?: number }
+  | { kind: 'status'; state: SessionState; /** 交了结果、进程因为后台任务 / 定时唤醒留着（停靠，见 agent/src/turnend.ts）：完成时它会自己开新一轮 */ parked?: { bg: number; crons: number; tasks?: BgTaskInfo[] }; /** 停靠中后台任务都结束了，工人却没接着处理（进程随后退出）：relay 叫醒它 */ bgLost?: { why: 'ended' | 'gone'; tasks: BgTaskInfo[] } }
+  | { kind: 'result'; usage?: TokenUsage; model?: string; ok: boolean; summary: string; costUsd?: number; durationMs?: number; turns?: number }
   | { kind: 'error'; message: string }
   /** 这一轮被打断的原因（电脑端按 SDK 的错误和额度状态判断，不看工人写的字）：额度 / API 出错 / 网络 / 登录失效；until 额度恢复时间，failover 有备用账号可以换 */
-  | { kind: 'interrupt'; reason: 'quota' | 'api' | 'network' | 'auth'; until?: number; failover?: boolean; status?: number }
+  | { kind: 'interrupt'; reason: 'quota' | 'api' | 'network' | 'auth'; until?: number; failover?: boolean; modelOnly?: boolean; status?: number }
   | { kind: 'rollback'; commit: string }
   /** 工人用 report_status 工具声明的状态。text：done 是一句话总结，needs_decision 是问题，blocked 是缺什么 */
   /** commit / tests：这一轮提交的 sha、测试结果（工人说的；relay 记成步骤的证据并核对 commit） */
-  | { kind: 'report'; status: ReportStatus; text: string; options?: string[]; brief?: DecisionBrief; commit?: string; tests?: string; waitingFor?: string }
+  /** goalDone（只有 done 带）：true 整件事都办完了（系统核对后收尾关闭事项，要用户看的先挂进“待你处理”）；false / 没有 只是这一轮做完了 */
+  | { kind: 'report'; status: ReportStatus; text: string; options?: string[]; brief?: DecisionBrief; commit?: string; tests?: string; waitingFor?: string; goalDone?: boolean; handoff?: boolean; endpoint?: Endpoint; endpointText?: string; title?: string; goal?: string }
   /** 工人交的成品图片 / 视频（report_status 的 deliverables）。agent 发来的带电脑上的路径；relay 登记后换成只有 id 的样子存下
    *  （工人会话和事项聊天里都存一条；事项聊天里的带 from 工人 id、title 工人标题、text 给负责 AI 看的附件行） */
   | { kind: 'deliver'; items: DeliverItem[]; from?: string; title?: string; text?: string }
@@ -549,7 +685,7 @@ export type SessionEventBody =
       /** 提到的电脑（电脑 id）：电脑上的 Awen 要更新 / 更新失败 / 要手动重启，点了进电脑和设置页 */
       machineCards?: string[];
       remind?: boolean;
-      /** relay 发的“做完了，待关闭”卡片（事项 id）：每件一行结果 + 【关闭】【还有问题】，几件一起做完合成一条；按事项现在的状态显示（关了 / 又在办了就没有按钮） */
+      /** 旧版（12-21 前）relay 发的“做完了，待关闭”卡片（事项 id；现在不再发，历史消息里的按普通事项卡片显示）：每件一行结果 + 【关闭】【还有问题】，几件一起做完合成一条；按事项现在的状态显示（关了 / 又在办了就没有按钮） */
       doneCards?: string[];
       /** 提醒的是事项的哪个问题（事项 id → 那个问题 / 确认开始的时间）：网页据此判断这条提醒是不是还是最新的（换了新问题、处理完了就不再显示“要你处理”） */
       asks?: Record<string, number>;
@@ -565,19 +701,33 @@ export type SessionEventBody =
       reportRows?: { taskId?: string; text: string }[];
       /** relay 发的“事项有结果了”（秘书替你开的事项办完 / 办不成 / 关闭时，结果摘要发回秘书聊天，见 relay/src/taskresult.ts）：值是那个事项的 id */
       result?: string;
-      /** 秘书在后台协调轮里主动告诉你的大事（alert_user：发现 bug、事项卡死……，见 relay/src/alerts.ts） */
+      /** 系统要说的事由 Awen 用自己的话说过了（见 relay/src/voice.ts）；没有就是模板原话 */
+      voiced?: boolean;
+      /** 旧版秘书在后台协调轮里主动告诉你的大事（alert_user，已停用；旧消息里还有） */
       urgent?: boolean;
       /** 快速查询（秘书 quick_query 派的只读工人，见 relay/src/quickquery.ts）：id 查询工人的会话 id，state 这条消息对应的阶段 */
       quick?: { id: string; state: QuickState; q: string };
+      /** 事项结果的完整内容（执行 AI 的汇报）：聊天里只显示 detail 那一两句，这个只给 Awen 自己读（用户追问时照它答） */
+      full?: string;
+      /** 等你验收的提醒附上的成品（工人交的视频 / 截图，网页按 id 直接播放，见 relay/public/acceptgate.js） */
+      media?: DeliverItem[];
+      /** 等你验收的提醒附上的电脑上的文件（执行 AI 汇报里写的路径，没走 deliverables 时）：按那个会话的工作目录找 */
+      mediaFiles?: { projectId: string; sessionId: string; path: string }[];
+      /** 新用户第一次用时 relay 发的报到消息（relay/src/firstrun.ts）：rule 刚记进规矩的那条（网页显示成“记下了”）；pair 带一张“把电脑接进来”卡片（relay/public/onboard.js） */
+      firstRun?: { rule?: string; pair?: boolean };
+      /** 这条是 Awen 借别人共享的型号回的：底下一行小字（“用 XX 共享的 … 回的”，relay/src/awenpeer.ts） */
+      via?: string;
+      /** 提到的待办（待办 id）：显示成能勾、能点开、能开事项的待办卡片（relay/public/todos.js） */
+      todoCards?: string[];
     }
   /** 你点了总管消息上的第 index 个按钮（of 是那条消息的 seq） */
   | { kind: 'sup_choice'; of: number; index: number }
   /** 会话里的提示（账号切换、电脑离线等） */
-  | { kind: 'notice'; text: string; /** 负责 AI 的 Codex 连不上、停下来问你（事项的 engineWait 还在时显示按钮） */ engineAsk?: boolean }
+  | { kind: 'notice'; text: string; handoff?: Handoff; habit?: { sid: string; id: string; type: 'ask' | 'receipt' | 'saved' | 'dismiss'; project: string; words?: string[]; items?: Pick<PrefItem, 'text' | 'topic' | 'projectId'>[] }; /** 负责 AI 的 Codex 连不上、停下来问你（事项的 engineWait 还在时显示按钮） */ engineAsk?: boolean }
   /** 终端的开关记录（审计用：只记“打开了终端 / 结束了终端”，不记终端里的输入输出） */
   | { kind: 'terminal'; text: string }
   /** 总管跑了一轮（不显示，记录触发原因和这批工人，方便排查） */
-  | { kind: 'sup_round'; trigger: SupTrigger; workers?: string[]; ok?: boolean; error?: string; model?: string; costUsd?: number }
+  | { kind: 'sup_round'; usage?: TokenUsage; trigger: SupTrigger; workers?: string[]; decisionKeys?: string[]; ok?: boolean; error?: string; model?: string; costUsd?: number }
   /**
    * 事项负责 AI 说的话（只在负责 AI 会话里）。awaitUser：在等你回答（进“需要你”、推送）；confirm：要你打字确认的操作；
    * answered：负责 AI 替你回答了在等回答的工人（记下来方便你事后看）；system：系统说明（迁移、执行结果、自动推进暂停……）；migrated：从总管聊天复制过来的
@@ -600,21 +750,33 @@ export type SessionEventBody =
     }
   /** 立即发送（插话）的结果：电脑端 → relay，relay 不记进时间线。ok：工人开始处理这条了（relay 从排队里拿掉、记成 user 事件，带 now）；
    *  失败：reason 写原因，relay 放回排队（id 是排队消息的 id） */
-  | { kind: 'inject'; id: string; ok: boolean; reason?: string };
+  | { kind: 'inject'; id: string; ok: boolean; reason?: string; unsupported?: boolean }
+  /** 工人要把用户说的、以后都适用的做法记进用户的规矩（remember_rule 工具 / Codex 结论里的 remember）：电脑端 → relay，
+   *  relay 按用户这一轮亲口说的话核对后写进规矩，换成一条“记下了（哪一节）：……”的提示存下（这条本身不记进时间线） */
+  | { kind: 'remember'; text: string; scope?: 'project' | 'global'; /** 工人在等结果（新版电脑端）：relay 回 remember_result */ reqId?: string }
+  /** 执行中途登记 / 撤掉一件“待你处理”（ask_user / resolve_ask 工具，见 shared/userask.ts）：relay 收下后换成一条提示存进时间线 */
+  | import('./userask').UserAskEvent
+  /** 执行中途交给 Awen 一件 / 撤回（ask_awen / withdraw_ask 工具，见 shared/userask.ts、relay/src/awenasks.ts） */
+  | import('./userask').AwenAskEvent
+  /** 快速查询的结果交给 Awen（只在 Awen 会话里，网页不显示；见 relay/src/quickback.ts）：id 查询会话 id，taskId 已自动转成的事项，note 系统补充（自动转事项失败等） */
+  | { kind: 'quick_back'; id: string; state: QuickState; q: string; answer?: string; reason?: string; nextSteps?: string[]; taskId?: string; note?: string; /** 这是转成的事项查完一轮的结论（不是查询本身的结果） */ taskResult?: boolean };
 
 /** 总管消息的标题最多多少字（一句话） */
 export const SUP_TITLE_MAX = 30;
 /** 总管消息的详情最多多少字（显示时和标题连成一条完整显示） */
 export const SUP_DETAIL_MAX = 1200;
 
-/** 秘书（原总管）这一轮为什么跑：你发了消息 / 整理长期记忆（夜间或你在设置里点的）/ relay 后台协调轮（负责 AI 给秘书留了话，不能发聊天消息）。batch、return 是旧总管的（只在旧记录里） */
-/** 负责 AI：user 你在事项里发了消息 / worker 这个事项的工人结束了一轮（按事项合批）/ relay 秘书转来的信息 */
-/** stall：事项卡住了（没进展），系统催负责 AI 处理（见 relay/src/stall.ts） */
-/** 秘书的 report：定时汇报轮（你在软件里时每隔一阵，事项有变化才跑）：发一条简短汇报，对卡住的事项可以催它的负责 AI */
-export type SupTrigger = 'user' | 'batch' | 'return' | 'consolidate' | 'worker' | 'relay' | 'stall' | 'report' | 'watch' | 'extract';
-
-/** 秘书定时汇报轮能用的工具：查事项、发一条汇报、催卡住的事项的负责 AI（relay 只让催汇报里标了卡住 / 出错的事项） */
-export const SUP_REPORT_TOOLS: readonly SupTool[] = ['list_tasks', 'read_task', 'post_message', 'relay_to_task'];
+/**
+ * 秘书（原总管）这一轮为什么跑：user 你发了消息 / consolidate 整理长期记忆（夜间或你在设置里点的）/ extract 提炼偏好 / manager Awen 照看事项。
+ * 旧记录里还有 batch、return、worker、relay、stall、report、watch 等（旧总管、旧流程负责 AI 的），不再产生
+ */
+export type SupTrigger = 'user' | 'consolidate' | 'extract' | 'manager'
+  /** Awen 判断事项到终点前要不要你亲自验收（relay/src/acceptgate.ts）：只读、不带工具，回答一个 JSON */
+  | 'accept'
+  /** Awen 用自己的话说系统要告诉你的事（relay/src/voice.ts）：只读、不带工具，回答一个 JSON */
+  | 'voice'
+  /** Awen 回看你最近说的话、改进你的规矩（relay/src/habits.ts）：只读、不带工具，回答一个 JSON */
+  | 'habits';
 
 /** 总管的工具（agent 上的进程内 MCP 工具，实际由 relay 执行） */
 export type SupTool =
@@ -632,16 +794,10 @@ export type SupTool =
   | 'update_agents'
   | 'restart_agent'
   | 'switch_claude_account'
-  /** 秘书：看一个事项的详情（现状、负责 AI 最近说的话、工人） */
+  /** 秘书：看一个事项的详情（现状、最近的记录、工人） */
   | 'read_task'
-  /** 秘书：把信息转给某个事项的负责 AI（对方收到后开一轮） */
+  /** 秘书：把信息转给某个事项的执行会话 */
   | 'relay_to_task'
-  /** 秘书（后台协调轮）：留一条“等用户来了再说”的备注 */
-  | 'note_for_user'
-  /** 秘书（后台协调轮）：负责 AI 求助（ask_for_help）时开一个新事项去办 */
-  | 'open_help_task'
-  /** 秘书（后台协调轮）：负责 AI 求助的事已经有事项在办：交给那个事项（不重复开） */
-  | 'assign_help'
   /** 秘书（你发消息的那一轮）：记一条自己的教训（秘书规则），例如你纠正了它、它转话漏了 */
   | 'record_lesson'
   /** 秘书（你发消息的那一轮）：切换当前电脑（你说“现在用台式机”） */
@@ -657,14 +813,41 @@ export type SupTool =
   | 'list_rules'
   | 'forget_rule'
   | 'update_rule'
-  /** 秘书（后台协调轮）：用户该知道的大事（发现 bug、事项卡死……）主动发到秘书聊天并推送（防刷屏：同一件事不重复发，有次数上限） */
-  | 'alert_user'
   /** 秘书：Awen本身的毛病起草一份反馈（秘书聊天里出反馈卡，用户点【发送】才发；开发 Awen 的账号不用，见 relay/src/feedback.ts） */
   | 'report_errand_issue'
   /** 秘书（你发消息的那一轮）：逐条标这一轮的新消息处理了（开了事项 / 转了话 / 回答了 / 不用办），系统按它核对有没有漏（见 relay/src/userturn.ts） */
   | 'mark_handled'
   /** 秘书（你发消息的那一轮）：只读小查询走快速通道，派一个只读工人查，答案直接回秘书聊天，不开事项（见 relay/src/quickquery.ts） */
-  | 'quick_query';
+  | 'quick_query'
+  /** 秘书（你发消息的那一轮）：翻你们以前的 Awen 聊天（按关键词找 / 往前翻页，见 relay/src/chatsearch.ts） */
+  | 'read_chat'
+
+  /** 秘书：给一个事项挂个回头看（电脑端重启完 / 过多少分钟），到了系统叫 Awen 看这个事项（见 relay/src/ball.ts） */
+  | 'follow_up'
+  /** 秘书：设电脑端落后时系统自动更新的时机（立即 / 等空闲 / 不自动更新，见 relay/src/autowhen.ts） */
+  | 'set_auto_update'
+  /** 秘书：归档一个会话（和网页会话页手动归档一样） */
+  | 'archive_session'
+  /** 秘书：改自己各类活用的模型（relay/src/awenmodels.ts） */
+  | 'set_my_model'
+  /** 秘书：管“待你处理”（列出 / 挂一件 / 改 / 撤掉，relay/src/awenasks.ts） */
+  | 'list_asks'
+  | 'ask_user'
+  | 'update_ask'
+  | 'resolve_ask'
+  /** 秘书：管用户的待办（查 / 加 / 改 / 勾完成 / 删，relay/src/usertodos.ts） */
+  | 'list_todos'
+  | 'add_todo'
+  | 'update_todo'
+  | 'done_todo'
+  | 'delete_todo'
+  /** 秘书：改事项的标题 / 目标 / 终点（relay/src/taskedit.ts） */
+  | 'update_task'
+  /** 秘书：排待办的日子和先后、定时叫醒自己（relay/src/usertodos.ts、todowake.ts） */
+  | 'plan_todos'
+  | 'set_wake'
+  | 'list_wakes'
+  | 'cancel_wake';
 
 /**
  * 每个工具在哪种轮次里能用（agent 按它决定提供哪些工具，relay 按它二次校验）：
@@ -672,106 +855,64 @@ export type SupTool =
  * 整理记忆的那一轮只有 submit_memory，别的一概没有。
  * 以后的自主程度（15.4）在这里按级别放宽 user 的工具，仍然两边一起强制。
  */
-export const SUP_TOOL_ROUNDS: Record<SupTool, 'any' | 'user' | 'consolidate' | 'relay' | 'user_relay' | 'extract'> = {
-  // 秘书（原总管）：只在你发消息的那一轮说话、开事项、传话；后台协调轮（relay：负责 AI 给秘书留了话）只能查事项、转给别的事项、留备注，不能发聊天消息
+export const SUP_TOOL_ROUNDS: Record<SupTool, 'any' | 'user' | 'consolidate' | 'extract' | 'off'> = {
+  // 秘书（原总管）：只在你发消息的那一轮说话、开事项、传话
   list_workers: 'user',
   read_worker: 'user',
-  // 你明确让秘书把话转给某个工人（不属于事项的工人；事项里的工人交给它的负责 AI）
+  // 你明确让秘书把话转给某个工人（不属于事项的工人；事项里的用 relay_to_task）
   send_to_worker: 'user',
   post_message: 'user',
   remember: 'user',
-  list_tasks: 'user_relay',
-  read_task: 'user_relay',
+  list_tasks: 'user',
+  read_task: 'user',
+  read_chat: 'user',
   link_session: 'user',
-  // 开事项：建好就交给它的负责 AI（带上初始说明，马上跑一轮）
+  // 开事项：建好就交给它的执行会话（带上初始说明，马上开始）
   create_task: 'user',
-  relay_to_task: 'user_relay',
-  note_for_user: 'relay',
-  // 负责 AI 求助（自己处理不了的环境问题）：秘书在后台协调轮里开新事项去办，或交给已经在办的事项；办完通知原事项
-  open_help_task: 'relay',
-  assign_help: 'relay',
+  relay_to_task: 'user',
   close_task: 'user',
   submit_memory: 'consolidate',
   // 动电脑的事：只有你发消息的那一轮，而且只是在聊天里请你确认，你打字同意才执行
   add_project: 'user',
-  // 后台协调轮里也能用，但只能替负责 AI 的求助发起（forTaskId），而且仍然只是请你确认：你在秘书聊天里打字同意才执行
-  update_agents: 'user_relay',
-  restart_agent: 'user_relay',
+  update_agents: 'user',
+  restart_agent: 'user',
   switch_claude_account: 'user',
-  record_lesson: 'user',
+  record_lesson: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
   switch_machine: 'user',
   // 偏好与约定（prefs.ts）：问你要不要记、你说“忘掉 / 改成”时改；提炼那一轮（轻量模型，后台）只能提交提炼结果
-  propose_pref: 'user',
-  forget_pref: 'user',
-  update_pref: 'user',
-  submit_prefs: 'extract',
+  propose_pref: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  forget_pref: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  update_pref: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  submit_prefs: 'off',
   // 秘书规则 / 项目规则（rulehub.ts）：只有你发消息的那一轮；删改还要你这一轮自己打了字
-  list_rules: 'user',
-  forget_rule: 'user',
-  update_rule: 'user',
-  // 大事主动告诉你：只在后台协调轮（用户发消息的那一轮直接回答就行）
-  alert_user: 'relay',
-  report_errand_issue: 'user_relay',
+  list_rules: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  forget_rule: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  update_rule: 'off', // 停用：用户的规矩是一份短文（relay/src/ruledoc.ts），自动积累的偏好和教训不再带进提示词
+  report_errand_issue: 'user',
   mark_handled: 'user',
   quick_query: 'user',
+  follow_up: 'user',
+  set_auto_update: 'user',
+  archive_session: 'user',
+  set_my_model: 'user',
+  list_asks: 'any',
+  ask_user: 'any',
+  update_ask: 'any',
+  resolve_ask: 'any',
+  // 待办：查哪轮都行；改动只在你发消息的那一轮（别的轮次输入里有执行 AI 写的东西，不让它们改你的清单）
+  list_todos: 'any',
+  add_todo: 'user',
+  update_todo: 'user',
+  done_todo: 'user',
+  delete_todo: 'user',
+  // 改事项标题 / 目标 / 终点：只在你发消息的那一轮
+  update_task: 'user',
+  // 待办排期、定时叫醒自己：和改待办一样
+  plan_todos: 'user',
+  set_wake: 'user',
+  list_wakes: 'any',
+  cancel_wake: 'user',
 };
-
-/** 事项负责 AI 的工具（agent 上的进程内 MCP 工具，实际由 relay 执行；只能动它自己事项里的工人） */
-export type LeadTool =
-  | 'list_workers'
-  | 'read_worker'
-  | 'create_worker'
-  | 'send_to_worker'
-  | 'say'
-  | 'update_status'
-  | 'update_notes'
-  | 'tell_secretary'
-  | 'request_confirm'
-  | 'check_commit'
-  | 'close_task'
-  /** 事情做完了：标成“做完了，待关闭”，附一句结果（系统在秘书聊天和事项列表里给用户一键关闭，不推送） */
-  | 'mark_done'
-  /** 自己处理不了的事（环境问题等）交给秘书：秘书开新事项去办，办完通知这里 */
-  | 'ask_for_help'
-  /** 替别的事项办的事办完了（或办不成）：通知等着的事项 */
-  | 'finish_help'
-  /** 观察中的事项：报告复发了没有（到期核对没复发就自动关闭；复发了回到进行中） */
-  | 'watch_report'
-  /** 查最近已关闭的事项和它们的结果（用户反馈的问题可能是以前的事项没做好） */
-  | 'list_closed_tasks'
-  /** 重新打开一个已关闭的事项，交给它的负责 AI 接着办 */
-  | 'reopen_task'
-  /** Awen本身的毛病：起草一份反馈（秘书聊天里出反馈卡，用户点【发送】才发） */
-  | 'report_errand_issue';
-
-/** 负责 AI 的工具在哪种轮次能用：any 都行 / user 只有你在事项里发消息的那一轮 */
-export const LEAD_TOOL_ROUNDS: Record<LeadTool, 'any' | 'user'> = {
-  list_workers: 'any',
-  read_worker: 'any',
-  create_worker: 'any',
-  send_to_worker: 'any',
-  say: 'any',
-  update_status: 'any',
-  update_notes: 'any',
-  tell_secretary: 'any',
-  // 提交 / 合并 / 上线前问你：只是在聊天里记一条“要你确认”，你打字同意后 relay 才执行
-  request_confirm: 'any',
-  check_commit: 'any',
-  close_task: 'user',
-  mark_done: 'any',
-  ask_for_help: 'any',
-  finish_help: 'any',
-  watch_report: 'any',
-  list_closed_tasks: 'any',
-  reopen_task: 'any',
-  report_errand_issue: 'any',
-};
-
-export function leadToolAllowed(tool: LeadTool, trigger: SupTrigger | undefined): boolean {
-  const r = LEAD_TOOL_ROUNDS[tool];
-  if (!r) return false;
-  return r === 'any' || trigger === 'user';
-}
 
 /** 要你打字确认的操作：commit 提交 / merge 合并到本地主分支 / push 推送 / pr 开 PR / ship 一键提交合并推送 / deploy 让工人在 origin/main 上跑 deploy/deploy.sh */
 export type LeadConfirmAction = 'commit' | 'merge' | 'push' | 'pr' | 'ship' | 'deploy';
@@ -796,6 +937,12 @@ export interface LeadConfirm {
   via?: 'worker';
   /** 要合并 / 推送的是哪个工人的分支（不填就是 sessionId 自己的）；只有 via worker 时有意义 */
   branchOf?: string;
+  /**
+   * 负责 AI 指定的目标分支（不填按工人分支切出来的分支 / 远端默认主分支，不写死 main）：
+   * merge / ship 合并进它、pr 的目标分支、push 推送这个本地分支到远端同名分支、deploy 在 origin/<它> 上部署。
+   * 授权文字里写的、系统执行的都是它（2026-12-15 builda-workflow 推 SDK 的 dev 分支，授权模板写死 main，工人拒绝推送）
+   */
+  branch?: string;
 }
 
 /** 秘书请你确认的动电脑操作：你在秘书聊天里打字同意后 relay 才执行，秘书自己做不了 */
@@ -812,25 +959,135 @@ export interface SupConfirm {
   accountId?: string;
   /** 要你确认什么（一句话） */
   label: string;
-  /** 替哪个事项的求助请你确认的（秘书在后台协调轮里发起）：你同意 / 不同意、做完后通知那个事项 */
-  forTaskId?: string;
   /** update_agents / restart_agent：等电脑空闲再重启（不写就立即重启：打断在跑的工人，重启后自动接着做） */
   whenIdle?: boolean;
 }
 
 /** 这个工具在这种轮次里能不能用 */
 export function supToolAllowed(tool: SupTool, trigger: SupTrigger | undefined): boolean {
+  if (trigger === 'manager' || trigger === 'accept' || trigger === 'voice' || trigger === 'habits') return false;
   const r = SUP_TOOL_ROUNDS[tool];
-  if (!r) return false;
+  if (!r || r === 'off') return false;
   if (trigger === 'consolidate') return r === 'consolidate';
   if (trigger === 'extract') return r === 'extract';
-  if (trigger === 'report') return SUP_REPORT_TOOLS.includes(tool);
-  if (trigger === 'relay') return r === 'relay' || r === 'user_relay';
-  if (trigger === 'user') return r === 'any' || r === 'user' || r === 'user_relay';
+  if (trigger === 'user') return r === 'any' || r === 'user';
   return r === 'any';
 }
 
 /** 事项的状态（“需要你”不存：关联的会话里有待处理就是需要你，见 taskNeedsYou） */
+export interface WorkStep {
+  key: string;
+  at: number;
+  sid: string;
+  purpose: string;
+  target: string;
+  method: string;
+  version: string;
+  finish: string;
+  phase: 'running' | 'done' | 'blocked' | 'interrupted';
+  queuedId?: string;
+  acceptance?: string;
+  evidence?: string;
+  seq?: number;
+  sample?: boolean;
+  network?: boolean;
+}
+
+/** 事项约定的上线范围和实际进度。只有系统派发和核验能更新执行阶段。 */
+export interface Delivery {
+  phase: 'plan' | 'local' | 'repair' | 'ready' | 'shipping' | 'shipped' | 'deploying' | 'restarting' | 'verified';
+  sid?: string;
+  commit?: string;
+  branch?: string;
+  release?: boolean;
+  noPublish?: boolean;
+  rechecks?: number;
+  asked?: 'ship' | 'deploy';
+  /** 本地交回的结果和用户可见的最终完成分开，防止网页清除完成标记中断发布。 */
+  receipt?: SessionMeta['done'];
+  retries?: number;
+  /** 上线后重启电脑端（改了电脑端代码）：哪台、重启前的进程启动时间、发起时间 */
+  restart?: { machineId: string; boot?: number; from?: string; at: number };
+  /** 发布途中执行会话所在的电脑断开了（更新重启、断网）：等它连上接着发布，不找人 */
+  waitMachine?: string;  /** 上线核验过后你又在事项里说话：上次已核验的提交、当时事项是否已关闭。这一轮没有新改动就不重复发布、不重复发“做完了” */
+  last?: { commit?: string; closed?: boolean };
+}
+
+/** Awen 账本的一条：你在聊天里转进来的话（open：还欠你回音）、Awen 做过的事、系统节点 */
+export interface LedgerEntry {
+  at: number;
+  by: 'chat' | 'awen' | 'system';
+  text: string;
+  open?: boolean;
+  closedAt?: number;
+  nudgedAt?: number;
+}
+
+export interface WorkLog {
+  /** 一次用户委托最多一次主动跟进，重启和系统唤醒不重置。 */
+  followupSeq?: number;
+  review?: { generation?: number; seq: number; at: number; goalDone: boolean; summary: string };
+  delivery?: Delivery;
+  actions: WorkStep[];
+  routes?: { seq: number; intent: string; reason: string; from?: string }[];
+  /** Awen 的事项账本（聊天里的秘书和盯事项的经理共用，见 relay/src/ledger.ts） */
+  ledger?: LedgerEntry[];
+  retired?: string[];
+  pendingWrite?: { id: string; action: LeadConfirmAction; at: number; sid?: string; branch?: string };
+  signals?: string[];
+  reviewed?: string[];
+  criteria?: { at: number; goal: string }[];
+  due?: number;
+  waitKey?: string;
+  ref?: { projectId: string; branch: string; sha: string };
+  notified?: boolean;
+  /** Awen 看管的推进记账：同一个状态推了几次（没进展就停下找用户），正在等的一次判断 */
+  manager?: { key?: string; pushes: number; at: number; ticket?: number; total?: number; checkedBack?: number; claimSeq?: number; patrolled?: string;
+    /** Awen 让这台电脑的电脑端重启了，等它以新进程连上（boot 是重启前的进程启动时间） */
+    restart?: { machineId: string; boot: number; at: number; claimed?: boolean };
+    /** Awen 说过到这个时候回头再看一眼（look_again_min） */
+    lookAt?: number;
+    /** 从你上次开口起巡查叫了她几次（防失控） */
+    patrols?: number;
+    /** 上次因为 tell 推送你的时间（推送限频） */
+    toldAt?: number;
+    /** 欠她一次判断（relay/src/ball.ts）：叫不醒、或者球在她手里她回“不动”又没定回看时间；at 到了巡查再叫。key 是那段停顿（看板状态） */
+    owe?: { key: string; at: number; why: string; n: number };
+    /** 兜过底的那段停顿（看板 key@since）：同一段停顿只发一次 */
+    fellBack?: string };
+  /** Awen 说做完了、不用再告诉你（已经做完的事项里你追问，答完了）：收尾时不发结果 */
+  quietClose?: boolean;
+  /** Awen 验收通过时顺带要告诉你的话：并进这次的结果消息（一条说完），不再另发一条 */
+  closeTell?: string;
+  /** 发进 Awen 聊天的“有结果了”（relay/src/resultquiet.ts）：上一条的内容指纹（同样的结果不再发）、当天第几条（防刷屏上限） */
+  resultSent?: { key: string; day: string; n: number; at: number };
+  /**
+   * 等你验收（relay/src/acceptgate.ts）：你的规矩 / 事项里说了验收要你亲自看（视频、截图、试玩……），到终点时先停在这里等你回“验收通过”才关。
+   * since 是事项里那个问题（会话待处理）的时间；open 为 false 是还在等执行 AI 补交视频 / 截图（askedAt）。
+   */
+  acceptGate?: {
+    id: string; open: boolean; since: number; kind: 'video' | 'image' | 'play' | 'check'; basis: string;
+    summary: string; answer?: string; checked: boolean; closeOk: boolean; askedAt?: number;
+    /**
+     * 不是你定的验收，是做完了核对不了、请你看一眼再关（relay/src/closeask.ts）：unverified 还没人核对过终点（Awen 核对过可以自己关）；
+     * leftover 留着没合并的改动 / 分支核对不了（只有你点了通过才关）。quiet：Awen 说过不用再告诉你，通过后照旧不发交差
+     */
+    confirm?: 'unverified' | 'leftover'; quiet?: boolean;
+    /** 挂卡时核对出的留着的改动（卡上给你看过了；验收通过后还是这些就直接收尾，不再弹第二张，relay/src/closeask.ts） */
+    note?: string;
+    /** Awen 收尾时要跟你说的话：停下等你时不单独发，你点通过后并进那一条交差消息 */
+    tell?: string;
+  };
+  /** Awen 挂的回头看（follow_up 工具，relay/src/ball.ts）：电脑端重启完 / 过多少分钟，系统叫她看这个事项 */
+  followUps?: { id: string; at: number; note: string; after: 'restart' | 'minutes'; due: number; machineId?: string; machineName?: string; boot?: number;
+    /** restart：看到新进程连上的时间（再等几秒让会话状态先报上来再叫她） */
+    seenAt?: number }[];
+  /** Awen 判断这个事项时（没带工具）交给聊天里的自己用工具办的事（relay/src/awentodo.ts）；askId：因此还没办完的 ask_awen */
+  awenTodos?: { id: string; text: string; at: number; tries: number; askId?: string }[];
+  /** 上次照用户本人原话改事项（标题 / 目标 / 终点）用的是会话里哪一句（seq）：同一句最多改一次 */
+  taskEditSeq?: number;
+}
+export interface TokenUsage { input: number; cached: number; output: number }
 export type TaskStatus = 'planned' | 'in_progress' | 'closed';
 
 /** 旧计划（只读保留）：改成“事项负责 AI”之前的计划和进展，迁移时从旧字段整理出来，页面上显示“旧计划（只读）” */
@@ -853,8 +1110,22 @@ export interface TaskLesson {
   savedAt?: number;
 }
 
-/** 事项：一件跨多个会话、可能持续几天的事。没关闭的都由它的负责 AI 处理（事项页就是和它的聊天） */
-export interface TaskInfo {
+/** 事项默认绑定一个执行会话，保留旧事项的负责 AI 与关联会话。 */
+export interface TaskInfo extends SwitchState {
+  /** 网页只需要讨论状态和开做后是否包含发布，不下发内部工作记录。 */
+  discussing?: true;
+  releaseAfterPlan?: true;
+  /** 直接对话，sessionIds 只含唯一的执行会话。旧事项继续使用 leadId。 */
+  direct?: boolean;
+  switchMode?: SwitchMode;
+  pauseState?: { at: number; stopped: string[] };
+  generation?: number;
+  acceptance?: string;
+  related?: string[];
+  blockedOn?: { reason: string; at: number };
+  /** 只在中转服务持久化，列表中去掉。 */
+  workLog?: WorkLog;
+
   id: string;
   title: string;
   /** 目标（要做成什么样） */
@@ -872,8 +1143,6 @@ export interface TaskInfo {
   /** 现状（负责 AI 写的一段话，≤600 字，也给秘书看） */
   statusText?: string;
   statusAt?: number;
-  /** 负责 AI 自己的工作笔记（≤3000 字，相当于它的长期记忆，每轮带上） */
-  leadNotes?: string;
   /** 负责 AI 在等你回答（最后一条 awaitUser 的话）；你在事项里发了消息就清掉 */
   /** brief：负责 AI 写的推送用的一句（要你做什么 / 选什么，≤40 字；旧版电脑端没有） */
   /**
@@ -890,25 +1159,16 @@ export interface TaskInfo {
    * 负责 AI 换了新问题（since 变了）就自动不算放着了；你在事项里说话也清掉。放着的不计入角标、不提醒、不推送
    */
   parked?: { since: number; at: number };
-  /** 负责 AI 求助了（ask_for_help），在等别的事项办：by 是秘书开的 / 指定的那个事项（还没指定就是空） */
-  helpWait?: {
-    text: string;
-    since: number;
-    inboxId: string;
-    by?: string;
-    /** 秘书没开事项，而是直接请你确认动电脑（更新 / 重启电脑端）：等你同意、等电脑重启回来 */
-    machine?: { confirmId: string; action: 'update_agents' | 'restart_agent'; label: string; ids: string[]; started?: boolean; done?: string[]; failed?: boolean };
-  };
-  /** 这个事项是替哪些事项办事的（秘书开的帮忙事项，或者被指定帮忙的事项）；办完 finish_help 或关闭时通知它们 */
-  helpFor?: string[];
-  /** 帮忙的层数：普通事项 0，替别的事项办的 = 那个事项的层数 + 1（到上限就不能再求助，防止一层套一层） */
-  helpDepth?: number;
+  /** 旧版（12-21 前）：用户说关闭事项时的确认卡。现在说了就直接关，只剩旧数据里有，启动时清掉 */
+  closeRequest?: { id: string; note?: string };
   /**
-   * 负责 AI 认为做完了，等你关闭（mark_done）。id 每次标记都不一样（一键关闭时核对）；text 一句结果；
+   * 旧版（12-21 前）的“做完了，待关闭”：现在做完直接收尾关闭 / 挂进待你处理，不再设置；旧数据启动时收尾关掉（relay/src/noclosing.ts）。
+   * 以前：整件事做完了，等你关闭（goalDone / mark_done）。id 每次标记都不一样（一键关闭时核对）；text 一句结果；
    * leftover：还有没合并 / 没提交的改动，负责 AI 写的保留原因（卡片上标 ⚠）；unchecked：有电脑离线，没核对到有没有没合并的改动；
-   * announcedAt：秘书聊天里的卡片发过了。只有又开始干活才清掉：工人开始跑、负责 AI 派活 / 请求提交合并部署 / 求助；你在事项里发消息不清
+   * announcedAt：秘书聊天里的卡片发过了。又有动静就清掉：你接着说话、工人开始跑、负责 AI 派活 / 请求提交合并部署 / 求助；
+   * keptAt：你选了“先不关”，这次完成不再问（还在“待关闭”里，列表上照样能关）；之后又做完是新的标记，重新问
    */
-  done?: { id: string; text: string; since: number; leftover?: string; unchecked?: string[]; announcedAt?: number };
+  done?: { id: string; text: string; since: number; leftover?: string; unchecked?: string[]; announcedAt?: number; keptAt?: number };
   /**
    * 负责 AI 写的“这次学到的”（mark_done / close_task 时附上，最多 3 条）：事项关闭时存进项目规则（scope project，project 是项目名）或秘书规则（scope secretary）。
    * savedAt：已经存进规则了（重新打开再关闭不重复存）
@@ -922,7 +1182,7 @@ export interface TaskInfo {
   machineId?: string;
   /** 看板状态（relay 发给网页时算好附上，不存盘，见 TaskBoardState） */
   board?: TaskBoardState;
-  /** 观察中（负责 AI mark_done 带了 watch）：在“做完了待关闭”和“已关闭”之间。到期没复发系统自动关闭；endedAt 有值就是观察结束了（复发回到进行中），留着复发次数 */
+  /** 观察中（负责 AI mark_done 带了 watch）：在“做完了待关闭”和“已关闭”之间。到期核对没复发再询问关闭；endedAt 有值就是观察结束了（复发回到进行中），留着复发次数 */
   watch?: TaskWatch;
   /** 关闭时的结果（做完了的一句 / 观察的结论；重新打开也留着，下次关闭时换掉），给负责 AI 回查以前做过的事 */
   closedResult?: string;
@@ -937,10 +1197,10 @@ export interface TaskInfo {
   outcome?: { answer?: string; failed?: boolean; at: number; /** mark_done 的建议下一步（结果卡片下出【开事项去做】按钮，见 relay/src/nextsteps.ts） */ nextSteps?: string[] };
   /**
    * 用户在秘书聊天里交代 / 问的事（秘书 create_task、复盘提案“开事项去改”开的；不含替别的事项开的帮忙事项）。
-   * 后来又被 assign_help 指派去帮别的事项也不变：关闭时结果照样发回秘书聊天（见 relay/src/taskresult.ts）
+   * 关闭时结果发回秘书聊天（见 relay/src/taskresult.ts）
    */
   fromChat?: boolean;
-  /** 你不在线、系统“卡住了”的通知挂了很久时，已经再叫过负责 AI 一次（relay 内部记账，见 relay/src/stall.ts 的 awayStep）：key 是那条通知 */
+  /** 旧流程（负责 AI）的内部记账，已停用；旧数据里还有，发给网页前去掉 */
   stallAway?: { key: string; at: number };  /**
    * 事项编号（同一账号里从 1 递增、不复用；关闭的也留着）。用户跟秘书 / 负责 AI 说“12 号”“#12”指代事项用；
    * 界面标题前显示“#12”。旧事项 relay 启动读文件时按创建时间补上（见 relay/src/tasks.ts 的 fillNos）
@@ -952,6 +1212,44 @@ export interface TaskInfo {
   leadEffort?: EffortLevel;
   /** 选的是 OpenAI（Codex）型号、但没有能连上的电脑，设置里选了“停下来问我”：负责 AI 停着等你选（改用 Claude / 这一轮先用 Claude / 等连上）。连上跑起来或你选了就清掉 */
   engineWait?: { model: string; reason: string; fallback: string; since: number };
+  /** 终点：开事项就记下，从这里到终点由 Awen 负责推进和验收（见 relay/src/manager.ts）；普通对话、别人授权的型号没有 */
+  handoff?: Handoff;
+  /** 谁关的：user 你自己关的（菜单关闭、一键关闭“做完了”）；ai Awen 收尾 / 负责 AI / 秘书关的。重新打开时清掉 */
+  closedBy?: 'user' | 'ai';
+  /** 事项属于哪个项目（relay/src/projreg.ts 的项目 key：用户建的 'u:…' 或自动分组的 'r:…' / 'p:…'）。开事项时按选的项目写；老事项没有，照旧按工人所在文件夹算 */
+  projectKey?: string;
+  /** 只读快速查询办不了、系统自动转成的事项：来源查询会话 id（第一次报做完时把结论交回 Awen，见 relay/src/quicktask.ts） */
+  fromQuick?: string;
+  /** 曾用名：改标题时留下的旧标题（新的在前，去重、不含当前标题，最多 10 个）。搜索按它也能找到，事项页轻标“原名：…” */
+  prevTitles?: string[];
+  /** Awen 开事项时说了“结果交回给我”（create_task 的 back_to_awen）：这个事项的结果不由系统往聊天里发卡片，交回 Awen 的聊天轮（见 relay/src/taskback.ts） */
+  backToAwen?: boolean;
+  /** 交回 Awen 的那一份结果（事项级的回报通道：在等她 / 回过 / 兜底发过；见 relay/src/taskback.ts） */
+  resultBack?: TaskResultBack;
+}
+
+/** 事项交回 Awen 的一份结果（relay/src/taskback.ts） */
+export interface TaskResultBack {
+  /** 交出时间 */
+  at: number;
+  /** 她那一轮出错后又交了几次 */
+  tries: number;
+  /** 回过用户了（她说了 / 动了手，或兜底照模板发了） */
+  told?: number;
+  /** 兜底照模板发的 */
+  fellBack?: boolean;
+  /** 这一份结果的记号（结果时间 + 哪种），同一份只交一次 */
+  key: string;
+  /** round 做完一轮 / done 说了整件事做完 / closed Awen 收尾关了 */
+  why: 'round' | 'done' | 'closed';
+  summary: string;
+  answer?: string;
+  nextSteps?: string[];
+  failed?: boolean;
+  /** 没合并的改动等系统核对 */
+  leftover?: string;
+  /** Awen 验收时说要告诉用户的话 */
+  tell?: string;
 }
 
 /** 观察期自动收集的信号：offline 电脑端掉线 / mem 内存告警 / disk 磁盘告警 / worker_error 本事项的工人出错 */
@@ -1001,8 +1299,10 @@ export interface TaskStall {
  * text 里的 {d} 换成“距 since 多久”、{t} 换成 at 的时:分（网页按现在的时间换，不用每分钟重发）
  */
 export type TaskBoardKind = 'working' | 'waiting' | 'stopped' | 'observing';
-export type TaskWaitOn = 'user' | 'close' | 'parked' | 'resource' | 'machine' | 'resume' | 'worker' | 'merge' | 'task' | 'help' | 'lead';
-export type TaskStopReason = 'idle' | 'unfollowed' | 'unhandled' | 'worker_failed' | 'lead_idle';
+export type TaskWaitOn = 'user' | 'close' | 'parked' | 'resource' | 'machine' | 'resume' | 'worker' | 'merge' | 'task' | 'external' | 'next'
+  /** Awen 看管的、执行 AI 停了、不在等你也不在等外部条件：只有 Awen 能让它动（relay/src/ball.ts） */
+  | 'awen';
+export type TaskStopReason = 'idle' | 'unfollowed' | 'unhandled' | 'worker_failed';
 export interface TaskBoardState {
   kind: TaskBoardKind;
   on?: TaskWaitOn;
@@ -1052,6 +1352,8 @@ export type PrefStatus = 'pending' | 'confirmed' | 'superseded' | 'declined';
 export type PrefSource = 'user' | 'ask' | 'extract' | 'edit' | 'merge';
 
 export interface PrefItem {
+  projectId?: string;
+  origin?: { sid: string; seq: number; priorSid: string; priorSeq: number };
   id: string;
   /** 一句话 */
   text: string;
@@ -1071,7 +1373,7 @@ export interface PrefItem {
   replaces?: string;
 }
 
-/** 设置页“秘书记得的”：全部条目 + 每轮带的上限 + 哪些可能过时了 */
+/** 设置页“秘书记得的”：已确认条目 + 每轮带的上限 + 哪些可能过时了 */
 export interface PrefsInfo {
   items: PrefItem[];
   /** 可能过时（90 天没命中）的已确认条目 id */
@@ -1097,12 +1399,13 @@ export interface DiffFile {
 // ---------- agent <-> relay ----------
 
 export type AgentToRelay =
+  | import('./collaboration').PeerAgentMessage
   /** machine 省略时视为 id 为 "default" 的电脑（兼容旧版 agent） */
   /** features：这版 agent 支持的功能（如 'upload'），旧版没有这个字段 */
   /** terminals：这台电脑上还开着的终端（features 有 terminal 的 agent 才带；relay 重启后靠它恢复） */
   /** version / managed：电脑端的代码版本、谁在管这个进程（features 有 self_update 的 agent 才带） */
   /** bootAt：电脑端进程的启动时间（新版才有；relay 用它确认“重启”是不是真的换了进程，而不只是重新连上） */
-  | { t: 'hello'; machine?: { id: string; name: string }; projects: ProjectInfo[]; running: string[]; features?: string[]; terminals?: AgentTermInfo[]; version?: AgentVersionInfo; managed?: AgentManaged; bootAt?: number }
+  | { t: 'hello'; machine?: { id: string; name: string }; projects: ProjectInfo[]; running: string[]; features?: string[]; terminals?: AgentTermInfo[]; version?: AgentVersionInfo; managed?: AgentManaged; bootAt?: number; /** 上传文件存在哪（features 有 upload_dest 时带：relay 照它算出保存路径） */ uploadDir?: string; /** 停靠中的会话（新版 agent，features 有 parked） */ parked?: string[] }
   /** 版本变了（定期 git fetch 之后） */
   | { t: 'agent_version'; version: AgentVersionInfo }
   /** 一键更新 / 重启的进度 */
@@ -1116,9 +1419,9 @@ export type AgentToRelay =
   /** hello 之后、断线期间缓存的消息补发完了（features 里有 report_status 的 agent 才会发） */
   | { t: 'synced' }
   /** 总管的工具调用（agent → relay 的请求，relay 用 sup_reply 回复；agent 那边有超时） */
-  | { t: 'sup_call'; reqId: string; roundId: string; tool: SupTool | LeadTool; args: Record<string, unknown> }
+  | { t: 'sup_call'; reqId: string; roundId: string; tool: SupTool; args: Record<string, unknown> }
   /** 总管这一轮结束。text：最后一段回复（没调用 post_message 时，你发消息触发的这一轮会把它显示出来） */
-  | { t: 'sup_done'; roundId: string; ok: boolean; error?: string; text?: string; model?: string; costUsd?: number; toolFail?: LeadToolFail; /** 这一轮是 Codex 跑的、网络连不上（ECONNRESET 之类）：relay 记下这台电脑暂时不用 Codex 跑负责 AI */ engineDown?: string }
+  | { t: 'sup_done'; usage?: TokenUsage; roundId: string; ok: boolean; error?: string; text?: string; model?: string; costUsd?: number; toolFail?: LeadToolFail; quota?: { until?: number; failover?: boolean; modelOnly?: boolean }; /** 这一轮是 Codex 跑的、网络连不上（ECONNRESET 之类）：relay 记下这台电脑暂时不用 Codex */ engineDown?: string; /** 电脑端量的分段耗时（shared/awentiming.ts） */ timing?: AwenAgentTiming; /** 这一轮跑在哪个会话上、是不是真接着上一轮的会话（continued）；没有 = 这个会话下一轮接不上 */ conv?: SupConv }
   /** 终端输出（agent 合批后发，只在有人看着时发） */
   | { t: 'term_data'; termId: string; data: string }
   /** 终端结束（shell 退出、被关闭、空闲太久被清理） */
@@ -1138,22 +1441,29 @@ export type AgentToRelay =
   /** 分工调研（research_run）的进度和结果 */
   | { t: 'research_progress'; reqId: string; step: ResearchStep }
   | { t: 'research_done'; reqId: string; ok: boolean; output?: ResearchOutput; error?: string; model?: string }
-  /** 设置 → 模型账号：这台电脑的 OpenAI 接入状态（features 有 connect；见 shared/connect.ts，里面的设备码只给本账号的网页看，不写日志） */
+  /** 设置 → AI 模型 → 模型账号和额度：这台电脑的 OpenAI 接入状态（features 有 connect；见 shared/connect.ts，里面的设备码只给本账号的网页看，不写日志） */
   | { t: 'connect_state'; state: ConnectState }
   /** 电脑端要退出 / 重启了（马上断开）：relay 不用等心跳超时，断开时立刻把这台电脑上还显示运行中的工人标成被打断（见 relay/src/machinedrop.ts） */
-  | { t: 'bye'; reason: string };
+  | { t: 'bye'; reason: string }
+  /** 迁移数据目录的进度（features 有 datadir）；最后一条 phase 为 done / failed，带 result（见 shared/datadir.ts） */
+  | { t: 'datadir_progress'; reqId: string; progress: DataDirProgress }
+  /** 工人还在动、但没有进时间线（子任务在跑、长命令在跑、在想）：每个会话最多每分钟一条，不缓存补发；relay 用它判“N 分钟没动作”（见 agent/src/activity.ts） */
+  | { t: 'activity'; sessionId: string };
 
 export type RelayToAgent =
+  | import('./collaboration').PeerCommand
   /** workspace：这个会话在哪干活（features 有 worktree 的 agent 才会收到；没有就是项目目录） */
   /** source：这条消息的来源（lead 负责 AI 发的 / user-confirmed 你确认后系统发的……），agent 在发给 Claude 的文字前标上 */
   /** rules：这个项目沉淀下来的规则（教训，relay 拼好的几行），features 有 lessons 的 agent 追加到工人的系统提示里；旧 agent 忽略 */
   /** readOnly：秘书的快速查询派的只读工人（features 有 readonly_query 的 agent 才认：写文件工具关掉、Bash 只放行只读命令，见 agent/src/readonly.ts） */
-  | { t: 'run'; sessionId: string; projectId: string; text: string; source?: MessageSource; claudeSessionId?: string; claudeAccountId?: string; history?: string; model?: string; workspace?: WorkspaceSpec; rules?: string; imageModel?: string; effort?: EffortLevel; readOnly?: boolean }
+  | { t: 'run'; ruleDoc?: string; habits?: Pick<PrefItem, 'text' | 'topic' | 'projectId'>[]; fixedAccount?: string; sessionId: string; projectId: string; text: string; source?: MessageSource; claudeSessionId?: string; claudeAccountId?: string; history?: string; model?: string; workspace?: WorkspaceSpec; rules?: string; imageModel?: string; effort?: EffortLevel; readOnly?: boolean; claudeFallback?: 'subscription' | 'openai';
+      /** 事项现在的标题 / 目标（一行），电脑端接在本轮消息后面 */
+      taskBrief?: string }
   | { t: 'select_claude_account'; reqId: string; accountId: string }
   | ({ t: 'manage_claude_account'; reqId: string } & ClaudeAccountAction)
   | { t: 'stop'; sessionId: string }
   /** 立即发送（插话，features 有 inject_now）：id 是 relay 排队消息的 id，用作 Claude Code 里这条消息的 uuid；结果用 inject 事件回报 */
-  | { t: 'inject'; sessionId: string; id: string; text: string; source?: MessageSource; model?: string; effort?: EffortLevel }
+  | { t: 'inject'; steerTurnId?: string; sessionId: string; id: string; text: string; source?: MessageSource; model?: string; effort?: EffortLevel }
   | { t: 'diff'; reqId: string; sessionId: string; projectId: string; baseCommit?: string; ws?: WorkspaceSpec }
   | { t: 'rollback'; reqId: string; sessionId: string; projectId: string; commit: string; ws?: WorkspaceSpec }
   /** 读取电脑上的媒体文件的一段。path 可以是项目内相对路径或绝对路径。
@@ -1185,6 +1495,10 @@ export type RelayToAgent =
       message?: string;
       title?: string;
       body?: string;
+      /** 负责 AI 指定的目标分支（features 有 git_target 才发）：merge / ship 合并进它（主目录不在它上面就临时开 worktree）、pr 的目标、push 推送这个本地分支 */
+      target?: string;
+      /** info：工人分支当初是从哪个分支切出来的（和 base 不同时回 forkOnBase） */
+      from?: string;
     }
   /** 归档时清理 worktree，回复 WorktreeCleanup */
   | { t: 'ws_cleanup'; reqId: string; projectId: string; sessionId: string; branch: string; base?: string }
@@ -1194,6 +1508,7 @@ export type RelayToAgent =
   | { t: 'self_update'; reqId: string; now?: boolean; restart?: boolean } // restart（features 有 update_restart）：已是最新也照样重启（秘书 / 负责 AI 安排的更新，求助方要的是新进程生效）
   /** 重启（features 有 restart）：同上。now：立即重启（打断在跑的工人，重启后 relay 让它们自动接着做；旧版电脑端忽略，照样等空闲）；不写就等空闲 */
   | { t: 'restart_agent'; reqId: string; now?: boolean }
+  | { t: 'watch_ref'; reqId: string; projectId: string; branch: string }
   /** 核对一个提交（features 有 evidence）：在项目里 git fetch，回复 VerifyResult。deployed：线上 relay 的提交（核对它包不包含 commit） */
   | {
       t: 'verify_commit';
@@ -1207,6 +1522,10 @@ export type RelayToAgent =
        * since：会话第一次快照（它的父提交就是会话开始时的提交）
        */
       session?: { sessionId: string; ws?: WorkspaceSpec; since?: string };
+      /** 按哪个远端分支核对（features 有 git_target 才发）；不带就按 origin/HEAD（没有再看 main / master） */
+      branch?: string;
+      /** 电脑端现在跑的提交：带了就回 agentChanged（这次改动要不要重启电脑端） */
+      running?: string;
     }
   /** 总管跑一轮（features 有 supervisor 的 agent 才会收到）：每轮都是新的 Claude 会话，prompt 里带着 relay 拼好的上下文 */
   /** trigger：这一轮的起因（只有 user 才开放 send_to_worker / create_worker）；nonce：不可信数据标记 */
@@ -1216,7 +1535,7 @@ export type RelayToAgent =
   /** images：用户这一轮发的图片（视频是关键帧），relay 从上传的电脑取来随这一轮发过来（features 有 sup_images 的 agent 才会收到），
    *  agent 把它们作为图片内容和 prompt 一起交给模型；imageNotes：没能带上的图片和原因；
    *  videos：用户这一轮发的视频的时间线（features 有 video_timeline 的 agent 才会收到），images 里带着其中标 ★ 的帧 */
-  | { t: 'sup_run'; roundId: string; prompt: string; model?: string; trigger?: SupTrigger; nonce?: string; remember?: boolean; role?: 'supervisor' | 'secretary' | 'lead'; taskId?: string; images?: SupImage[]; imageNotes?: string[]; videos?: SupVideo[]; effort?: EffortLevel }
+  | { t: 'sup_run'; roundId: string; prompt: string; model?: string; trigger?: SupTrigger; nonce?: string; remember?: boolean; role?: 'supervisor' | 'secretary'; taskId?: string; images?: SupImage[]; imageNotes?: string[]; videos?: SupVideo[]; effort?: EffortLevel; claudeFallback?: 'subscription' | 'openai'; /** 续聊（电脑端报了 sup_delta）：电脑端真接上了 conv 这个会话才用 prompt（只有新增的聊天和变了的状态），否则用上面的全量 prompt */ delta?: SupDelta }
   | { t: 'sup_stop'; roundId: string }
   | { t: 'sup_reply'; reqId: string; ok: boolean; data?: unknown; error?: string }
   /** 终端（features 有 terminal）：在会话的工作目录里开一个 shell，回复 AgentTermInfo */
@@ -1232,12 +1551,33 @@ export type RelayToAgent =
   | { t: 'wt_sessions'; sessions: ReclaimSession[] }
   /** 手动回收 worktree（features 有 disk）：dryRun 只列出会删什么；回复 ReclaimReport */
   /** only：只删这几个路径（你在预演里确认的那些） */
-  | { t: 'wt_reclaim'; reqId: string; dryRun: boolean; sessions: ReclaimSession[]; only?: string[] }
+  /** force：手动收起 only 里的（不看关闭 / 闲置，只看运行中、Unity 开着等硬性豁免）；cached：列清单时用最近一次扫描的结果（30 分钟内） */
+  | { t: 'wt_reclaim'; reqId: string; dryRun: boolean; sessions: ReclaimSession[]; only?: string[]; force?: boolean; cached?: boolean }
+  /** 设置页：某个会话的工作目录设为保留（不自动收起）/ 取消；回复 { pinned } */
+  | { t: 'wt_pin'; reqId: string; sessionId: string; pinned: boolean }
+  /** 设置页改防爆盘策略（写进电脑端 config.json）；回复 DiskPolicy */
+  | { t: 'disk_policy'; reqId: string; policy: Partial<DiskPolicy> }
+  /** 设置页：现在清空预备池；回复 { removed } */
+  | { t: 'pool_clear'; reqId: string }
   /** 用这台电脑的某家模型联网调研分工（features 有 research）；进度 research_progress，结果 research_done */
   | { t: 'research_run'; reqId: string; provider: ProviderId; providers: ProviderId[]; today: string; lists?: ModelList[] }
   | { t: 'research_stop'; reqId: string }
-  /** 设置 → 模型账号：在这台电脑上接入 OpenAI（features 有 connect）；enc：set_key 时手机用这台电脑公钥加密的 Key（relay 解不开） */
-  | { t: 'openai_connect'; reqId: string; action: ConnectAction; enc?: string };
+  /** 设置 → AI 模型 → 模型账号和额度：在这台电脑上接入 OpenAI（features 有 connect）；enc：set_key 时手机用这台电脑公钥加密的 Key（relay 解不开） */
+  | { t: 'openai_connect'; reqId: string; action: ConnectAction; enc?: string }
+  /** 数据目录（features 有 datadir，见 shared/datadir.ts）：status 回复 DataDirStatus；sizes:false 不算占用（快） */
+  | { t: 'datadir_status'; reqId: string; sizes?: boolean }
+  /** 迁移数据目录：马上回复 { started: true }（或不能迁移的原因），进度和结果用 datadir_progress（同一个 reqId）报 */
+  | { t: 'datadir_migrate'; reqId: string; target: string; scope?: DataDirScope; waitMinutes?: number }
+  /** 清理检出失败留下的半成品 worktree：回复 WorktreeCleanupResult */
+  | { t: 'worktree_cleanup'; reqId: string }
+  /** 工人 remember_rule 的结果（记下了 / 没记上和原因）：工人据此如实告诉用户 */
+  | { t: 'remember_result'; reqId: string; ok: boolean; text: string }
+  /** 别人共享给这个账号的型号（features 有 local_models，见 shared/sharedmodels.ts）：变了就推，电脑端转给桌面 App 的“本机”窗口 */
+  | { t: 'peer_shared'; shared: import('./sharedmodels').SharedModel[] }
+  /** 语音消息转文字（features 有 voice_asr）：data 是录音的 base64（webm / mp4 / ogg），ext 是扩展名；回复 { text }（没人说话是空串）。见 agent/src/voiceasr.ts */
+  | { t: 'voice_asr'; reqId: string; data: string; ext: string; duration?: number }
+  /** 朗读（features 有 voice_tts）：本机免费神经网络音色合成；回复 { data: base64 的 wav 或 mp3, mime }。见 agent/src/voicetts.ts */
+  | { t: 'voice_tts'; reqId: string; text: string; voice?: string; rate?: number };
 
 /** 随秘书 / 负责 AI 这一轮发给模型的图片。path：用户消息里写的那个路径（在上传的电脑上） */
 export interface SupImage {
@@ -1272,6 +1612,8 @@ export interface VerifyResult {
   hintRejected?: string;
   /** 定会话提交时：为什么定不出来（会话没有新提交……） */
   claimError?: string;
+  /** 请求带了 running：从它到这个提交改没改电脑端的代码（agent / shared / desktop-app） */
+  agentChanged?: boolean;
 }
 
 /** agent 上报的终端 */
@@ -1365,6 +1707,8 @@ export interface UploadChunkHeader {
   group?: string;
   /** 原样保存，不截帧、不分析（复制过来的视频：帧和时间线已经一起复制了） */
   raw?: boolean;
+  /** 照 relay 定好的位置存（上传目录下的相对路径，/ 分隔）：relay 收完就把路径回给手机，不等电脑（features 有 upload_dest 的电脑端才认） */
+  dest?: string;
 }
 
 export type TranscriptState = 'done' | 'pending' | 'none' | 'no_audio' | 'unavailable' | 'failed';
@@ -1383,6 +1727,10 @@ export interface UploadResult {
   modelFrames?: string[];
   /** 旁白转文字：done 转好了 / pending 还在转 / none 没人说话 / no_audio 没声音 / unavailable 没装 / failed 失败 */
   transcript?: TranscriptState;
+  /** 电脑端收完以后处理（存图 / 分析视频）用了多久（毫秒），relay 记日志用 */
+  ms?: { analyze?: number };
+  /** relay 收完就回的结果：文件还在往电脑上传 / 视频还在分析（发消息时 relay 等它到位、补上时间线） */
+  pending?: boolean;
 }
 
 export interface FileChunkHeader {
@@ -1398,6 +1746,7 @@ export interface FileChunkHeader {
 // ---------- client <-> relay ----------
 
 export type ClientToRelay =
+  | import('./collaboration').PeerRequest
   /** tail：第一次打开（afterSeq 为 0）时只要最近大约 tail 条，更早的用 history 按需加载 */
   | { t: 'subscribe'; sessionId: string; afterSeq: number; tail?: number }
   /** 加载更早的事件，回复 { events, more } */
@@ -1406,7 +1755,8 @@ export type ClientToRelay =
   | { t: 'create_session'; reqId: string; projectId: string; text: string; model?: string; taskId?: string; effort?: EffortLevel }
   /** 修改会话的模型，下一条消息开始生效；model 为空表示用电脑默认 */
   | { t: 'set_model'; sessionId: string; model?: string; effort?: EffortLevel | null }
-  | { t: 'send'; sessionId: string; text: string }
+  /** reqId：要回执（回 reply，ok 表示已收下、已写进对话或排进队） */
+  | { t: 'send'; now?: boolean; sessionId: string; text: string; reqId?: string; /** 引用回复这个会话里的第几条（relay 查出原文拼进正文，见 shared/quote.ts） */ replyTo?: { seq: number } }
   | { t: 'stop'; sessionId: string }
   | { t: 'select_claude_account'; reqId: string; machineId: string; accountId: string }
   | ({ t: 'manage_claude_account'; reqId: string; machineId: string } & ClaudeAccountAction)
@@ -1416,7 +1766,17 @@ export type ClientToRelay =
   | { t: 'forget_machine'; machineId: string }
   /** 回收这台电脑上可以安全删除的 worktree：dryRun 只列出会删什么（回复 ReclaimReport） */
   /** only：只删这几个路径（预演里列出、你确认的那些） */
-  | { t: 'wt_reclaim'; reqId: string; machineId: string; dryRun: boolean; only?: string[] }
+  | { t: 'wt_reclaim'; reqId: string; machineId: string; dryRun: boolean; only?: string[]; force?: boolean; cached?: boolean }
+  /** 硬盘和文件位置（电脑 features 有 stow）：保留 / 取消保留、改防爆盘策略、清空预备池 */
+  | { t: 'wt_pin'; reqId: string; machineId: string; sessionId: string; pinned: boolean }
+  | { t: 'disk_policy'; reqId: string; machineId: string; policy: Partial<DiskPolicy> }
+  | { t: 'pool_clear'; reqId: string; machineId: string }
+  /** 电脑设置 → 电脑 → 选择电脑 → 硬盘和文件位置（电脑 features 有 datadir，见 shared/datadir.ts）：查看（回复 DataDirStatus） */
+  | { t: 'datadir_status'; reqId: string; machineId: string; sizes?: boolean }
+  /** 迁移数据目录：回复 { started: true }，进度和结果用 datadir_progress 推给这个账号的网页 */
+  | { t: 'datadir_migrate'; reqId: string; machineId: string; target: string; scope?: DataDirScope; waitMinutes?: number }
+  /** 清理检出失败留下的半成品 worktree（回复 WorktreeCleanupResult） */
+  | { t: 'worktree_cleanup'; reqId: string; machineId: string }
   /** 用户看过这个会话了（清除“新完成”和“做完了”标记，多台设备同步；不清除待处理） */
   | { t: 'mark_read'; sessionId: string }
   /** 待处理“要恢复并发送吗？”：resume 恢复并发送总管要转达的话，cancel 不发 */
@@ -1449,7 +1809,7 @@ export type ClientToRelay =
   | { t: 'set_project'; reqId: string; projectId: string; isolation?: Isolation; copyIgnored?: string[]; desc?: string }
   /** 和秘书说话。source：分享进来的文字（share）；不带就是你在输入框里打的字（打字确认只认这种）。
    *  project：输入框上方选的项目名（null 是“自动”）；带了这个键就更新秘书的项目情境，不带的（按钮、预览器意见）不动 */
-  | { t: 'sup_send'; text: string; source?: 'share'; project?: string | null }
+  | { t: 'sup_send'; text: string; source?: 'share'; project?: string | null; /** 引用回复 Awen 聊天里的第几条（relay 查出原文存进 replyTo） */ replyTo?: { seq: number }; /** 聊的是哪条待办（待办上点“和 Awen 聊这条”） */ todo?: string; /** 开始打这条时画面里最新那条消息的编号（防回复撞车，见 relay/src/typebase.ts；旧网页不带） */ baseSeq?: number }
   /** 取消这个会话的自动继续（之后要你自己点“继续”） */
   | { t: 'auto_resume_cancel'; sessionId: string }
   /** 一键更新这几台电脑的 Awen，回复 { results: { machineId, ok, error? }[] } */
@@ -1457,8 +1817,8 @@ export type ClientToRelay =
   /** 点了总管消息上的按钮（seq 是那条消息，index 是第几个按钮） */
   | { t: 'sup_option'; reqId: string; seq: number; index: number }
   /** 总管设置：哪台电脑跑总管（空表示自动）、模型 */
-  /** leadModel：事项负责 AI 的模型；leadAnswers：负责 AI 能不能自己回答在等回答的工人 */
-  | { t: 'set_supervisor'; machineId?: string; model?: string; leadModel?: string; leadAnswers?: boolean; reportEveryMin?: number; reviewEveryDays?: number; shipAsk?: boolean; effort?: EffortLevel | null; leadEffort?: EffortLevel | null; leadFallback?: 'claude' | 'ask' }
+  /** leadModel：事项执行会话的默认模型 */
+  | { t: 'set_supervisor'; reqId?: string; switching?: Switching; machineId?: string; model?: string | null; leadModel?: string | null; lightModel?: string | null; reviewEveryDays?: number; shipAsk?: boolean; effort?: EffortLevel | null; leadEffort?: EffortLevel | null; claudeFallback?: SupervisorSettings['claudeFallback']; /** 自己的用不了时借别人共享的（默认开） */ peerBorrow?: boolean }
   /** 网页心跳：页面在前台时定时发（visible: true），切到后台 / 锁屏时发 visible: false。relay 据此判断你在不在软件里（秘书定时汇报只在你在时发） */
   | { t: 'heartbeat'; visible: boolean }
   /** 在事项页上和负责 AI 说话（你打的字；回答负责 AI 的问题、同意它请你确认的操作都用它） */
@@ -1468,33 +1828,35 @@ export type ClientToRelay =
   | { t: 'sup_presence'; present: boolean }
   /** 秘书聊天读到了第几条（不带 seq = 全部标为已读）；只会往前挪，relay 存下来并广播 supervisor 给你的所有设备 */
   | { t: 'sup_read'; seq?: number }
-  /** 事项：新建（回复 { task }；马上建负责 AI）、改标题 / 目标、改状态（关闭 / 重新打开：重新打开没有负责 AI 的旧事项会给它建一个）、把会话归进来或移出去（taskId 为空就是不归类） */
-  /** text：交给负责 AI 的第一句话（可选，有就马上跑一轮） */
-  | { t: 'task_create'; reqId: string; title: string; goal?: string; status?: TaskStatus; sessionIds?: string[]; text?: string; /** 开在哪台电脑上（从某个项目开事项时）；不传就是当前电脑 */ machineId?: string; /** 负责 AI 用的模型（原始编号，不传 = 跟设置里的默认）、思考强度 */ leadModel?: string; leadEffort?: EffortLevel }
+  /** 事项：新建（回复 { task }）、改标题 / 目标、改状态（关闭 / 重新打开：重新打开没有负责 AI 的旧事项会给它建一个）、把会话归进来或移出去（taskId 为空就是不归类） */
+  /** text 是第一条消息，省略时只创建，不执行。 */
+  | { t: 'task_create'; reqId: string; peerId?: string; projectId?: string; model?: string; effort?: EffortLevel; title: string; goal?: string; status?: TaskStatus; sessionIds?: string[]; text?: string; /** 开在哪台电脑上（从某个项目开事项时）；不传就是当前电脑 */ machineId?: string; /** 负责 AI 用的模型（原始编号，不传 = 跟设置里的默认）、思考强度 */ leadModel?: string; leadEffort?: EffortLevel; /** 选的项目（projreg 的 key）：没给 projectId 时按它在这台电脑上找位置，没有位置开在普通对话里 */ projectKey?: string }
   | { t: 'task_update'; reqId: string; taskId: string; title?: string; goal?: string }
-  /** 换这个事项的负责 AI 的模型 / 思考强度（null = 改回跟设置里的默认）；下一轮生效，事项聊天里记一条。回复 { task } */
-  | { t: 'task_lead_model'; reqId: string; taskId: string; model?: string | null; effort?: EffortLevel | null }
-  /** 负责 AI 的 Codex 连不上、停下来问你时的选择：switch 这个事项改用 Claude；once 这一轮先用 Claude；wait 等连上自动接着跑 */
-  | { t: 'lead_engine'; reqId: string; taskId: string; action: 'switch' | 'once' | 'wait' }
   | { t: 'task_status'; reqId: string; taskId: string; status: TaskStatus }
   /**
-   * 一键关闭“做完了，待关闭”的事项（秘书聊天里的卡片、事项列表、事项页）：doneId 是看到的那次标记（事项又有动静、标记变了就不关）。
-   * 关闭时把这个事项里停着的工人一起归档。回复 { task, already? }（already：别的设备已经关了）
+   * 旧版网页上“做完了，待关闭”卡片的【关闭】（12-21 起没有待关闭了，只为升级前打开的网页留着）：事项还开着就关掉，doneId 不再核对。
+   * 回复 { task, already? }（already：别的设备已经关了）
    */
   | { t: 'task_close_done'; reqId: string; taskId: string; doneId: string }
+  /** 旧版网页上的“先不关”（12-21 起没有待关闭了）：什么都不做，回复 { task, stale: true } */
+  | { t: 'task_keep_open'; reqId: string; taskId: string; doneId: string }
   /** “先放着”（park=true）/ 取消（false）：事项在等你的这件现在不急，不计入角标、不提醒 */
+  | { t: 'switch_policy'; reqId: string; sessionId?: string; taskId?: string; action: 'mode' | 'follow' | 'pin' | 'once' | 'wait' | 'back'; mode?: SwitchMode; accountId?: string; waitId?: string }
+  | { t: 'task_pause'; reqId: string; taskId: string; pause: boolean }
   | { t: 'task_park'; reqId: string; taskId: string; park: boolean }
   | { t: 'task_link'; reqId: string; sessionId: string; taskId?: string | null }
-  /** 总管记忆（设置 → 总管 → 记忆）：读（回复 MemoryInfo）、保存、看某个版本（回复 { text }）、恢复到某个版本、现在整理一次 */
+  /** 总管记忆（设置 → 记忆和规则 → 背景笔记）：读（回复 MemoryInfo）、保存、看某个版本（回复 { text }）、恢复到某个版本、现在整理一次 */
   | { t: 'mem_get'; reqId: string }
   | { t: 'mem_set'; reqId: string; text: string }
   | { t: 'mem_version'; reqId: string; id: string }
   | { t: 'mem_restore'; reqId: string; id: string }
   | { t: 'mem_consolidate'; reqId: string }
-  /** 秘书记得的偏好与约定（设置 → 秘书记得的）：读（回复 PrefsInfo）；对一条操作（回复 PrefsInfo）；加一条（回复 PrefsInfo） */
+  /** 秘书记得的偏好与约定（设置 → 记忆和规则 → 记得的偏好）：读（回复 PrefsInfo）；对一条操作（回复 PrefsInfo）；加一条（回复 PrefsInfo） */
   | { t: 'prefs_get'; reqId: string }
-  | { t: 'pref_act'; reqId: string; id: string; act: 'confirm' | 'ignore' | 'delete' | 'pin' | 'unpin' | 'keep' | 'edit'; text?: string; topic?: string }
-  | { t: 'pref_add'; reqId: string; text: string; topic?: string }
+  | { t: 'habit_origin'; reqId: string; id: string }
+  | { t: 'habit_reply'; reqId: string; sid: string; id: string; act: 'save' | 'dismiss' | 'skip' | 'restore'; text?: string; projectId?: string }
+  | { t: 'pref_act'; projectId?: string; reqId: string; id: string; act: 'confirm' | 'ignore' | 'delete' | 'pin' | 'unpin' | 'keep' | 'edit'; text?: string; topic?: string }
+  | { t: 'pref_add'; projectId?: string; reqId: string; text: string; topic?: string }
   /**
    * 摩擦记录（系统自动记的“不顺”的信号）：按条件查，新的在前（回复 { entries }）；summary: true 时回复按种类 / 来源 / 事项 / 项目的汇总 { summary }。
    * 以后的定期复盘（第 2 块）用它
@@ -1504,7 +1866,7 @@ export type ClientToRelay =
   | { t: 'lessons_get'; reqId: string }
   | { t: 'lesson_delete'; reqId: string; scope: string; id: string }
   /**
-   * 设置 → 规则（手机界面）：读（回复 { scopes, projects }，scopes 带别名 aliases[{key,name,how}]、远程地址 remotes）；
+   * 设置 → 记忆和规则 → 学到的规矩（手机界面）：读（回复 { scopes, projects }，scopes 带别名 aliases[{key,name,how}]、远程地址 remotes）；
    * 按 id 删（记进“用户删过的”，10 分钟内能 rule_restore 撤销）、改写；手动关联两个项目（from 的规则并进 to）、解除关联（key 是别名那个项目）
    */
   | { t: 'rules_get'; reqId: string }
@@ -1530,7 +1892,7 @@ export type ClientToRelay =
   /** 终端设置（设置页）：不带参数是查询；回复 TermSettings */
   | { t: 'term_settings'; reqId: string; enabled?: boolean; machineId?: string; machineOff?: boolean }
   /**
-   * 反馈给 Awen 开发者（设置 → 反馈问题、交互稿预览器的【反馈给 Awen】，见 relay/src/feedback.ts）：
+   * 反馈给 Awen 开发者（设置 → 更新与反馈 → 反馈问题、交互稿预览器的【反馈给 Awen】，见 relay/src/feedback.ts）：
    * feedback_draft 起草（服务器脱敏后返回将发送的全部内容 text）；feedback_send 用户看过后发送（回复编号 code）；feedback_skip 不发；feedback_list 我发过的
    */
   | { t: 'feedback_draft'; reqId: string; where: string; summary: string; error?: string; client?: string; source?: 'user' | 'viewer' }
@@ -1538,21 +1900,34 @@ export type ClientToRelay =
   | { t: 'feedback_skip'; reqId: string; id: string }
   | { t: 'feedback_list'; reqId: string }
   | { t: 'ping' }
-  /** 设置 → 按能力分工（relay/src/routing.ts）：都回复整页数据（routing_adopt 另带 changed） */
+  /** 设置 → AI 模型 → 谁用哪个模型（relay/src/routing.ts）：都回复整页数据（routing_adopt 另带 changed） */
   | { t: 'routing_get' | 'routing_reset' | 'routing_research' | 'routing_research_cancel' | 'routing_research_drop'; reqId: string }
   | { t: 'routing_set'; reqId: string; role: string; model: string }
   | { t: 'routing_remind'; reqId: string; days: number }
   | { t: 'routing_adopt'; reqId: string; picks?: Record<string, string>; all?: boolean }
-  /** 设置 → 模型账号（relay/src/connect.ts）：connect_get 回复每台电脑的接入状态；connect_action 转给那台电脑（enc 是加密过的 Key） */
+  /** 设置 → AI 模型 → 模型账号和额度（relay/src/connect.ts）：connect_get 回复每台电脑的接入状态；connect_action 转给那台电脑（enc 是加密过的 Key） */
   | { t: 'connect_get'; reqId: string }
-  | { t: 'connect_action'; reqId: string; machineId: string; action: ConnectAction; enc?: string };
+  | { t: 'connect_action'; reqId: string; machineId: string; action: ConnectAction; enc?: string }
+  /** 项目管理（relay/src/projreg.ts）：新建 / 改名改简介 / 删除用户项目，把文件夹（完整 id）挂到项目 / 移出。回复 { key? }，之后广播新的 state */
+  | { t: 'proj_reg'; reqId: string; op: 'create' | 'update' | 'delete' | 'assign' | 'unassign'; key?: string; name?: string; desc?: string; folderId?: string }
+  /** 网页上报：这个页面正开着哪个事项（并且在前台）；null = 没开着事项页（relay/src/userhere.ts，交给 Awen 判断要不要再在聊天里找你） */
+  | { t: 'task_presence'; taskId: string | null;
+      /** 此刻的状态（12-18 起，taskhere.js）：在哪一页、前台 / 后台 / 锁屏、设备、在哪个框里打字（不含内容）、离最后操作多少毫秒 */
+      st?: { page: { name: string; id?: string; taskId?: string; sub?: string }; front: boolean; app?: 'foreground' | 'background' | 'locked'; device: string; typing?: { box: string; id?: string; taskId?: string } | null; idle?: boolean; ago: number } }
+  /** 设置 → AI 模型：Awen 后台几类活各用的型号（null / 空 = 跟聊天一样） */
+  | { t: 'set_awen_models'; reqId?: string; models: Partial<Record<AwenJob, string | null>> }
+  /** 待你处理里点了一件（shared/userask.ts） */
+  | import('./userask').UserAskAnswer
+  /** 待办的增删改、勾选、转成事项（shared/todo.ts） */
+  | import('./todo').TodoOp
+  /** 设置 › 自动唤醒：列出 / 取消会叫醒 Awen 的定时（shared/wake.ts） */
+  | import('./wake').WakeOp;
 
 export type RelayToClient =
+  | { t: 'peer_view'; peer: import('./collaboration').PeerView }
   /** supervisor：这个账号的总管（还没有支持总管的电脑时没有） */
   /** relay：线上 relay 自己的版本（/api/version），网页拿它判断步骤的“已上线”；latest：这个账号的电脑看到的最新 origin/main（判断电脑落后没有） */
-  | { t: 'state'; machines: MachineInfo[]; projects: ProjectInfo[]; sessions: SessionMeta[]; supervisor?: SupervisorInfo; tasks?: TaskInfo[]; relay?: { commit?: string; deployedAt?: number; minClientProto?: number; version?: string }; latest?: string }
-  /** 某个事项的负责 AI 开始 / 结束了一轮（事项页显示“正在想…”） */
-  | { t: 'lead_running'; taskId: string; running: boolean }
+  | { t: 'state'; peer?: import('./collaboration').PeerView; machines: MachineInfo[]; projects: ProjectInfo[]; sessions: SessionMeta[]; supervisor?: SupervisorInfo; tasks?: TaskInfo[]; relay?: { commit?: string; deployedAt?: number; minClientProto?: number; version?: string }; latest?: string; /** 生效的项目列表（含没有位置的用户项目，见 relay/src/projreg.ts） */ projGroups?: ProjGroupInfo[]; /** 待你处理里执行中途登记的（shared/userask.ts） */ uasks?: import('./userask').UserAsk[]; /** 待办（shared/todo.ts） */ todos?: import('./todo').TodoItem[]; /** 待办的排期信息（一天几件、上次排期、Awen 挂着的叫醒） */ todoMeta?: import('./todo').TodoPlanMeta }
   /** 事项变了（整个列表，量很小） */
   | { t: 'tasks'; tasks: TaskInfo[] }
   /** 总管记忆变了（设置页据此刷新） */
@@ -1576,7 +1951,13 @@ export type RelayToClient =
   | { t: 'terms'; sessionId: string; terms: TermInfo[] }
   | { t: 'pong' }
   /** 看板状态变了的事项（relay 按工人事件实时算的；null = 不在看板上了，例如关闭了） */
-  | { t: 'task_board'; states: Record<string, TaskBoardState | null> };
+  | { t: 'task_board'; states: Record<string, TaskBoardState | null> }
+  /** 某台电脑迁移数据目录的进度（最后一条 phase 为 done / failed，带 result） */
+  | { t: 'datadir_progress'; machineId: string; progress: DataDirProgress }
+  /** 待你处理里执行中途登记的那些（整张表；shared/userask.ts） */
+  | { t: 'uasks'; asks: import('./userask').UserAsk[] }
+  /** 待办（整张表；remind：这次到点提醒的 id，网页上弹一下） */
+  | { t: 'todos'; todos: import('./todo').TodoItem[]; remind?: string[]; meta?: import('./todo').TodoPlanMeta };
 
 // ---------- 磁盘保护 ----------
 
@@ -1604,6 +1985,29 @@ export interface DiskStatus {
   notes?: string[];
   /** 自动回收是否已开（首次要你手动清理过一次，或配置里打开） */
   autoReclaim?: boolean;
+  /** 以下新版电脑端（features 有 stow）才有：Awen 工作目录、预备池的实占（字节，和主目录共享的不算）；共享部分；总空间上限；防爆盘策略 */
+  wtBytes?: number;
+  poolBytes?: number;
+  sharedBytes?: number;
+  budgetBytes?: number;
+  policy?: DiskPolicy;
+}
+
+/** 防爆盘策略（设置 → 电脑 → 硬盘和文件位置；电脑端存在 config.json 的 disk / worktreePool） */
+export interface DiskPolicy {
+  /** 自动收起工作目录 */
+  autoReclaim: boolean;
+  /** 事项关闭后几天收起 */
+  closeDays: number;
+  /** 闲置几天收起（0 = 不按闲置收） */
+  idleDays: number;
+  /** 每个项目最多留几个 */
+  maxWorktrees: number;
+  /** 工作目录 + 预备池实占上限（GB，0 = 自动：盘的 25%） */
+  budgetGB: number;
+  /** 预备池开关、上限（GB，按实占） */
+  poolOn: boolean;
+  poolMaxGB: number;
 }
 
 /** relay 告诉电脑端的 worktree 会话（projectId 是电脑内的项目 id） */
@@ -1616,6 +2020,12 @@ export interface ReclaimSession {
   branch?: string;
   base?: string;
   busy?: boolean;
+  /** 会话最后有动静的时间（算闲置）、事项关闭 / 会话归档的时间（算关闭后保留几天） */
+  lastRunAt?: number;
+  closedAt?: number;
+  /** relay 已经记成“目录已收起”、记下的快照（电脑端据此补发没送到的收起结果） */
+  removed?: boolean;
+  restore?: string;
 }
 
 /** 一个 worktree 的检查结果 */
@@ -1637,6 +2047,21 @@ export interface ReclaimItem {
   /** 删了（dryRun 时不删）；删失败时 error */
   removed?: boolean;
   error?: string;
+  /** 以下新版电脑端才有。实占（和主目录共享的克隆块不算）、共享部分、统计时间 */
+  bytes?: number;
+  sharedBytes?: number;
+  sizedAt?: number;
+  lastRunAt?: number;
+  /** running 正在运行 / recent 刚跑过 / idle 闲置 / closed 事项已关闭或已归档 */
+  state?: 'running' | 'recent' | 'idle' | 'closed';
+  pinned?: boolean;
+  /** 会不会被收起：soon 下次检查就收 / later 到期或空间紧张时收 / never 不会自动收 / block 要你先处理 */
+  plan?: 'soon' | 'later' | 'never' | 'block';
+  planText?: string;
+  /** 收起时为什么收（事项关闭 1 天 / 闲置 14 天 / 超过每项目 5 个 / 空间紧张 / 你手动收起） */
+  why?: string;
+  /** 收起前没提交的改动存成的快照（继续时恢复） */
+  snapshot?: string;
 }
 
 export interface ReclaimReport {
@@ -1646,6 +2071,10 @@ export interface ReclaimReport {
   items: ReclaimItem[];
   /** 超上限、但没有可以安全回收的：只告警 */
   warnings: string[];
+  /** 预备池：每个项目的空闲条目数、正在准备的、实占、共享、上次用 */
+  pool?: { projectId: string; idle: number; filling: number; bytes: number; sharedBytes?: number; lastUsedAt?: number }[];
+  /** 最近收起的（新 → 旧）：bytes 是腾出的空间（放回预备池的为 0） */
+  stowed?: { at: number; sessionId: string; projectId: string; title?: string; why?: string; snapshot?: string; bytes?: number; recycled?: boolean }[];
 }
 
 // ---------- 资源（内存）：由系统自动管理，见 shared/resfloor.ts ----------
@@ -1729,4 +2158,30 @@ export interface LeadToolFail {
   error: string;
   failed: number;
   okCalls: number;
+}
+
+/** 一个项目（relay/src/projreg.ts）：user 是用户新建的（可以没有位置）；folders 是挂在它下面的文件夹完整 id */
+export interface ProjGroupInfo {
+  key: string;
+  name: string;
+  desc?: string;
+  user?: true;
+  folders: string[];
+  /** 挂过、但现在找不到的文件夹 id（电脑被移除、离线时没报上来）：有这些的项目不算“没有位置” */
+  missing?: string[];
+  /** 以前的名字（改名时留下） */
+  aliases?: string[];
+}
+
+/** Awen 聊天续聊（2026-12-20）：电脑端报了这个 feature，relay 才在 sup_run 里带增量输入 delta */
+export const SUP_DELTA_FEATURE = 'sup_delta';
+/** sup_run.delta：接着 conv 这个会话时用的增量输入 */
+export interface SupDelta {
+  conv: string;
+  prompt: string;
+}
+/** sup_done.conv：这一轮的会话 id、是不是真接着上一轮（用的是 delta） */
+export interface SupConv {
+  id: string;
+  continued: boolean;
 }

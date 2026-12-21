@@ -135,8 +135,8 @@ try {
   check((await get('/releases/agent/errand-agent-1.0.1-darwin-arm64.tgz')).text === 'abc', '更新包能下载');
   check((await get('/releases/agent/..%2Fsecret.txt')).status === 404 && (await get('/releases/agent/%2E%2E%2F%2E%2E%2Fsecret.txt')).status === 404, '路径穿越 404');
   const dm = await get('/download/mac');
-  check(dm.status === 302 && dm.headers.get('location') === '/releases/app/Errand-1.0.1-arm64.dmg', '/download/mac 跳到最新 dmg', dm.headers.get('location'));
-  check((await get('/download/win')).headers.get('location') === '/releases/app/Errand-Setup-1.0.1-x64.exe', '/download/win 跳到最新 exe');
+  check(dm.status === 302 && dm.headers.get('location') === '/releases/app/Awen-1.0.1-arm64.dmg', '/download/mac 跳到最新 dmg', dm.headers.get('location'));
+  check((await get('/download/win')).headers.get('location') === '/releases/app/Awen-Setup-1.0.1-x64.exe', '/download/win 跳到最新 exe');
   const sh = await get(`/i/${'ABCDEFGHJK'}.sh`);
   check(sh.status === 200 && sh.text.includes("CODE='ABCDEFGHJK'") && sh.text.includes(`BASE='http://127.0.0.1:${port}'`), '一行命令脚本带上安装码和服务器地址');
   check((await get(`/i/ABCDEFGHJK.ps1`)).text.includes("$Code = 'ABCDEFGHJK'"), 'Windows 脚本');

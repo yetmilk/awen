@@ -33,7 +33,7 @@ export const DEFAULT_START_LIMITS: StartWatchLimits = {
   noticeAfterMs: 2 * 60_000,
   noticeEveryMs: 10 * 60_000,
   limitMs: {
-    // 新建 worktree 的 git 命令自己有 45 分钟上限（WORKTREE_ADD_TIMEOUT_MS）；这里兜住整个准备阶段（含等回收、复制被忽略文件）
+    // 新建 worktree 的 git 命令自己按“多久没进展”判卡住（WORKTREE_ADD_IDLE_MS）；这里兜住整个准备阶段（含等回收、复制被忽略文件），检出有进展会续命（touch）
     workspace: 60 * 60_000,
     // 快照的 git 命令自己有上限，超时只跳过快照，不算失败；这里只提示
     snapshot: 0,
@@ -61,6 +61,11 @@ export function aborted(signal: AbortSignal): Promise<never> {
   });
 }
 
+/** 计时器比预计晚这么多就当中间睡眠过 */
+const SLEEP_SLACK_MS = 2 * 60_000;
+/** 睡醒后再等多久看有没有进展 */
+const SLEEP_GRACE_MS = 10 * 60_000;
+
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
 export class StartWatch {
@@ -68,6 +73,7 @@ export class StartWatch {
   private since = 0;
   private timers: unknown[] = [];
   private noticed = false;
+  private limitTimer: unknown;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
@@ -112,17 +118,35 @@ export class StartWatch {
       this.timers.push(this.setTimer(tick, this.limits.noticeEveryMs));
     };
     this.timers.push(this.setTimer(tick, this.limits.noticeAfterMs));
+    this.armLimit(phase, this.limits.limitMs[phase] ?? 0);
+  }
+
+  /** 上限计时：到点时比预计晚了很多（电脑睡眠了），不算超时，再给一小段时间看看醒来后有没有进展 */
+  private armLimit(phase: StartPhase, ms: number) {
     const limit = this.limits.limitMs[phase] ?? 0;
-    if (limit > 0) {
-      this.timers.push(
-        this.setTimer(() => {
-          if (this.cur !== phase) return;
-          const msg = `${PHASE_LABEL[phase]}超过 ${minutes(limit)} 分钟没完成，已放弃这次启动（${PHASE_HINT[phase]}）`;
-          this.done();
-          this.deps.fail(phase, msg);
-        }, limit),
-      );
+    if (limit <= 0 || ms <= 0) return;
+    const due = this.now() + ms;
+    const t = this.setTimer(() => {
+      this.timers = this.timers.filter((x) => x !== t);
+      if (this.cur !== phase) return;
+      if (this.now() - due > SLEEP_SLACK_MS) return this.armLimit(phase, Math.min(limit, SLEEP_GRACE_MS));
+      const msg = `${PHASE_LABEL[phase]}超过 ${minutes(limit)} 分钟没完成，已放弃这次启动（${PHASE_HINT[phase]}）`;
+      this.done();
+      this.deps.fail(phase, msg);
+    }, ms);
+    this.limitTimer = t;
+    this.timers.push(t);
+  }
+
+  /** 当前阶段有进展（例如检出的文件数在涨）：上限重新计时 */
+  touch() {
+    if (!this.cur) return;
+    if (this.limitTimer !== undefined) {
+      this.clearTimer(this.limitTimer);
+      this.timers = this.timers.filter((x) => x !== this.limitTimer);
+      this.limitTimer = undefined;
     }
+    this.armLimit(this.cur, this.limits.limitMs[this.cur] ?? 0);
   }
 
   /** 启动阶段结束（Claude Code 有输出了，或者启动失败 / 停止） */
@@ -133,5 +157,6 @@ export class StartWatch {
 
   private clear() {
     for (const t of this.timers.splice(0)) this.clearTimer(t);
+    this.limitTimer = undefined;
   }
 }

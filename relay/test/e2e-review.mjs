@@ -96,9 +96,9 @@ try {
   check(/条摩擦/.test(head.detail) && /开事项去改/.test(head.detail) && !head.options, '开头一条：概况 + 怎么用，不带按钮', JSON.stringify(head));
   check(ps.length >= 3 && ps.length <= 5 && ps.every((e) => e.seq > head.seq), `提案 3–5 条，每条一条消息（${ps.length} 条）`, JSON.stringify(ps.map((p) => p.title)));
   check(ps.every((e) => e.options.length === 2 && e.options[0].label === '开事项去改' && e.options[0].review.act === 'open' && e.options[1].label === '忽略' && e.options[1].review.act === 'ignore' && !e.needsYou && !e.alert), '每条带【开事项去改】【忽略】，不进“需要你”');
-  const secP = ps.find((e) => /秘书转话有遗漏/.test(e.title));
+  const secP = ps.find((e) => /Awen 转话有遗漏/.test(e.title));
   const projP = ps.find((e) => /打断「proj」的工人/.test(e.title));
-  check(!!secP && /relay_to_task/.test(secP.detail) && /秘书规则/.test(secP.detail), '有“秘书该怎么改”的提案', JSON.stringify(ps.map((p) => p.title)));
+  check(!!secP && /relay_to_task/.test(secP.detail) && /Awen 规则/.test(secP.detail), '有“Awen 该怎么改”的提案', JSON.stringify(ps.map((p) => p.title)));
   check(!!projP && /2 次/.test(projP.detail) && /\*\*建议\*\*/.test(projP.detail), '有项目类提案（次数、例子、建议）', projP?.detail);
   let st = await review();
   check(st.proposals.length === ps.length && st.proposals.every((p) => p.status === 'pending' && p.seq), '提案记下来（信号、待处理、消息 seq）', JSON.stringify(st.proposals));
@@ -109,14 +109,14 @@ try {
   check(r.ok && r.data.to === 'review' && r.data.act === 'open' && r.data.taskId && /已开事项/.test(r.data.note), '点开事项去改：开了事项', JSON.stringify(r));
   const taskId = r.data?.taskId;
   const lr = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === taskId, '新事项负责 AI 的第一轮');
-  check(/每日复盘提案：秘书转话有遗漏/.test(lr.prompt) && /relay_to_task/.test(lr.prompt) && /变少/.test(lr.prompt), '负责 AI 的输入里有提案说明（信号、例子、建议）', lr.prompt.slice(-1500));
+  check(/每日复盘提案：Awen 转话有遗漏/.test(lr.prompt) && /relay_to_task/.test(lr.prompt) && /变少/.test(lr.prompt), '负责 AI 的输入里有提案说明（信号、例子、建议）', lr.prompt.slice(-1500));
   agent.send(JSON.stringify({ t: 'sup_done', roundId: lr.roundId, ok: true, text: '' }));
   const task = [...cmsgs].reverse().find((m) => m.t === 'tasks')?.tasks.find((t) => t.id === taskId);
-  check(task && /^改进：秘书转话有遗漏/.test(task.title) && task.createdBy === 'supervisor' && task.leadId, '事项像秘书开的一样（有负责 AI）', JSON.stringify(task));
+  check(task && /^改进：Awen 转话有遗漏/.test(task.title) && task.createdBy === 'supervisor' && task.leadId, '事项像 Awen 开的一样（有负责 AI）', JSON.stringify(task));
   const secRules = (await creply({ t: 'lessons_get' })).data.scopes.find((s) => s.key === 'secretary')?.rules ?? [];
-  check(secRules.length === before + 1 && secRules.some((x) => /relay_to_task/.test(x.rule) && x.by === 'user'), '秘书类提案：建议记进秘书规则', JSON.stringify(secRules));
+  check(secRules.length === before + 1 && secRules.some((x) => /relay_to_task/.test(x.rule) && x.by === 'user'), 'Awen 类提案：建议记进 Awen 规则', JSON.stringify(secRules));
   const noteEv = await waitEv((e) => e.taskCards?.includes(taskId), '开了事项的回执（带事项卡片）');
-  check(/已开事项/.test(noteEv.text), '秘书聊天里有回执和事项卡片');
+  check(/已开事项/.test(noteEv.text), 'Awen 聊天里有回执和事项卡片');
   r = await creply({ t: 'sup_option', seq: secP.seq, index: 1 });
   check(!r.ok && /点过了/.test(r.error), '同一条提案的按钮只能点一次', JSON.stringify(r));
 
@@ -134,7 +134,7 @@ try {
   const n0 = ps.length;
   const h2 = await waitEv((e) => /^每日复盘：/.test(e.title ?? '') && e.seq > head.seq, '下一次复盘', 9000);
   await sleep(300);
-  check(/上次提案之后/.test(h2.detail) && h2.detail.includes('秘书转话有遗漏') && /开了事项/.test(h2.detail) && /忽略了/.test(h2.detail) && /之前平均每天 .* 次，之后 .* 次/.test(h2.detail), '下一次复盘附一句：之前 / 之后每天几次', h2.detail);
+  check(/上次提案之后/.test(h2.detail) && h2.detail.includes('Awen 转话有遗漏') && /开了事项/.test(h2.detail) && /忽略了/.test(h2.detail) && /之前平均每天 .* 次，之后 .* 次/.test(h2.detail), '下一次复盘附一句：之前 / 之后每天几次', h2.detail);
   const sigs = (await review()).proposals.map((p) => p.sig);
   check(sigs.length === new Set(sigs).size, '同一类信号没有重复提', JSON.stringify(sigs));
   check(proposals().length === n0, '没有新的提案消息（都提过了）', JSON.stringify(proposals().map((p) => p.title)));
@@ -162,7 +162,7 @@ try {
   check(!!notice && /没有提案/.test(notice.text), '说“现在复盘”：马上复盘；信号都提过了，说明这次没有提案', notice?.text);
   check((await review()).at > at1, '手动复盘不管设置里关没关');
   await sleep(300);
-  check(secRounds.length === n1, '“现在复盘”不跑秘书', secRounds.length - n1);
+  check(secRounds.length === n1, '“现在复盘”不跑 Awen', secRounds.length - n1);
   r = await creply({ t: 'review_run' });
   check(r.ok && r.data.ran === true && r.data.proposals === 0 && r.data.friction >= 6, 'review_run 接口：回复提案几条、摩擦几条', JSON.stringify(r));} catch (err) {
   bad++;

@@ -43,7 +43,7 @@ try {
   const info = await (await fetch(`${base}/api/app/android`, { headers: H })).json();
   check(info.available && info.versionCode === 2 && info.sha256 === sha && info.size === apk.length && !('file' in info), '登录后拿到版本、大小、校验值（不暴露文件路径）', JSON.stringify(info));
   const t = await (await fetch(`${base}/api/app/android/ticket`, { method: 'POST', headers: H, body: '{}' })).json();
-  check(/^\/dl\/android\/[\w-]+\/Errand-1\.1\.apk$/.test(t.url), '下载凭证是同源相对地址', t.url);
+  check(/^\/dl\/android\/[\w-]+\/Awen-1\.1\.apk$/.test(t.url), '下载凭证是同源相对地址', t.url);
   const dl = await fetch(base + t.url);
   const got = Buffer.from(await dl.arrayBuffer());
   check(dl.status === 200 && dl.headers.get('content-type') === 'application/vnd.android.package-archive', '凭证下载不用登录头，类型是安装包');
@@ -53,7 +53,7 @@ try {
   const pub = await fetch(`${base}/apk`);
   const pubBody = Buffer.from(await pub.arrayBuffer());
   check(pub.status === 200 && pub.headers.get('content-type') === 'application/vnd.android.package-archive', '/apk 不用登录，类型是安装包', pub.status);
-  check(pub.headers.get('content-disposition') === "attachment; filename=\"Awen-1.1.apk\"; filename*=UTF-8''%E9%98%BF%E7%A8%B3-1.1.apk", '/apk 下载文件名：Awen-1.1.apk（ASCII 兜底 Awen-1.1.apk）', pub.headers.get('content-disposition'));
+  check(pub.headers.get('content-disposition') === "attachment; filename=\"Awen-1.1.apk\"", '/apk 下载文件名：Awen-1.1.apk', pub.headers.get('content-disposition'));
   check(crypto.createHash('sha256').update(pubBody).digest('hex') === sha, '/apk 内容和 sha256 对得上');
   check((await fetch(`${base}/apk`, { method: 'HEAD' })).headers.get('content-length') === String(apk.length), '/apk HEAD 给出大小');
   check((await fetch(`${base}/apk`, { method: 'POST' })).status === 405, '/apk 只能 GET / HEAD');

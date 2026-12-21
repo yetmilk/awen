@@ -40,9 +40,14 @@ test('工具桥：要口令、校验参数、转给 call', async () => {
 });
 
 test('leadCodexArgs：只读沙箱、挂 errand 工具、图片和思考强度', () => {
-  const a = leadCodexArgs({ cwd: '/sup', model: 'gpt-6.2-codex', effort: 'high', images: ['/t/a.png'], mcp: '/t/lead-mcp.mjs', bridge: { url: 'http://127.0.0.1:1', token: 'tk' } });
+  const a = leadCodexArgs({ cwd: '/sup', model: 'gpt-6.2-codex', effort: 'high', images: ['/t/a.png'], mcp: '/t/lead-mcp.mjs', bridge: { url: 'http://127.0.0.1:1', token: 'tk' }, tools: TOOLS });
   assert.deepEqual(a.slice(0, 5), ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only']);
   assert.ok(!a.includes('--dangerously-bypass-approvals-and-sandbox'));
+  assert.ok(a.includes('approval_policy="never"') && a.includes('features.shell_tool=false') && a.includes('--ignore-user-config'));
+  assert.deepEqual(a.filter(arg => arg.includes('approval_mode')), [
+    'mcp_servers.errand.tools.say.approval_mode="approve"',
+    'mcp_servers.errand.tools.list_workers.approval_mode="approve"',
+  ]);
   assert.ok(a.includes('--image=/t/a.png'));
   assert.ok(a.includes('model_reasoning_effort="high"'));
   assert.ok(a.includes('mcp_servers.errand.env.ERRAND_LEAD_TOKEN="tk"'));

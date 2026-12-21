@@ -40,7 +40,7 @@ function addpPlusMenu() {
   storage.set('rc_addp_tip', '1');
   $('.addp-tip')?.remove();
   sheet('', [
-    { label: '新事项', sub: '说要做什么，负责 AI 接手去办', fn: () => ((S.addpTask = null), go('#/t/new')) },
+    { label: '新事项', sub: '选好项目，直接开始会话', fn: () => ((S.addpTask = null), go('#/t/new')) },
     { label: '添加项目', sub: '把电脑上的一个文件夹加进来，之后就能在里面开事项', fn: addpStart },
   ]);
 }
@@ -177,6 +177,7 @@ function addpAddFailed(err) {
 function addpDone(projectId, name, machineId, path) {
   const from = S.addFrom;
   goBack();
+  if (plocAfterAdd(projectId)) return; // 从项目页「挂一个文件夹 › 添加新文件夹」来的：挂到那个项目（projloc.js）
   const m = S.machines.find((x) => x.id === machineId);
   const items = [
     S.supervisor
@@ -189,7 +190,7 @@ function addpDone(projectId, name, machineId, path) {
 
 // ---------------- 在某个项目开事项 ----------------
 
-/** 打开新事项表单，带上项目（事项开在那台电脑上，项目写进交给负责 AI 的第一句话） */
+/** 打开新事项表单，带上项目（将项目 ID 交给执行会话） */
 function addpTask(projectId) {
   S.addpTask = { projectId, at: Date.now() };
   go('#/t/new');
@@ -198,7 +199,27 @@ function addpTask(projectId) {
 function addpTaskProject() {
   const t = S.addpTask;
   if (!t || Date.now() - t.at > 30 * 60e3) return null;
+  // 从项目页开的（projloc.js）：带项目 key，relay 在当前电脑上找它的位置，没有位置开在普通对话里
+  // 新事项页的项目选择里预选：当前电脑上它的文件夹；没有位置就是当前电脑的普通对话
+  if (t.projectKey) {
+    const g = plocGroup(t.projectKey);
+    if (!g) return null;
+    const mid = S.supervisor?.currentMachineId;
+    const here = S.projects.filter((p) => g.folders.includes(p.id));
+    const p = here.find((x) => x.machineId === mid) ?? here[0] ?? S.projects.find((x) => x.chat && x.machineId === mid) ?? S.projects.find((x) => x.chat);
+    return p ? { ...p, key: g.key, groupName: g.name, noLoc: plocNoLoc(g) } : null;
+  }
   return S.projects.find((p) => p.id === t.projectId) ?? null;
+}
+
+/** 新事项页（leadmodel.js）：选的还是从项目页带来的那个位置时，请求里带上项目 key；提示写项目名 */
+function addpTaskKeyFor(id) {
+  const p = addpTaskProject();
+  return p?.key && p.id === id ? { projectKey: p.key } : {};
+}
+function addpTaskHint(id) {
+  const p = addpTaskProject();
+  return p?.key && p.id === id ? `在项目「${p.groupName}」中执行${p.noLoc ? '（没有位置，用空工作目录）' : ''}` : '';
 }
 
 /** 新事项表单上的项目标签（可去掉） */
@@ -206,7 +227,8 @@ function addpTaskChip() {
   const p = addpTaskProject();
   if (!p) return '';
   const m = S.machines.find((x) => x.id === p.machineId);
-  return `<div class="addp-chip">${ic('folder')}<span>项目：${esc(p.name)}<small> · ${esc(m?.name ?? '')}</small></span><button type="button" class="icon-btn" data-action="addp-task-x" aria-label="不指定项目">×</button></div>`;
+  const sub = p.noLoc ? '没有位置，在空工作目录里干活' : m?.name ?? '';
+  return `<div class="addp-chip">${ic('folder')}<span>项目：${esc(p.groupName ?? p.name)}<small> · ${esc(sub)}</small></span><button type="button" class="icon-btn" data-action="addp-task-x" aria-label="不指定项目">×</button></div>`;
 }
 
 /** 新建事项请求里多带的：电脑、第一句话里写明项目 */
@@ -214,8 +236,7 @@ function addpTaskExtra(text) {
   const p = addpTaskProject();
   if (!p) return {};
   S.addpTask = null;
-  const m = S.machines.find((x) => x.id === p.machineId);
-  return { machineId: p.machineId, text: `${text}\n\n（在项目「${p.name}」里做：${m?.name ?? p.machineId} 上的 ${p.path}）` };
+  return { machineId: p.machineId, projectId: p.id, ...(p.key ? { projectKey: p.key } : {}), text };
 }
 
 const ADDPROJ_ACTIONS = {

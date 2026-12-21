@@ -24,13 +24,14 @@ const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name
 for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 fs.mkdirSync('out', { recursive: true });
 
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree'];
 const agentMsgs = [];
 const a = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=agtok-123456`);
 a.onmessage = (e) => {
   const m = JSON.parse(e.data);
   agentMsgs.push(m);
-  if (m.reqId && m.t !== 'sup_run') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
+  if (m.t === 'git' && m.op === 'info') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: { mode: 'worktree', dirty: 0, ahead: 0, gh: false } }));
+  else if (m.reqId && m.t !== 'sup_run') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (a.onopen = r));
 a.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'game', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: FEATURES }));
@@ -71,11 +72,9 @@ const FW = `document.querySelector('#tpanel iframe').contentWindow`;
 
 try {
   await cmd('Runtime.enable');
-  const c = await creply({ t: 'task_create', title: '做存储改造：保留期和清理策略统一调整，旧数据迁移到新表', lead: true, text: '做存储改造' });
+  const c = await creply({ t: 'task_create', title: '做存储改造：保留期和清理策略统一调整，旧数据迁移到新表', text: '做存储改造', projectId: 'mac/game', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  a.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
-  const W1 = (await creply({ t: 'create_session', projectId: 'mac/game', text: '改存储', taskId: A })).data.session.id;
+  await waitFor((m) => m.t === 'run', '执行会话开始');
   const loose = (await creply({ t: 'create_session', projectId: 'mac/game', text: '不属于事项的会话' })).data.session.id;
   await sleep(300);
 
@@ -148,7 +147,8 @@ try {
 
   // ---- 右侧分栏（事项） ----
   await js(`document.querySelector('#side a.side-t[href="#/t/${A}"]').click(); 1`);
-  check(await until(`document.body.classList.contains('has-panel') && !!${F}?.querySelector('.task-page')`, 8000), '打开右侧分栏');
+  // 分栏里画的是事项的执行会话页；这里只管分隔线，看分栏和 iframe 在就行
+  check(await until(`document.body.classList.contains('has-panel') && !!document.querySelector('#tpanel iframe')`, 8000), '打开右侧分栏');
   await sleep(400);
   const tp0 = await W('#tpanel');
   const xt = await hx('tp');

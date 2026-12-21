@@ -41,7 +41,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
 };
 await new Promise((r) => (agent.onopen = r));
-send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); send({ t: 'sup_call', reqId, roundId, tool, args }); });
 const waitFor = async (pred, what, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = agentMsgs.find(pred); if (m) { agentMsgs.splice(agentMsgs.indexOf(m), 1); return m; } await sleep(30); } throw new Error('等不到 ' + what + '\n' + log.slice(-2000)); };
@@ -88,12 +88,12 @@ const frameBox = () => ev(`(() => { const b = document.querySelector('.ad-viewer
 fs.mkdirSync('out', { recursive: true });
 
 try {
-  const c = await creply({ t: 'task_create', title: '设置页改版', lead: true, text: '出个可点的稿' });
+  // 事项直接绑一个执行会话，稿子由它交
+  const c = await creply({ t: 'task_create', title: '设置页改版', text: '出个可点的稿', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  const W = (await call(r.roundId, 'create_worker', { project: 'app', text: '做设置页交互稿' })).data?.sessionId;
-  send({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' });
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
+  send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
   send({ t: 'event', sessionId: W, event: { kind: 'deliver', items: [{ kind: 'html', name: 'out/trial.html', title: '试用稿', html: DRAFT }] } });
   await sleep(600);
 
@@ -145,10 +145,11 @@ try {
   await shot('out/artifact-annotate-3-marked.png');
   await tap('.ad-viewer .ad-list');
   await tap('.ad-sheet button', '发给');
-  const sent = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '意见发给负责 AI', 8000).catch(() => null);
-  check(!!sent, '意见发给了事项的负责 AI');
+  const sent = await waitFor((m) => m.t === 'run' && m.sessionId === W, '意见发给执行会话', 8000).catch(() => null);
+  check(!!sent, '意见发给了事项的执行会话');
   check(await until(`!document.querySelector('.ad-viewer')`, 3000), '发出后预览器关上');
-  check(await until(`!!document.querySelector('.art-notes')`, 5000), '聊天里出现意见卡片');
+  // 执行会话的聊天里是你发出的那条意见（会话页还没把标注标记画成卡片，只看文字到了）
+  check(await until(`document.querySelector('#timeline')?.innerText.includes('保存按钮再大一点')`, 5000), '执行会话的聊天里出现这条意见');
   await shot('out/artifact-annotate-4-sent.png');
 
   // 用过一次：再打开不再提示

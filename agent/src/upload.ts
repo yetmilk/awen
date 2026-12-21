@@ -16,9 +16,23 @@ const FRAMES = 8;
 
 interface Pending {
   fd: number;
+  /** 正在写的文件（dest 上传先写到旁边的临时文件，收完再改名） */
   file: string;
+  /** dest 上传：收完后改成这个名字 */
+  final?: string;
   written: number;
   timer: NodeJS.Timeout;
+}
+
+/**
+ * relay 指定的保存位置（UPLOAD_DIR 下的相对路径，用 / 分隔，比如 2026-12-13/101530-ab12cd34-IMG_1.jpg）：
+ * relay 收完就把这个路径回给手机（不等电脑），所以必须照它存。只认安全字符、最多三层，不能有 ..
+ */
+export function destPath(dest: string): string {
+  const parts = String(dest).split('/');
+  if (parts.length < 1 || parts.length > 3 || parts.some((p) => !p || p === '.' || p === '..' || !/^[\w.\-一-鿿]{1,120}$/.test(p)))
+    throw new Error('保存位置不对');
+  return path.join(UPLOAD_DIR, ...parts);
 }
 
 const uploads = new Map<string, Pending>();
@@ -78,10 +92,17 @@ export async function onUploadChunk(h: UploadChunkHeader, body: Buffer): Promise
   try {
     if (!u) {
       if (h.offset !== 0) throw new Error('上传数据不完整，请重试');
-      const file = newFile(h.name, h.group);
+      let file: string;
+      let final: string | undefined;
+      if (h.dest) {
+        // 同一个文件重传（上一次断了）：写到各自的临时文件，收完再改名，不会把已经存好的那份删掉或写坏
+        final = destPath(h.dest);
+        fs.mkdirSync(path.dirname(final), { recursive: true });
+        file = `${final}.part-${String(h.reqId).replace(/[^\w-]/g, '').slice(0, 40)}`;
+      } else file = newFile(h.name, h.group);
       // 视频要转文字：第一段一到就开始加载模型（和接收、挑帧同时进行）
-      if (h.video === 'timeline' && !h.raw && mediaType(file)?.startsWith('video/')) warmWhisper();
-      u = { fd: fs.openSync(file, 'w'), file, written: 0, timer: setTimeout(() => {}, 0) };
+      if (h.video === 'timeline' && !h.raw && mediaType(final ?? file)?.startsWith('video/')) warmWhisper();
+      u = { fd: fs.openSync(file, 'w'), file, final, written: 0, timer: setTimeout(() => {}, 0) };
       uploads.set(h.reqId, u);
     }
     if (h.offset !== u.written) throw new Error('上传数据顺序错乱，请重试');
@@ -100,28 +121,40 @@ export async function onUploadChunk(h: UploadChunkHeader, body: Buffer): Promise
   clearTimeout(u.timer);
   uploads.delete(h.reqId);
   fs.closeSync(u.fd);
-  const mime = mediaType(u.file) ?? '';
-  console.log(`[upload] 已保存 ${u.file}（${Math.round(u.written / 1024)} KB）`);
-  if (mime.startsWith('image/')) return { path: u.file, kind: 'image' };
+  if (u.final) {
+    try {
+      fs.renameSync(u.file, u.final);
+    } catch (err) {
+      fs.rmSync(u.file, { force: true });
+      throw err;
+    }
+  }
+  const file = u.final ?? u.file;
+  const mime = mediaType(file) ?? '';
+  console.log(`[upload] 已保存 ${file}（${Math.round(u.written / 1024)} KB）`);
+  // ms.analyze：收完以后在这台电脑上处理了多久（relay 用它把“传到电脑”和“分析”分开记日志）
+  const t0 = Date.now();
+  const ms = () => ({ ms: { analyze: Date.now() - t0 } });
+  if (mime.startsWith('image/')) return { path: file, kind: 'image', ...ms() };
   if (mime.startsWith('video/')) {
-    if (h.raw) return { path: u.file, kind: 'video' };
+    if (h.raw) return { path: file, kind: 'video', ...ms() };
     analyzing++;
     try {
       if (h.video === 'timeline') {
         try {
-          const v = await analyzeVideo(u.file);
+          const v = await analyzeVideo(file);
           console.log(`[upload] 视频时间线：${v.frames.length} 张帧（给模型 ${v.modelFrames.length} 张），旁白 ${v.transcript}`);
-          return { path: u.file, kind: 'video', ...v };
+          return { path: file, kind: 'video', ...v, ...ms() };
         } catch (err) {
           console.warn('[upload] 视频分析失败，改成均匀截帧', (err as Error).message);
         }
       }
-      return { path: u.file, kind: 'video', ...(await videoFrames(u.file)) };
+      return { path: file, kind: 'video', ...(await videoFrames(file)), ...ms() };
     } finally {
       analyzing--;
     }
   }
-  return { path: u.file, kind: 'other' };
+  return { path: file, kind: 'other', ...ms() };
 }
 
 function ffmpeg(args: string[]): Promise<{ code: number; stderr: string }> {

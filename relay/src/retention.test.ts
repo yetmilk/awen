@@ -21,7 +21,8 @@ test('配置：默认值和环境变量', () => {
   assert.equal(d.enabled, true);
   assert.equal(d.dryRun, false);
   assert.equal(d.keepAfterCloseMs, 30 * DAY);
-  assert.equal(d.archiveAfterMs, 14 * DAY);
+  assert.equal(d.archiveAfterMs, 3 * DAY);
+  assert.equal(d.purgeAfterMs, 90 * DAY);
   assert.equal(d.intervalMs, 24 * 3600_000);
   const c = retentionConfig({ RETENTION_DRY_RUN: '1', RETENTION_KEEP_DAYS: '7', RETENTION_ARCHIVE_DAYS: '0', RETENTION_ENABLED: 'false', RETENTION_INTERVAL_HOURS: 'x' });
   assert.equal(c.dryRun, true);
