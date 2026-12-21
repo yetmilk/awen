@@ -119,26 +119,24 @@ const secInput = (extra: Partial<SecretaryPromptInput> = {}): SecretaryPromptInp
   looseWaiting: [],
   projects: [],
   machines: [],
-  notes: [],
-  inbox: [],
   brainTools: true,
   ...extra,
 });
 
-test('秘书输入：没选项目时和以前一样（事项完整列出，没有项目情境）', () => {
+test('Awen 输入：没选项目时和以前一样（事项完整列出，没有项目情境）', () => {
   const p = strip(buildSecretaryPrompt(secInput()));
   assert.ok(!p.includes('当前项目情境'));
   assert.ok(p.includes('B 的现状'));
   assert.ok(p.includes('目标：短信登录'));
 });
 
-test('秘书输入：选了项目时别的项目的事项只列一行，加一段项目情境', () => {
+test('Awen 输入：选了项目时别的项目的事项只列一行，加一段项目情境', () => {
   const section = '## 当前项目情境：用户在输入框上方选了项目 MyGame\n（测试）';
   const p = strip(buildSecretaryPrompt(secInput({ focus: { project: 'MyGame', section, ids: new Set(['a']) } })));
   assert.ok(p.includes('## 当前项目情境'));
   assert.ok(!p.includes('B 的现状'), '别的项目只留一行');
   assert.ok(!p.includes('目标：短信登录'));
-  assert.ok(p.includes('[task:b] 登录页 · 负责 AI 在办'));
+  assert.ok(p.includes('[task:b] 登录页 · 旧流程的事项（只读）'));
   assert.ok(/\[task:a\] 新敌人 · .*属于选的项目/.test(p));
   assert.ok(p.indexOf('## 事项') < p.indexOf('## 当前项目情境'), '情境紧跟在事项列表后面');
 });

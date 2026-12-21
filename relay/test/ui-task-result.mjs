@@ -9,7 +9,7 @@ import net from 'node:net';
 const RELAY = process.argv[2];
 const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-data-'));
-const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0' };
+const env = { ...process.env, AWEN_DIRECT_TASKS: 'off', PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0' };
 const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
@@ -63,7 +63,7 @@ const STEPS = ['新增电脑的步骤：', ...Array.from({ length: 12 }, (_, i) 
 try {
   // 秘书替你开事项去查，负责 AI 查完 mark_done 带完整步骤
   csend({ t: 'sup_send', text: '现在新增电脑怎么新增？' });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const ct = await call(sec.roundId, 'create_task', { title: '查清：Awen 怎么新增电脑', text: '查清楚怎么新增电脑' });
   const T = ct.data.taskId;
   await call(sec.roundId, 'post_message', { title: '开了事项「查清：Awen 怎么新增电脑」，查完结果会发回这里' });
@@ -76,21 +76,24 @@ try {
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/tasks'; location.reload(); 1`);
   await sleep(2000);
+  await ev('awenSupRead.readAll(); 1');
+  await sleep(300);
   const dot = () => ev(`!![...document.querySelectorAll('.sup-dot')].find((d) => !d.hidden && d.getBoundingClientRect().width > 0)`);
-  check(!(await dot()), '一开始秘书入口没有红点');
+  check(!(await dot()), '一开始 Awen 入口没有红点');
 
   const r = await call(run.roundId, 'mark_done', { result: '已查清新增电脑的步骤', answer: STEPS });
   check(r.ok, '负责 AI 标做完', r.error);
   done(run.roundId);
   await sleep(1000);
-  check(await dot(), '在事项列表时：秘书入口亮红点');
+  check(await dot(), '在事项列表时：Awen 入口亮红点');
 
   await ev(`location.hash = '#/'; 1`);
   await sleep(1500);
-  const msg = JSON.parse(await ev(`(() => { const m = [...document.querySelectorAll('#timeline .sup-msg')].find((x) => /有结果了/.test(x.textContent)); if (!m) return 'null'; m.scrollIntoView({ block: 'start' }); const c = m.querySelector('[data-tcard]'); return JSON.stringify({ text: m.textContent, card: c?.dataset.tcard, href: c?.getAttribute('href') }); })()`));
-  check(!!msg && /「查清：Awen 怎么新增电脑」有结果了/.test(msg.text), '秘书聊天里有“有结果了”这条');
-  check(!!msg && /第 12 步/.test(msg.text) && /新电脑出现在电脑列表里就成了/.test(msg.text), '完整步骤都显示了（不截半）');
+  const msg = JSON.parse(await ev(`(() => { const m = [...document.querySelectorAll('#timeline .sup-msg')].find((x) => /有结果了/.test(x.textContent)); if (!m) return 'null'; m.scrollIntoView({ block: 'start' }); const c = m.querySelector('[data-tcard]'); return JSON.stringify({ text: m.textContent, card: c?.dataset.tcard, href: c?.getAttribute('href'), closing: m.textContent.includes('待关闭') || !!m.querySelector('[data-action^=done-]') }); })()`));
+  check(!!msg && /「查清：Awen 怎么新增电脑」有结果了/.test(msg.text), 'Awen 聊天里有“有结果了”这条');
+  check(!!msg && !/第 12 步/.test(msg.text) && [...msg.text].length <= 260, '聊天里只说一两句，完整步骤在事项里', msg?.text);
   check(msg?.card === T, '附了事项卡片');
+  check(msg && !msg.closing, '没有“待关闭”标签和关闭按钮', msg?.text);
   await sleep(300);
   await shot('out/task-result.png');
   // 手指点事项卡片：进事项页

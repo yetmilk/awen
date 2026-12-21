@@ -41,7 +41,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
 };
 await new Promise((r) => (agent.onopen = r));
-send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); send({ t: 'sup_call', reqId, roundId, tool, args }); });
 const waitFor = async (pred, what, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = agentMsgs.find(pred); if (m) { agentMsgs.splice(agentMsgs.indexOf(m), 1); return m; } await sleep(30); } throw new Error('等不到 ' + what + '\n' + log.slice(-2000)); };
@@ -114,12 +114,12 @@ const wsSent = (re) => cdpEvents.some((e) => e.method === 'Network.webSocketFram
 const btns = () => ev(`[...document.querySelectorAll('.ad-status.err button')].map((b) => b.textContent).join()`);
 
 try {
-  const c = await creply({ t: 'task_create', title: '做原型', lead: true, text: '出个稿' });
+  // 事项直接绑一个执行会话，稿子由它交
+  const c = await creply({ t: 'task_create', title: '做原型', text: '出个稿', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  const W = (await call(r.roundId, 'create_worker', { project: 'app', text: '做稿' })).data?.sessionId;
-  send({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' });
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
+  send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } });
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
   send({ t: 'event', sessionId: W, event: { kind: 'deliver', items: [{ kind: 'html', name: 'out/v.html', title: '坏预览器', html: VIEWER }] } });
   await sleep(300);
@@ -137,17 +137,17 @@ try {
   await cmd('Page.navigate', { url: `${base}/` });
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); localStorage.setItem('errand-ad-ann-used', '1'); location.hash = '#/t/${A}'; location.reload(); 1`);
-  check(await until(`document.querySelectorAll('.task-page .art-slot .ad-card:not(.ad-missing)').length >= 2`), '事项聊天里有两张交互稿卡片');
+  check(await until(`document.querySelectorAll('#timeline .art-slot .ad-card:not(.ad-missing)').length >= 2`), '执行会话里有两张交互稿卡片');
 
   // ---- 稿子自己 console.error：只提示，不给“让 AI 修” ----
-  await ev(`document.querySelector('.task-page .ad-card[data-art-title="记错稿"]').click(); 1`);
+  await ev(`document.querySelector('#timeline .ad-card[data-art-title="记错稿"]').click(); 1`);
   check(await until(`/稿子自己记了一条错误/.test(document.querySelector('.ad-viewer .ad-status.err')?.textContent || '')`, 20000), 'console.error：说“稿子自己记了一条错误”', await ev(`document.querySelector('.ad-viewer .ad-status')?.textContent`));
   check((await btns()) === '✕,重新加载', 'console.error：只有「✕」「重新加载」，不发给 AI', await btns());
   await ev(`AwenArtifact.current().close(); 1`);
   await until(`!document.querySelector('.ad-viewer')`);
 
   // ---- 预览器自己的脚本出错：标“预览器出错”，按钮是【反馈给 Awen】 ----
-  await ev(`document.querySelector('.task-page .ad-card[data-art-title="坏预览器"]').click(); 1`);
+  await ev(`document.querySelector('#timeline .ad-card[data-art-title="坏预览器"]').click(); 1`);
   check(await until(`/预览器出错（不是稿子的问题）/.test(document.querySelector('.ad-viewer .ad-status.err')?.textContent || '')`, 20000), '预览器注入的脚本出错：标成“预览器出错”', await ev(`document.querySelector('.ad-viewer .ad-status')?.innerText`));
   check((await btns()) === '✕,重新加载,反馈给 Awen', '按钮是「重新加载」「反馈给 Awen」，没有「让 AI 修」', await btns());
   await shot('out/feedback-1-viewer-error.png');
@@ -155,7 +155,7 @@ try {
   check(await until(`location.hash === '#/settings/feedback'`, 4000), '点【反馈给 Awen】：关掉预览器，进反馈页', await ev('location.hash'));
   check(await until(`!document.querySelector('.ad-viewer') && document.querySelector('#fb-summary')?.value.includes('交互稿预览器')`), '反馈页带上了现象和报错', await ev(`document.querySelector('#fb-body')?.innerText`));
   check(await ev(`document.querySelector('[data-fb-where="artifact"]')?.classList.contains('on')`), '环节选好了“交互稿预览”');
-  check(!wsSent(/"overall":"手机上打开/), '没有把预览器的错误发给负责 AI 改稿');
+  check(!wsSent(/"overall":"手机上打开/), '没有把预览器的错误发给执行会话改稿');
 
   // ---- 反馈页：看全部内容 → 发送 ----
   await tap('[data-fb="preview"]');
@@ -170,19 +170,20 @@ try {
   await shot('out/feedback-3-sent.png');
 
   // ---- 设置首页的入口、自己写一条 ----
-  await ev(`location.hash = '#/settings'; 1`);
-  check(await until(`[...document.querySelectorAll('#settings-page .sg-row')].some((e) => e.innerText.includes('反馈问题'))`), '设置首页有“反馈问题”入口');
+  await ev(`location.hash = '#/settings/version'; 1`);
+  check(await until(`[...document.querySelectorAll('#settings-page .sg-row')].some((e) => e.innerText.includes('反馈问题'))`), '更新与反馈里有“反馈问题”入口');
+  await until(`!document.documentElement.dataset.nav && !!document.querySelector('#errand-ver')`);
   await tap('#settings-page .sg-tap', '反馈问题');
   check(await until(`location.hash === '#/settings/feedback'`), '点入口进反馈页');
   await tap('[data-fb="new"]');
-  await tap('[data-fb-where]', '秘书');
-  await typeInto('#fb-summary', '秘书说事项办完了，但 /Users/admin/shop 里没有改动');
+  await tap('[data-fb-where]', 'Awen');
+  await typeInto('#fb-summary', 'Awen 说事项办完了，但 /Users/admin/shop 里没有改动');
   await tap('[data-fb="preview"]');
   check(await until(`!!document.querySelector('.fb-text')`), '自己写的也先看全部内容');
   const pre2 = await ev(`document.querySelector('.fb-text').innerText`);
-  check(/环节：秘书/.test(pre2) && /<路径>/.test(pre2) && !/\/Users|admin/.test(pre2), '本机路径、账号名脱敏', pre2);
+  check(/环节：Awen/.test(pre2) && /<路径>/.test(pre2) && !/\/Users|admin/.test(pre2), '本机路径、账号名脱敏', pre2);
   await tap('[data-fb="edit"]');
-  check(await until(`document.querySelector('#fb-summary')?.value.includes('秘书说事项办完了')`), '点【改一改】回到编辑，字还在');
+  check(await until(`document.querySelector('#fb-summary')?.value.includes('Awen 说事项办完了')`), '点【改一改】回到编辑，字还在');
   await shot('out/feedback-4-form.png');
   check(pageErrors.length === 0, 'Awen 页面本身没有脚本错误', pageErrors.join('\n'));
 } catch (err) {

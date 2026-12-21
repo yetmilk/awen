@@ -193,10 +193,10 @@ test('要点：去掉 Markdown、系统前缀、小标题和长段背景，优�
 test('锁屏写法：标题“动作 · 名字”不超过 16 字、动作在前；正文不超过 40 字、第一句说要你做什么', () => {
   assert.equal(pushTitle('回答问题', '下一个新敌人'), '回答问题 · 下一个新敌人');
   // 名字太长：截名字，不截动作
-  assert.equal(pushTitle('回答问题', '负责 AI 卡住时能自己处理或交给秘书'), '回答问题 · 负责 AI 卡住…');
+  assert.equal(pushTitle('回答问题', '负责 AI 卡住时能自己处理或交给 Awen'), '回答问题 · 负责 AI 卡住…');
   assert.ok(pushTitle('确认合并上线', '一个非常非常非常长的事项标题').startsWith('确认合并上线 · '));
   for (const t of [
-    task('X', { title: '负责 AI 卡住时能自己处理或交给秘书', awaiting: aw('原因查到了，是我这次修复的缺口。新的处理办法有一部分在电脑端程序里，服务器却没有更新。') }),
+    task('X', { title: '负责 AI 卡住时能自己处理或交给 Awen', awaiting: aw('原因查到了，是我这次修复的缺口。新的处理办法有一部分在电脑端程序里，服务器却没有更新。') }),
     task('X', { title: '下一个新敌人', confirm: ship('按选定方案做特效、组装、跑斗兽场和相关测试，全部通过。可以上线了。') }),
   ]) {
     const b = taskAskBrief(t)!;
@@ -216,15 +216,15 @@ test('锁屏写法：标题写要你做什么 + 对象；有 brief 用它，旧�
   const c1old = taskAskBrief(task('X', { title: '下一个新敌人', confirm: ship('按选定方案做特效、组装、跑斗兽场和相关测试，全部通过。') }))!;
   assert.equal(c1old.title, '合并「下一个新敌人」的改动？');
   assert.equal(c1old.body, '合进主分支并推送到远端');
-  const dep = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给秘书', confirm: { id: 'c', action: 'deploy', sessionId: 'w', text: 'x', brief: '重启误报修复', at: now } as TaskInfo['confirm'] }))!;
+  const dep = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给 Awen', confirm: { id: 'c', action: 'deploy', sessionId: 'w', text: 'x', brief: '重启误报修复', at: now } as TaskInfo['confirm'] }))!;
   assert.equal(dep.title, '部署重启误报修复？');
   assert.equal(dep.body, '按项目的部署方式部署到线上 · 负责 AI 卡住时…');
   // 提问：问句放得下就当标题，正文放建议 + 事项名
-  const c2 = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给秘书', awaiting: { ...aw('原因查到了，是我这次修复的缺口。…'), brief: '先更新电脑端再重试？我建议先更新' } as TaskInfo['awaiting'] }))!;
+  const c2 = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给 Awen', awaiting: { ...aw('原因查到了，是我这次修复的缺口。…'), brief: '先更新电脑端再重试？我建议先更新' } as TaskInfo['awaiting'] }))!;
   assert.equal(c2.title, '先更新电脑端再重试？');
   assert.equal(c2.body, '我建议先更新 · 负责 AI 卡住时…');
   // 没有 brief、也没有问句：退回“回答「名字」的问题”，正文说点开看它问了什么
-  const c3 = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给秘书', awaiting: aw('原因查到了，是我这次修复的缺口。新的处理办法在电脑端。') }))!;
+  const c3 = taskAskBrief(task('X', { title: '负责 AI 卡住时能自己处理或交给 Awen', awaiting: aw('原因查到了，是我这次修复的缺口。新的处理办法在电脑端。') }))!;
   assert.equal(c3.title, '回答「负责 AI 卡住…」的问题');
   assert.ok(c3.body.startsWith('点开看它问了什么：'), c3.body);
   // 问句太长放不进标题：退回标题，问句放正文
@@ -233,7 +233,7 @@ test('锁屏写法：标题写要你做什么 + 对象；有 brief 用它，旧�
   assert.equal(c4.body, '新敌人到底是用近战还是远程还是两种都做一个版本？');
   // 工人
   const w = workerAsk('修登录页 bug\n细节', { kind: 'blocked', text: '数据库连不上。要不要我换成本地库？' });
-  assert.equal(w.title, '「修登录页 bug」卡住了');
+  assert.equal(w.title, '「修登录页 bug」要你动手');
   assert.equal(w.body, '要不要我换成本地库？');
   assert.equal(workerAsk('x', { kind: 'unreported', text: '做完了。' }).title, '看看「x」的结果');
 });

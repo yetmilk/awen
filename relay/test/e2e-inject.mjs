@@ -1,7 +1,7 @@
 // 端到端：真 relay + 假 agent / 假网页（只验证流程，不跑模型）。排队消息“立即发送”（插话）/ 编辑 / 撤回：
 // 工人在跑时发的消息排队；点立即发送 → relay 发 inject 给电脑端、排队里标“插话中”（这时不能撤回 / 编辑）；
 // 电脑端回送达 → 从排队拿掉、时间线记 user（now）；回失败 → 放回排队写明原因，这一轮做完照常发出（不丢）；
-// 编辑改文字；旧电脑端不支持时不发 inject、写明原因；结果没回来这一轮就结束了也照常发出；负责 AI 的 send_to_worker 带 now 也插话。
+// 编辑改文字；旧电脑端不支持时不发 inject、写明原因；结果没回来这一轮就结束了也照常发出；秘书 relay_to_task 带 now 也插话。
 // 用法（在仓库根目录）：node relay/test/e2e-inject.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ async function connectAgent(id, name, features) {
   a.none = async (pred, ms = 400) => { await sleep(ms); return !a.msgs.some(pred); };
   return a;
 }
-const BASE = ['lead', 'secretary', 'supervisor', 'files', 'report_status'];
+const BASE = ['secretary', 'supervisor', 'files', 'report_status'];
 const agent = await connectAgent('mac', '家里Mac', [...BASE, 'inject_now']);
 const old = await connectAgent('old', '旧电脑', BASE);
 await sleep(200);
@@ -109,10 +109,14 @@ try {
   agent.ev(W, { kind: 'inject', id: q2.id, ok: false, reason: '换了模型，要等这一轮做完再发' });
   await until(() => queued(W)[0]?.nowFail, '失败写明原因');
   check(!queued(W)[0].now && /换了模型/.test(queued(W)[0].nowFail), '失败：去掉插话中、写原因、仍在排队', JSON.stringify(queued(W)));
-  check(events(W).some((e) => e.kind === 'notice' && /立即发送没送进去/.test(e.text)), '时间线提示没送进去');
+  check(events(W).some((e) => e.kind === 'notice' && /本轮未送达/.test(e.text)), '时间线提示没送进去');
   agent.ev(W, { kind: 'status', state: 'idle' });
   const run2 = await agent.waitFor((m) => m.t === 'run' && m.sessionId === W, '这一轮做完照常发出');
   check(run2.text === '顺便更新 docs/queue.md', '照常发出的是编辑后的文字', run2.text);
+  agent.ev(W, { kind: 'inject', id: q2.id, ok: true });
+  check(await agent.none(m => m.t === 'run' && m.sessionId === W) &&
+    events(W).filter(e => e.kind === 'user' && e.queuedAt === q2.ts && e.via === 'queue').length === 1 &&
+    !events(W).some(e => e.kind === 'user' && e.queuedAt === q2.ts && e.now), '失败回队后只消费一次，迟到的成功回执不重复记账');
   agent.ev(W, { kind: 'status', state: 'running' });
   await until(() => sessNow(W)?.state === 'running', '又在跑');
 
@@ -135,6 +139,23 @@ try {
   agent.ev(W, { kind: 'status', state: 'idle' });
   check(await agent.none((m) => m.t === 'run' && m.sessionId === W), '撤回的不再发出');
 
+  // 停止已发出、状态还没回来时收到第一条回执，第二条必须保留，不能追进旧一轮。
+  const burst = await running(agent, 'mac', '连续追问');
+  for (const text of ['第一条', '第二条']) csend({ t: 'send', sessionId: burst, text, now: true });
+  const head = await agent.waitFor(m => m.t === 'inject' && m.sessionId === burst, '收到第一条');
+  await until(() => queued(burst)[1]?.afterReceipt, '第二条等回执');
+  csend({ t: 'stop', sessionId: burst });
+  await agent.waitFor(m => m.t === 'stop' && m.sessionId === burst, '收到停止');
+  agent.ev(burst, { kind: 'inject', id: head.id, ok: true });
+  agent.ev(burst, { kind: 'status', state: 'stopped' });
+  await until(() => sessNow(burst)?.state === 'stopped' && queued(burst).length === 1, '停下保留第二条');
+  check(sessNow(burst).queuePaused && queued(burst)[0].text === '第二条' && !queued(burst)[0].afterReceipt &&
+    await agent.none(m => m.t === 'inject' && m.sessionId === burst), '停止途中收到回执不会继续发，保留后续草稿');
+  csend({ t: 'queue', sessionId: burst, id: queued(burst)[0].id, action: 'run' });
+  const resumedBurst = await agent.waitFor(m => m.t === 'run' && m.sessionId === burst, '恢复发送');
+  check(resumedBurst.text === '第二条' && !queued(burst).length, '手动恢复只发送未送达的消息');
+  agent.ev(burst, { kind: 'status', state: 'idle' });
+
   // ---------- 5. 旧电脑端：不发 inject，写明原因，照常排队 ----------
   const O = await running(old, 'old', '旧电脑上的活');
   csend({ t: 'send', sessionId: O, text: '急事' });
@@ -147,26 +168,53 @@ try {
   const runO = await old.waitFor((m) => m.t === 'run' && m.sessionId === O, '旧电脑这一轮做完照常发出');
   check(runO.text === '急事', '旧电脑照常发出');
 
-  // ---------- 6. 负责 AI 的 send_to_worker 带 now：工人在跑就插话；不带 now 照常排队 ----------
-  const c = await creply({ t: 'task_create', title: '新怪物', lead: true, text: '做新怪物' });
+  // ---------- 6. 秘书 relay_to_task 带 now：执行会话在跑就插话；不带 now 照常排队 ----------
+  const c = await creply({ t: 'task_create', title: '新怪物', text: '做新怪物', projectId: 'mac/p1', machineId: 'mac' });
   const T = c.data?.task?.id ?? c.task?.id;
-  let r = await agent.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T, '负责 AI 第一轮');
-  const cw = await agent.call(r.roundId, 'create_worker', { project: 'proj', text: '做新怪物' });
-  const LW = cw.data?.sessionId;
-  await agent.waitFor((m) => m.t === 'run' && m.sessionId === LW, '工人开始');
+  const LW = c.data?.task?.sessionIds?.[0] ?? c.task?.sessionIds?.[0];
+  await agent.waitFor((m) => m.t === 'run' && m.sessionId === LW, '执行会话开始');
   agent.ev(LW, { kind: 'status', state: 'running' });
-  await until(() => sessNow(LW)?.state === 'running', '工人在跑');
-  const s1 = await agent.call(r.roundId, 'send_to_worker', { sessionId: LW, text: '先停下，改做 B 方案', now: true });
-  check(s1.ok && /立即插话/.test(s1.data?.result ?? ''), 'send_to_worker now：回“已立即插话”', JSON.stringify(s1));
-  const li = await agent.waitFor((m) => m.t === 'inject' && m.sessionId === LW, '负责 AI 的插话');
-  check(li.source === 'lead' && /改做 B 方案/.test(li.text), 'inject 带来源 lead', JSON.stringify(li));
-  const s2 = await agent.call(r.roundId, 'send_to_worker', { sessionId: LW, text: '做完记得跑测试' });
-  check(s2.ok && /已排队/.test(s2.data?.result ?? ''), '不带 now 照常排队', JSON.stringify(s2));
+  await until(() => sessNow(LW)?.state === 'running', '执行会话在跑');
+  /** 你在秘书聊天里说一句，秘书把它转给事项 */
+  const relayVia = async (said, text, now) => {
+    csend({ t: 'sup_send', text: said });
+    const r = await agent.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书轮');
+    const x = await agent.call(r.roundId, 'relay_to_task', { taskId: T, text, relation: 'supplement', ...(now ? { now: true } : {}) });
+    agent.done(r.roundId);
+    return x;
+  };
+  const s1 = await relayVia('新怪物先停下，改做 B 方案', '先停下，改做 B 方案', true);
+  check(s1.ok && s1.data?.delivered, 'relay_to_task now：转出去了', JSON.stringify(s1));
+  const li = await agent.waitFor((m) => m.t === 'inject' && m.sessionId === LW, '秘书的插话');
+  check(li.source === 'secretary' && /改做 B 方案/.test(li.text), 'inject 带来源 secretary', JSON.stringify(li));
+  const s2 = await relayVia('新怪物做完记得跑测试', '做完记得跑测试');
+  check(s2.ok && s2.data?.result === 'queued', '不带 now 照常排队', JSON.stringify(s2));
   check(await agent.none((m) => m.t === 'inject' && m.sessionId === LW), '不带 now 不插话');
   agent.ev(LW, { kind: 'inject', id: li.id, ok: true });
-  await until(() => events(LW).some((e) => e.kind === 'user' && e.now && e.source === 'lead'), '负责 AI 的插话记进时间线');
-  check(queued(LW).length === 1 && queued(LW)[0].text === '做完记得跑测试', '排队里只剩没插话的那条');
-  agent.done(r.roundId);
+  await until(() => events(LW).some((e) => e.kind === 'user' && e.now && e.source === 'secretary'), '秘书的插话记进时间线');
+  check(queued(LW).length === 1 && /做完记得跑测试/.test(queued(LW)[0].text), '排队里只剩没插话的那条', JSON.stringify(queued(LW)));
+  // 下一轮实际用 Codex，秘书和旧网页都不能插话。修改下一轮的模型不能改变本轮能力。
+  agent.ev(LW, { kind: 'status', state: 'idle' });
+  await agent.waitFor(m => m.t === 'run' && m.sessionId === LW, '执行会话第二轮');
+  agent.ev(LW, { kind: 'status', state: 'running' });
+  agent.ev(LW, { kind: 'init', model: 'gpt-6.3-astra', claudeSessionId: 'thread', claudeAccountId: 'codex' });
+  await until(() => sessNow(LW)?.actualModel === 'gpt-6.3-astra', 'Codex 接手');
+  const s3 = await relayVia('新怪物补充核对范围', '补充核对范围', true);
+  check(s3.ok && s3.data?.result === 'queued', 'Codex 运行中向秘书明确回排队', JSON.stringify(s3));
+  const q = await until(() => queued(LW)[0]?.nowFail && queued(LW)[0], 'Codex 消息留在队列');
+  csend({ t: 'set_model', sessionId: LW, model: 'sonnet' });
+  csend({ t: 'queue', sessionId: LW, id: q.id, action: 'now' });
+  agent.ev(LW, { kind: 'text', text: '原轮仍在执行' });
+  await until(() => sessNow(LW)?.model === 'sonnet' && events(LW).some(e => e.text === '原轮仍在执行'), '切换下一轮型号');
+  check(queued(LW).length === 1 && queued(LW)[0].id === q.id && /Codex/.test(queued(LW)[0].nowFail) &&
+    !queued(LW)[0].now && await agent.none(m => m.t === 'inject' && m.sessionId === LW), '旧网页重试保留同一条，不发无效插话');
+  agent.ev(LW, { kind: 'status', state: 'idle' });
+  const resumed = await agent.waitFor(m => m.t === 'run' && m.sessionId === LW, 'Codex 结束后消费');
+  agent.ev(LW, { kind: 'status', state: 'running' });
+  await until(() => sessNow(LW)?.state === 'running' && !queued(LW).length, '下一轮开始');
+  check(resumed.text.startsWith(q.text) && resumed.source === 'secretary' && !sessNow(LW).injectBlocked &&
+    events(LW).filter(e => e.kind === 'user' && e.text === q.text && e.via === 'queue' && e.queuedAt === q.ts).length === 1 &&
+    await agent.none(m => m.t === 'run' && m.sessionId === LW), '下一轮只发一次，恢复 Claude 插话能力');
 } catch (err) {
   bad++;
   console.log('✘ 出错', err.message);

@@ -17,6 +17,9 @@
 | 选文件 | `<input type=file accept="image/*,video/*">` 弹出系统选择器：相册 / 文件，外加“拍照”“录像”入口（不需要相机权限） |
 | 登录状态 | WebView 的 localStorage、Cookie 都会保留，只有卸载 App 或清除数据才会丢 |
 | 系统分享 | 相册、录屏、浏览器里“分享 → Errand”，内容通过 `errand-share` 事件交给网页（见下面的约定） |
+| 切后台 / 锁屏 | 切到后台、锁屏（屏幕关了）、回到前台时 `window.__errandAppState` 设成 `background` / `locked` / `foreground` 并发 `errand-app-state` 事件（`detail.state`），网页的 `taskhere.js` 报给 relay，交给 Awen 当“用户此刻”的事实。versionCode 7 起（`features` 含 `appState`）。做不到的：App 被系统杀掉 / 冻结时网页不再跑，relay 只能从连接断开、很久没再报看出来 |
+| 分享出去 | 网页调用 `window.ErrandAndroid.share({url, name, text, title})`（`features` 含 `share`，versionCode 9 起）：给了 `url` 就原生下载到缓存目录（`cache/share-out`，上限 200 MB）再带文件调起系统分享面板，`text`（链接）一起带上；没给 `url` 只分享文字。验收视频卡片的“分享”按钮用它（`relay/public/mediashare.js`） |
+| 麦克风（语音消息、通话） | 网页用 `getUserMedia({audio:true})` + `MediaRecorder` 录音。Manifest 声明 `RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`；网页第一次要麦克风时，Capacitor 自带的 `BridgeWebChromeClient.onPermissionRequest`（`ErrandWebChromeClient` 继承它，没有覆盖）弹系统权限框，同意后放行、拒绝则网页的 `getUserMedia` 失败（`NotAllowedError`）；之后可在系统设置里改。versionCode 12 起（`features` 含 `mic`）；旧版 App 没声明权限，网页会一直拿不到麦克风 |
 | 连不上服务器 | 显示 `www/offline.html`（“连不上 Errand”+ 重试按钮） |
 | 识别是不是在 App 里 | `window.ErrandAndroid?.isApp`；User-Agent 末尾带 `ErrandAndroid/0.1`；页面里也有 `window.Capacitor` |
 | 推送通知 | 不依赖 FCM / ntfy：前台服务和 relay 保持一条 WebSocket，收到消息弹系统通知（见下面“推送”） |
@@ -261,7 +264,7 @@ takeShare(window.__errandShare); // 事件可能在脚本注册监听之前就�
 | `getPushStatus()` | `{notificationsAllowed, batteryUnrestricted, serviceRunning, connected, hasToken, authFailed}` |
 | `openPushGuide()` | 打开推送设置引导页 |
 | `versionCode` | App 的 versionCode（1.1 起有） |
-| `features` | 原生能力列表，`['update']`（1.1 起有；旧版没有这个字段）；能清通知的版本还有 `'notifications'` |
+| `features` | 原生能力列表，`['update']`（1.1 起有；旧版没有这个字段）；能清通知的版本还有 `'notifications'`；能用麦克风的版本（versionCode 11 起）还有 `'mic'` |
 | `installUpdate({url, sha256, size, versionCode})` | 下载安装包（`url` 必须和 server.url 同源，可以是 `/` 开头的相对地址），核对 SHA-256、包名、版本比现在新、签名和现在的一样，然后调起系统安装框。返回 `{state}`：`installing`（安装框已弹出）、`need-permission`（已打开“安装未知应用”设置，用户允许后回到 App 会自动弹安装框）、`downloading`（已经在下载）；失败时 reject，带中文原因 |
 | `getUpdateStatus()` | `{state, received, total, versionCode, installAllowed, error?}`，下载进度用 |
 | `getNotificationTags()` | `{tags}`：通知栏里 Errand 消息推送的 tag（`t:<事项>` / `s:<工人>` / `sup-confirm:<id>`）。`features` 里有 `notifications` 的版本才有 |
@@ -296,6 +299,8 @@ async function enableAppPush() {
 - 令牌缺失 / 无效：relay 在握手时直接回 HTTP **401**；账号已停用：HTTP **403**；连上之后设备被吊销 / 账号被停用：关闭码 **4403**（关闭码 **4401** 也表示令牌无效）。
 - relay 对每个 IP 每分钟最多接受 30 次握手（`PUSH_WS_RATE`），超过回 HTTP 429，App 按普通断线退避重连。
 - 401 / 403 / 4401 / 4403：App 收到后**不再重连**，`getPushStatus().authFailed = true`，直到网页再次 `setPushToken`。
+  - versionCode 10 起：被拒的如果是**旧令牌**（网页刚重新开启推送、服务器用 4403 踢旧连接），不算失效，直接拿新令牌重连；新令牌也被拒才停，并弹一条“Awen 推送断开了”的通知（点开 App 后网页 `native.js` 会自动重新登记，你亲手关掉 / 移除的设备除外）。
+  - `setPushToken` 换了令牌时服务马上拿新令牌重连，不等旧连接被踢。
 - 其他任何断开（网络、服务端重启、关闭码 1000/1001/1006 等）App 都会重连：1 秒起指数退避（×2，加 0–30% 抖动），最长 5 分钟；连上后退避归零；网络切换/恢复时立刻重连。
 
 **帧格式**（全是 UTF-8 文本帧，内容为 JSON 对象，用 `t` 区分类型；不认识的 `t` 双方都应忽略，方便以后扩展）
@@ -304,6 +309,8 @@ async function enableAppPush() {
 | --- | --- | --- |
 | App → relay | `{"t":"hello","deviceId":"…","platform":"android","appVersion":"1.0"}` | 连上后立刻发一次，仅供记录 |
 | relay → App | `{"t":"push","id":"…","title":"…","body":"…","url":"…"}` | 一条消息。`id` 必填且全局唯一（字符串）；`title` 缺省为 "Errand"；`body` 可空；`url` 可空，点通知打开的地址，必须和 server.url **同源**，可以写绝对地址或以 `/` 开头的相对地址（如 `/#/s/<会话>`），不同源的会被忽略（只打开 App） |
+| relay → App | push 帧的可选字段：`tag`（同一件事替换旧的、按它撤回）、`level`（`ask` 等你处理 / `info` 普通消息；不带按 ask 显示）、`lines`（汇总那条展开后列的几行）、`count`（条数，角标） | App 在 hello 的 `features` 里声明 `level` 才有意义；旧版 App 忽略 |
+| App → relay | `{"t":"test"}` | 设置页“发一条测试通知”：relay 只给这台设备发一条 `level:"ask"`、`tag:"test"` 的推送（10 秒内一次） |
 | App → relay | `{"t":"ack","id":"…"}` | 已弹出（或之前已弹过）这条消息。relay 收到 ack 前应保留消息，重连后重发；App 会按 `id` 去重（记最近 200 条），重发不会重复弹 |
 | relay → App | `{"t":"ping","ts":1733300000000}` | 应用层心跳，建议每 **25 秒**一次。`ts` 可选 |
 | App → relay | `{"t":"pong","ts":1733300000000}` | 回应 ping，原样带回 `ts` |
@@ -315,14 +322,20 @@ async function enableAppPush() {
 ### 3. App 端的实现
 
 - 前台服务 `PushService`，类型 `specialUse`（targetSdk 35+ 上 `dataSync` 每天最多运行 6 小时，且不能开机启动，所以不用它）。
-- 常驻通知“Errand 正在保持连接”（通知渠道“后台连接”，低重要性、无声）。不想看到它：长按通知 → 关闭“后台连接”这个渠道即可，服务照常运行。
-- 消息通知走“Errand 消息”渠道（高重要性，会横幅弹出）。点开后打开 App 并跳到 `url`。
+- 常驻通知“Awen 正在保持连接”（通知渠道“后台连接”，最低重要性、无声、锁屏不显示）。不想看到它：长按通知 → 关闭“后台连接”这个渠道即可，服务照常运行。
+- 消息分两档（2026-12-19，versionCode 8 起；旧的 `errand_messages` 渠道删掉）：
+  - `level:"ask"` → “等你处理”渠道 `errand_ask`（高重要性、响铃振动、锁屏显示内容），带“打开 / 稍后提醒”按钮。“稍后提醒”先收起、约 30 分钟后（不精确闹钟）再弹一次；期间服务器发 `clear` 或同一个 tag 来了新推送就不再弹（`SnoozeReceiver`）。
+  - `level:"info"` → “Awen 消息”渠道 `errand_info`（低重要性、不响，只进通知栏）；有 `lines` 时用 InboxStyle 列出，`count` 设成 `setNumber`（角标）。
+  - 点开后打开 App 并跳到 `url`。
 - 开机（`BOOT_COMPLETED`）、App 更新（`MY_PACKAGE_REPLACED`）后自动启动；App 每次回到前台时，若服务没在跑也会拉起。
 - 从最近任务划掉 App 时，会尝试用闹钟 3 秒后重启服务（是否被允许取决于系统；小米需要开“自启动”并锁定后台）。
 
-### 4. 推送设置引导（小米 / HyperOS 必看）
+### 4. 消息提醒设置（体检清单，小米 / HyperOS 必看）
 
-`ErrandAndroid.openPushGuide()` 打开，或第一次 `registerPush()` 成功后自动出现一次。四步，每步一个按钮直接跳到设置页，回到引导页时自动刷新状态：
+`ErrandAndroid.openPushGuide()` 打开，第一次 `registerPush()` 成功后、以及开着推送的老用户升级到 versionCode 8 后各自动出现一次。
+一页清单：能查的显示红 / 绿，查不到的标黄（点过“去看看”后显示“看过了”），每项按钮直接跳到设置页，回来自动刷新；底部“发一条测试通知”、上次收到推送时间和连接状态。
+“等你处理”横幅 + 锁屏：查渠道重要性（≥ HIGH）和锁屏可见性（不是 SECRET），按钮跳 `ACTION_CHANNEL_NOTIFICATION_SETTINGS`（落到 `errand_ask` 这一类）；小米的“悬浮通知”开关不一定反映在渠道重要性上，所以小米上始终先标黄让你看一眼。
+`getPushStatus()` 多了 `askAlert`（这一类能不能弹横幅、上锁屏），网页设置页据此提示。下面是跳转目标：
 
 | 步骤 | 按钮跳到 | 能否自动检测 |
 | --- | --- | --- |

@@ -22,7 +22,7 @@ for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/
 let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'help', 'restart', 'self_update', 'restart_now', 'auto_resume'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'ship', 'restart', 'self_update', 'restart_now', 'auto_resume'];
 let rq = 0;
 async function machine(running = []) {
   const a = { msgs: [], replies: new Map() };
@@ -55,20 +55,15 @@ const cmsgs = [];
 client.onmessage = (e) => cmsgs.push(JSON.parse(e.data));
 await new Promise((r) => (client.onopen = r));
 const creply = async (m) => { const reqId = `r${++rq}`; client.send(JSON.stringify({ ...m, reqId })); for (let i = 0; i < 100; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
-const leadRun = (task) => (m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === task;
 /** 网页上看到的会话最新状态 */
 const sess = (sid) => [...cmsgs].reverse().find((m) => m.t === 'session' && m.session?.id === sid)?.session;
 const evs = (sid) => cmsgs.filter((m) => m.t === 'events' && m.sessionId === sid).flatMap((m) => m.events);
 
 let mac = await machine();
 async function setup(title) {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
-  const id = c.data?.task?.id ?? c.task?.id;
-  const r = await mac.waitFor(leadRun(id), `${title} 第一轮`);
-  const cw = await mac.call(r.roundId, 'create_worker', { project: 'proj', text: title });
-  const W = cw.data?.sessionId;
-  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, `${title} 的工人开始`);
-  mac.done(r.roundId);
+  const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/p1', machineId: 'mac' });
+  const W = c.data?.task?.sessionIds?.[0] ?? c.task?.sessionIds?.[0];
+  await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, `${title} 的执行会话开始`);
   mac.ev(W, { kind: 'status', state: 'running' });
   mac.ev(W, { kind: 'init', claudeSessionId: `claude-${title}` });
   await sleep(200);
@@ -80,6 +75,7 @@ try {
   // 1) 说了 bye 再断开：马上标成被打断；连回来后自动继续
   const W1 = await setup('事项1');
   check(sess(W1)?.state === 'running', '工人 1 在跑');
+  mac.ev(W1, { kind: 'text', text: '已导出第一份文件' });
   await mac.close('桌面 App 退出');
   await sleep(150);
   check(sess(W1)?.state === 'stopped', 'bye 后断开：工人 1 马上不再显示运行中', JSON.stringify(sess(W1)?.state));
@@ -87,7 +83,7 @@ try {
   check(sess(W1)?.autoResume && !sess(W1).autoResume.off && sess(W1).autoResume.reason === 'restart', '排上了“电脑端重启”类的自动继续', JSON.stringify(sess(W1)?.autoResume));
   mac = await machine([]);
   const r1 = await mac.waitFor(isRun(W1), '连回来后工人 1 自动继续', 4000);
-  check(/继续刚才被打断/.test(r1.text) && r1.claudeSessionId === 'claude-事项1', '连回来后工人 1 自动接着原来的 Claude 会话做', JSON.stringify(r1));
+  check(/已导出第一份文件/.test(r1.text) && /事项1(\n\n（终点：[\s\S]*）)?$/.test(r1.text) && r1.claudeSessionId === 'claude-事项1', '连回来后工人 1 自动接着原来的 Claude 会话做', JSON.stringify(r1));
   mac.ev(W1, { kind: 'status', state: 'running' });
   mac.ev(W1, { kind: 'status', state: 'idle' });
   await sleep(200);

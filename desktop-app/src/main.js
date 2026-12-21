@@ -3,12 +3,13 @@
 'use strict';
 
 const {
-  app, BrowserWindow, Menu, Tray, Notification, globalShortcut, ipcMain,
-  nativeImage, nativeTheme, screen, session, shell,
+  app, BrowserWindow, Menu, Tray, Notification, dialog, globalShortcut, ipcMain,
+  nativeImage, nativeTheme, screen, session, shell, systemPreferences,
 } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const local = require('./local'); // 本机接活：配对、向导、“本机”页、接活程序守护、外壳更新
+const { setupCapture } = require('./capture'); // 快捷收集：剪贴板投进收件箱
+const local = require('./local'); // 本机干活：配对、向导、“本机”页、Awen 电脑端守护、外壳更新
 
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
@@ -158,6 +159,10 @@ function createWindow() {
       } else {
         win.hide();
       }
+      // 第一次关窗口时说一声：接活没停（只说一次）
+      if (local.agentInfo().running && local.once('closeHint')) {
+        notify({ title: 'Awen 还在后台待命', body: `窗口关了，Awen 留在${IS_MAC ? '菜单栏' : '托盘'}里继续待命。要停止干活：${IS_MAC ? '菜单栏' : '托盘'}图标 → 退出` });
+      }
     }
   });
   win.on('closed', () => { win = null; });
@@ -225,12 +230,31 @@ function toggleWindow() {
 const ALLOWED_PERMISSIONS = new Set([
   'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'media', 'fullscreen',
 ]);
+async function askMacMediaAccess(mediaTypes) {
+  const kinds = [];
+  if (mediaTypes.includes('audio')) kinds.push('microphone');
+  if (mediaTypes.includes('video')) kinds.push('camera');
+  for (const kind of kinds) {
+    const status = systemPreferences.getMediaAccessStatus(kind);
+    if (status === 'granted') continue;
+    // not-determined 时弹系统框；denied / restricted 时 askForMediaAccess 直接返回 false（要用户去系统设置 → 隐私与安全性里打开）
+    const granted = await systemPreferences.askForMediaAccess(kind);
+    log('media access', kind, status, granted);
+    if (!granted) return false;
+  }
+  return true;
+}
 function setupPermissions() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const url = details.requestingUrl || wc.getURL();
     const ok = ALLOWED_PERMISSIONS.has(permission) && isRelayUrl(url);
     log('permission', permission, url, ok);
+    if (ok && permission === 'media' && IS_MAC) {
+      // macOS：网页要麦克风 / 摄像头时先过系统隐私授权（第一次弹系统框），系统没给就拒，网页 getUserMedia 得到 NotAllowedError
+      askMacMediaAccess(details.mediaTypes || []).then(callback, (e) => { log('media access', e && e.message); callback(false); });
+      return;
+    }
     callback(ok);
   });
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin) =>
@@ -291,6 +315,30 @@ function fromRelay(event) {
   const url = (event.senderFrame && event.senderFrame.url) || '';
   return isRelayUrl(url);
 }
+// 只允许主窗口的同源顶层页面打开预定义本机设置。密钥、安装、解除配对仍在本机窗口操作。
+function settingsSender(e) {
+  if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !fromRelay(e))
+    throw new Error('forbidden');
+}
+ipcMain.handle('errand:settingsInfo', (e, username) => {
+  settingsSender(e);
+  return local.settingsInfo(username);
+});
+ipcMain.handle('errand:openSettings', (e, section) => {
+  settingsSender(e);
+  if (section === 'logs') return local.openLogs().then(error => { if (error) throw new Error(error); });
+  if (!['env', 'home', 'update', 'key', 'unpair', 'models'].includes(section)) throw new Error('bad section');
+  local.openLocal(section);
+});
+ipcMain.handle('errand:autostart', async (e, on) => {
+  settingsSender(e);
+  if (typeof on !== 'boolean') throw new Error('bad value');
+  const { response } = await dialog.showMessageBox(win, { message: on ? '让 Awen 开机自动启动？' : '关闭 Awen 开机自动启动？',
+    buttons: ['取消', '确定'], defaultId: 0, cancelId: 0 });
+  settingsSender(e);
+  if (response === 1) await local.setAutostart(on);
+  return local.autostartEnabled();
+});
 ipcMain.on('errand:setBadge', (e, n) => { if (fromRelay(e)) setBadge(n); });
 ipcMain.on('errand:notify', (e, opts) => { if (fromRelay(e) && opts && typeof opts === 'object') notify(opts); });
 ipcMain.on('errand:retry', () => { if (win) win.loadURL(SERVER_URL.href); });
@@ -307,13 +355,13 @@ function buildMenu() {
         { role: 'hideOthers', label: '隐藏其他' },
         { role: 'unhide', label: '全部显示' },
         { type: 'separator' },
-        { role: 'quit', label: '退出 Awen' },
+        { label: '退出 Awen', accelerator: 'Command+Q', click: confirmQuit },
       ],
     }] : [{
       label: '文件',
       submenu: [
         { label: '关闭窗口', accelerator: 'Ctrl+W', click: () => win && win.hide() },
-        { label: '退出', accelerator: 'Ctrl+Q', click: () => app.quit() },
+        { label: '退出', accelerator: 'Ctrl+Q', click: confirmQuit },
       ],
     }]),
     {
@@ -377,8 +425,35 @@ function buildTrayMenu() {
     { label: '开机自动启动', type: 'checkbox', checked: loginItemEnabled(),
       click: (item) => { setLoginItem(item.checked); tray.setContextMenu(buildTrayMenu()); } },
     { type: 'separator' },
-    { label: '退出', click: () => app.quit() },
+    { label: local.agentInfo().running ? '退出（停止干活）' : '退出', click: confirmQuit },
   ]);
+}
+
+// ---------- 退出：在接活时先确认（关窗口只是缩到托盘，退出才停接活） ----------
+// 只在用户点的“退出”（托盘、菜单、⌘Q / Ctrl+Q）时问；更新重启、关机、kill 走 before-quit，不问
+let confirming = false;
+async function confirmQuit() {
+  const a = local.agentInfo();
+  if (!a.running) return app.quit();
+  if (confirming) return;
+  confirming = true;
+  try {
+    const where = IS_MAC ? '菜单栏' : '托盘';
+    const opts = {
+      type: 'warning',
+      title: '退出 Awen',
+      message: '退出后 Awen 不能再用这台电脑干活',
+      detail: `这台电脑会显示离线，你在手机上交代的事不会再交给它${a.busy ? `；正在干的 ${a.busy} 件事会被打断，下次打开 Awen 后自动接着做` : ''}。\n\n只是不想看窗口的话，关掉窗口就行：Awen 会留在${where}里继续待命。`,
+      buttons: ['退出（Awen 不再用这台电脑）', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    };
+    const r = win && win.isVisible() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (r.response === 0) app.quit();
+  } finally {
+    confirming = false;
+  }
 }
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(ASSETS, IS_MAC ? 'trayTemplate.png' : 'tray.png'));
@@ -402,11 +477,13 @@ app.whenReady().then(() => {
   // 只有第一次打开（还没选接活 / 只看网页）、或者一行命令安装时，先出向导，网页窗口隐藏着
   // 是不是开机自动启动的（Windows 登录项带 --hidden，Mac 看 wasOpenedAtLogin）：要在下面补 --hidden 之前判断
   const atLogin = process.argv.includes('--hidden') || (IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin);
-  const first = local.init({ serverUrl: SERVER_URL, log, rebuildTray: () => tray && tray.setContextMenu(buildTrayMenu()), showMain: showWindow, atLogin });
+  const first = local.init({ serverUrl: SERVER_URL, log, rebuildTray: () => tray && tray.setContextMenu(buildTrayMenu()), showMain: showWindow, notify, atLogin });
   if (first.firstRun || local.pairCodeArg(process.argv)) process.argv.push('--hidden');
   createWindow();
   createTray();
   if (!globalShortcut.register(SHORTCUT, toggleWindow)) log('全局快捷键注册失败（可能被占用）:', SHORTCUT);
+  // 快捷收集（capture.js）：剪贴板投进收件箱
+  setupCapture({ getWin: () => win, notify, log, shortcut: userConfig.captureShortcut || (IS_MAC ? 'Alt+Command+J' : 'Control+Alt+J') });
   if (DEBUG && process.env.ERRAND_QUIT_AFTER) {
     setTimeout(() => { log('ERRAND_QUIT_AFTER 到时，退出'); app.quit(); }, Number(process.env.ERRAND_QUIT_AFTER));
   }

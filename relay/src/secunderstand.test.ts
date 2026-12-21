@@ -1,4 +1,4 @@
-// 秘书怎么理解用户的话（secunderstand.ts）+ 用户纠正过的初始秘书规则（lessonmigrate.ts 的 SECRETARY_SEEDS）
+// 秘书输入里不再带“理解用户的话”（只给工具不教用法）+ 用户纠正过的初始秘书规则（lessonmigrate.ts 的 SECRETARY_SEEDS）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,22 +11,11 @@ import { SECRETARY_SEEDS, migrateLessons, seedSecretaryRules } from './lessonmig
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'secunderstand-'));
 const base = (trigger: SecretaryPromptInput['trigger']): SecretaryPromptInput => ({
   trigger, now: 1_800_000_000_000, tz: 'Asia/Shanghai', nonce: 'n', chat: [], userAfter: 0, memory: '', tasks: [], workersOf: () => 0,
-  looseWaiting: [], projects: [], machines: [], notes: [], inbox: [], brainTools: true,
+  looseWaiting: [], projects: [], machines: [], brainTools: true,
 });
 
-test('用户轮带“理解用户的话”：复述范围、范围词不窄化、指代先查记录、偏好主动照办、纠正要记', () => {
-  const s = buildSecretaryPrompt(base('user'));
-  assert.match(s, /## 理解用户的话/);
-  assert.match(s, /我理解为/);
-  assert.match(s, /所有 \/ 统一 \/ 全部/);
-  assert.match(s, /不能凭事项名对号入座/);
-  assert.match(s, /用 relay_to_task 让它直接接着做/);
-  assert.match(s, /record_lesson 记下以后怎么理解/);
-});
-
-test('后台协调轮、汇报轮不带这一节', () => {
-  assert.doesNotMatch(buildSecretaryPrompt(base('relay')), /理解用户的话/);
-  assert.doesNotMatch(buildSecretaryPrompt({ ...base('report'), report: '## 这次要汇报的事项\n（没有）' }), /理解用户的话/);
+test('只给工具不教用法：用户轮也不再带“理解用户的话”这一节', () => {
+  assert.doesNotMatch(buildSecretaryPrompt(base('user')), /理解用户的话/);
 });
 
 test('初始秘书规则：每条不超长，彼此不会被当成同一条合并', () => {
@@ -41,7 +30,7 @@ test('初始秘书规则：每条不超长，彼此不会被当成同一条合�
   assert.ok(rules.every((r) => r.by === 'user' && r.hits === 1));
 });
 
-test('初始秘书规则：只加进我们自己的账号（errand 和 Remote Claude 关联的）；重复跑不加计数；用户删过 / 改写过的不再加回来', () => {
+test('初始 Awen 规则：只加进我们自己的账号（errand 和 Remote Claude 关联的）；重复跑不加计数；用户删过 / 改写过的不再加回来', () => {
   const s = new LessonStore(tmp());
   s.add('other', P('Game'), 'Game', { rule: '项目规则', by: 'lead' });
   s.add('acc', P('Remote Claude'), 'Remote Claude', { rule: '台式机的规则', by: 'lead' });

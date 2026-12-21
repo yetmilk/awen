@@ -40,12 +40,15 @@ const connectAgent = async () => {
   agent.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'sup_reply') return replies.get(m.reqId)?.(m);
+    // 事项都由 Awen 看管（12-21）：她的判断轮代答——执行 AI 说整件事做完了就验收通过，其他不动
+    if (m.t === 'sup_run' && m.trigger === 'manager') return agent.send(JSON.stringify({ t: 'sup_done', roundId: m.roundId, ok: true,
+      text: JSON.stringify(/整件事做完/.test(JSON.parse(m.prompt).why ?? '') ? { action: 'done', reason: '核对过' } : { action: 'none' }) }));
     agentMsgs.push(m);
     if (m.t === 'git' && m.op === 'info') return agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: { mode: 'worktree', dirty: 0, ahead: 0, gh: false } }));
     if (m.reqId && m.t !== 'sup_run') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
   };
   await new Promise((r) => (agent.onopen = r));
-  agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'help', 'done_mark'] }));
+  agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'proj', path: '/tmp/proj', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'manager'] }));
   await sleep(200);
 };
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); agent.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
@@ -68,7 +71,7 @@ async function webClient() {
 /** 你在秘书聊天里说一句，秘书回 n 条 */
 async function secSays(web, userText, lines) {
   web.send({ t: 'sup_send', text: userText });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', `秘书轮（${userText}）`);
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', `Awen 轮（${userText}）`);
   for (const title of lines) {
     const r = await call(sec.roundId, 'post_message', { title });
     if (!r.ok) throw new Error('post_message: ' + r.error);
@@ -134,21 +137,26 @@ try {
   check(p5.readSeq === p5.lastSeq, '不带 seq：全部标为已读', JSON.stringify({ readSeq: p5.readSeq, lastSeq: p5.lastSeq }));
 
   // ---------- 4. 事项结果推送：读到了就清掉手机上的推送 ----------
+  frames.length = 0; // 前面 Awen 说的话也推过“未读消息”、读完清掉过（12-21 起），这里只看事项结果这一段
   phone.send({ t: 'sup_send', text: '查下日志在哪' });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书轮（开事项）');
-  const ct = await call(sec.roundId, 'create_task', { title: '查清：日志在哪', text: '查下日志在哪' });
-  check(ct.ok, '秘书开事项', ct.error);
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮（开事项）');
+  const ct = await call(sec.roundId, 'create_task', { title: '查清：日志在哪', text: '查下日志在哪', project: 'proj' });
+  check(ct.ok, 'Awen 开事项', ct.error);
   done(sec.roundId);
   const T = ct.data.taskId;
-  const run = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T, '负责 AI 第一轮');
-  const md = await call(run.roundId, 'mark_done', { result: '已查清', answer: '在 ~/.errand/logs/agent.log' });
-  check(md.ok, '负责 AI 标做完', md.error);
-  done(run.roundId);
-  check(await waitFrame((f) => f.t === 'push' && f.tag === `d:${T}`), '结果推送到手机（tag d:<事项>）', JSON.stringify(frames));
+  const run = await waitFor((m) => m.t === 'run', '执行会话第一轮');
+  const ev = (event) => agent.send(JSON.stringify({ t: 'event', sessionId: run.sessionId, event }));
+  ev({ kind: 'status', state: 'running' });
+  ev({ kind: 'report', status: 'done', goalDone: true, text: '已查清：在 ~/.errand/logs/agent.log' });
+  ev({ kind: 'status', state: 'idle' });
+  // 结果真的发进聊天之后才推（12-19 方案 B：Awen 判断不用发的不推），这时它已经算一条未读，按两档通知合进“N 条未读消息”
+  // 做完直接收尾关闭（没有“待关闭”了，12-21）：交差那条的标题是“「X」做完了”
+  const rtag = (f) => f.tag === `d:${T}` || (f.tag === 'unread' && (f.lines ?? []).some((l) => /有结果了|做完了/.test(l)));
+  check(await waitFrame((f) => f.t === 'push' && rtag(f)), '结果推送到手机（tag d:<事项> 或合进未读）', JSON.stringify(frames));
   const p6 = await phone.waitSup((s) => s.unread >= 1, '结果算未读');
-  check(!frames.some((f) => f.t === 'clear' && f.tag === `d:${T}`), '还没读：推送不清');
+  check(!frames.some((f) => f.t === 'clear' && (f.tag === `d:${T}` || f.tag === 'unread')), '还没读：推送不清');
   desk.send({ t: 'sup_read', seq: p6.lastSeq });
-  check(await waitFrame((f) => f.t === 'clear' && f.tag === `d:${T}`), '在电脑上读到了：手机通知栏里的推送清掉', JSON.stringify(frames));
+  check(await waitFrame((f) => f.t === 'clear' && (f.tag === `d:${T}` || f.tag === 'unread')), '在电脑上读到了：手机通知栏里的推送清掉', JSON.stringify(frames));
 
   // ---------- 5. relay 重启后已读位置还在 ----------
   await secSays(phone, '最后一句', ['第七条']);

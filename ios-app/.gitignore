@@ -1,0 +1,4 @@
+# 打包产物（build-ipa.sh 默认输出到这里）
+/build/
+# npx cap sync 生成的符号链接（指向本目录 node_modules 里的 @capacitor/ios），每次 sync 重建
+/ios/App/CapApp-SPM/symlinks/

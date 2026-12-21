@@ -106,14 +106,16 @@ const waitFor = async (fn, re, ms = 8000) => { for (let t = 0; t < ms; t += 250)
 
 try {
   // 1. 入口
-  check(await waitFor(body, /模型账号/), '设置首页有“模型账号”一行');
+  await tap('a.sg-row', 'AI 模型');
+  check(await waitFor(body, /模型账号和额度/), 'AI 模型里有账号和额度入口');
   await tap('a.sg-row', '模型账号');
-  check(await waitFor(body, /只在那台电脑上生效/), '进入模型账号页，说明账号接在哪台就在哪台生效');
+  check(await waitFor(body, /只在那台电脑上用/), '进入模型账号页，说明账号接在哪台就在哪台生效');
   let t = await body();
   check(/家里台式机/.test(t) && /旧笔记本/.test(t), '每台电脑一张卡');
-  check(/电脑端是旧版/.test(t), '旧版电脑端：提示先更新');
+  // 手机上 12-19 起所有电脑的账号放一页（setmobile.js），不用先点进某台电脑
+  check(/电脑端是旧版/.test(await body()), '旧版电脑端：提示先更新');
   t = await card('pc');
-  check(/Claude[\s\S]*Anthropic[\s\S]*2 个型号/.test(t), 'Claude 那行标出型号列表的来源和个数', t);
+  check(/Claude[\s\S]*Anthropic[\s\S]*2 个型号/.test(await body()), 'Claude 那行标出型号列表的来源和个数', t);
   check(/还没接入/.test(t), 'ChatGPT / OpenAI 那行：还没接入');
   await shot('connect-cards');
 

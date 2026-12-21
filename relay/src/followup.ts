@@ -18,19 +18,7 @@ export const FOLLOW = {
 /** 后台轮 / 汇报轮转给已关闭事项时的报错（只有你本人在秘书聊天里追问时才能重开） */
 export function closedRelayError(t: Pick<TaskInfo, 'title'>, trigger: string): string | undefined {
   if (trigger === 'user') return undefined;
-  return `事项「${t.title}」已经关闭了（只有用户本人在秘书聊天里追问它时才能重新打开）`;
-}
-
-/** 关闭时是怎么关的（写进事项聊天，让你知道重开的是哪种） */
-export function closedHow(t: Pick<TaskInfo, 'outcome' | 'watch' | 'closedResult'>): string {
-  if (t.outcome?.failed) return '办不成关闭的';
-  if (t.watch?.endedAt) return '观察期结束后关闭的';
-  return '已关闭的';
-}
-
-/** 事项聊天里的那一条（系统消息） */
-export function followupText(t: Pick<TaskInfo, 'outcome' | 'watch' | 'closedResult'>): string {
-  return `你在秘书聊天里追问了这件事：${closedHow(t)}事项重新打开，负责 AI 带着原来的记录接着处理。`;
+  return `事项「${t.title}」已经关闭了（只有用户本人在 Awen 聊天里追问它时才能重新打开）`;
 }
 
 /** 记在 reopened 里的原因：你的原话（去控制字符、截断） */
@@ -45,10 +33,12 @@ export function followupReason(text: unknown): string {
  * 这条新消息是不是紧跟在系统发的某个事项结果后面说的：往前找，碰到你自己的别的话就停；
  * 找到结果消息（sup_msg.result）且在 hintMs 内，返回那个事项 id。
  */
-export function followTarget(chat: SessionEvent[], msg: Pick<SessionEvent, 'seq' | 'ts'>): string | undefined {
+export function followTarget(chat: SessionEvent[], msg: Pick<SessionEvent, 'seq' | 'ts'> & { baseSeq?: number }): string | undefined {
+  // 带了 baseSeq（开始打字时画面里最新那条，见 typebase.ts）：打字期间才插进来的不算，用户多半还没看到
+  const upto = msg.baseSeq && msg.baseSeq < msg.seq ? msg.baseSeq + 1 : msg.seq;
   for (let i = chat.length - 1; i >= 0; i--) {
     const e = chat[i];
-    if (e.seq >= msg.seq) continue;
+    if (e.seq >= upto) continue;
     if (e.kind === 'user') return undefined;
     if (e.kind === 'sup_msg' && e.result) return msg.ts - e.ts <= FOLLOW.hintMs ? e.result : undefined;
   }
@@ -58,5 +48,5 @@ export function followTarget(chat: SessionEvent[], msg: Pick<SessionEvent, 'seq'
 /** 秘书输入里这条消息后面附的提示 */
 export function followHint(t: Pick<TaskInfo, 'id' | 'title' | 'status'> | undefined): string {
   if (!t) return '';
-  return `（紧跟在系统发的「${t.title}」[task:${t.id}] 的结果后面说的：是在追问 / 补充这件事的话，用 relay_to_task 转给它${t.status === 'closed' ? '，事项已关闭，转过去系统会自动重新打开' : ''}，不要另开事项）`;
+  return `（紧跟在系统发的「${t.title}」[task:${t.id}] 的结果后面说的：是在追问 / 补充这件事的话，用 relay_to_task 转给它${t.status === 'closed' ? '，事项已关闭，转过去系统会自动重新打开' : ''}，仅查询直接回答，另一个目标独立开事项）`;
 }

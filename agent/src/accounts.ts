@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ClaudeAccountAction, ClaudeAccountsInfo } from '../../shared/protocol';
 import { ClaudeAuth } from './claude-auth';
-import { saveClaudeAccounts, type AgentConfig, type ClaudeProfileConfig } from './config';
+import { saveClaudeSelection, saveClaudeAccounts, type AgentConfig, type ClaudeProfileConfig } from './config';
 
 export interface ClaudeAccount {
   id: string;
@@ -33,6 +33,7 @@ export interface InterruptInfo {
   reason: 'quota' | 'api' | 'network' | 'auth';
   until?: number;
   failover?: boolean;
+  modelOnly?: boolean;
   status?: number;
 }
 
@@ -106,13 +107,14 @@ function usable(account: ClaudeAccount) {
 export class ClaudeAccounts {
   private accounts: ClaudeAccount[] = [{ id: 'default', label: '默认账号' }];
   private activeId = 'default';
+  private rotation: string[];
   private blocks = new Map<string, Map<string, number>>();
   private auth: ClaudeAuth;
   private profiles: ClaudeProfileConfig[];
   private loginProcesses = new Map<string, AbortController>();
   private refreshing = false;
 
-  constructor(cfg: AgentConfig, private onChange: () => void = () => {}) {
+  constructor(private cfg: AgentConfig, private onChange: () => void = () => {}) {
     this.auth = new ClaudeAuth(cfg.claudePath);
     const ids = new Set(['default']);
     const dirs = new Set([configDirKey(path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')))]);
@@ -130,6 +132,9 @@ export class ClaudeAccounts {
       dirs.add(dirKey);
       this.accounts.push(backupAccount(entry, dir));
     }
+    const saved = cfg.claudeSelection;
+    if (saved && ids.has(saved.active)) this.activeId = saved.active;
+    this.rotation = (saved?.rotation ?? [...ids]).filter(id => ids.has(id));
   }
 
   get active(): ClaudeAccount {
@@ -144,9 +149,11 @@ export class ClaudeAccounts {
     const now = Date.now();
     return {
       active: this.activeId,
+      rotation: [...this.rotation],
       profiles: this.accounts.map(({ id, label, auth, identity }) => {
         const until = this.blocks.get(id)?.get('');
-        return { id, label, auth, identity, limitedUntil: until && until > now ? until : undefined };
+        const limits = [...(this.blocks.get(id) ?? [])].filter(([key, at]) => key && at > now);
+        return { id, label, auth, identity, limitedModels: limits.length ? Object.fromEntries(limits) : undefined, limitedUntil: until && until > now ? until : undefined };
       }),
     };
   }
@@ -159,6 +166,14 @@ export class ClaudeAccounts {
 
   manage(cmd: ClaudeAccountAction) {
     switch (cmd.action) {
+      case 'rotation': {
+        if (!Array.isArray(cmd.ids) || new Set(cmd.ids).size !== cmd.ids.length) throw new Error('账号顺序无效');
+        const rotation = cmd.ids.map(id => this.find(id).id);
+        saveClaudeSelection({ active: this.activeId, rotation });
+        this.rotation = rotation;
+        this.onChange();
+        return;
+      }
       case 'add': {
         const label = this.label(cmd.label);
         const id = `profile-${randomBytes(8).toString('hex')}`;
@@ -206,6 +221,7 @@ export class ClaudeAccounts {
         if (account.id === 'default') throw new Error('默认 Claude 登录不能从 Awen 移除');
         this.save(this.profiles.filter((p) => p.id !== account.id));
         this.accounts.splice(this.accounts.indexOf(account), 1);
+        this.rotation = this.rotation.filter(id => id !== account.id);
         this.loginProcesses.get(account.id)?.abort();
         this.loginProcesses.delete(account.id);
         this.blocks.delete(account.id);
@@ -250,6 +266,12 @@ export class ClaudeAccounts {
   }
 
   private save(profiles: ClaudeProfileConfig[]) {
+    // 新加的登录默认只供手选。保留旧配置原有的候选范围。
+    if (!this.cfg.claudeSelection) {
+      const selection = { active: this.activeId, rotation: [...this.rotation] };
+      saveClaudeSelection(selection);
+      this.cfg.claudeSelection = selection;
+    }
     saveClaudeAccounts(profiles);
     this.profiles = profiles;
   }
@@ -281,18 +303,21 @@ export class ClaudeAccounts {
   }
 
   private activate(id: string) {
+    saveClaudeSelection({ active: id, rotation: this.rotation });
     this.activeId = id;
     this.onChange();
   }
 
-  private next(model: string, tried: Set<string>) {
-    const start = this.accounts.findIndex((account) => account.id === this.activeId);
+  private next(model: string, tried: Set<string>, fixed?: string, previous?: string) {
     const now = Date.now();
-    const ordered = [...this.accounts.slice(start), ...this.accounts.slice(0, start)];
-    return ordered.find((account) => {
+    const first = previous && this.rotation.includes(previous) ? previous : this.activeId;
+    const order = fixed ? [fixed] : [...new Set([first, this.activeId, ...this.rotation])];
+    for (const id of order) {
+      const account = this.accounts.find(a => a.id === id);
+      if (!account) continue;
       const block = this.blocks.get(account.id);
-      return usable(account) && !tried.has(account.id) && Math.max(block?.get('') ?? 0, block?.get(model) ?? 0) <= now;
-    });
+      if (usable(account) && !tried.has(account.id) && Math.max(block?.get('') ?? 0, block?.get(model) ?? 0) <= now) return account;
+    }
   }
 
   async run<T>(
@@ -300,11 +325,13 @@ export class ClaudeAccounts {
     signal: AbortSignal,
     execute: (account: ClaudeAccount, attempt: AccountAttempt) => Promise<T>,
     onSwitch?: (from: ClaudeAccount, to: ClaudeAccount, reason: string) => void,
+    fixed?: string, previous?: string,
   ): Promise<T> {
+    if (this.cfg.claude === false) throw new Error('这台电脑没有启用 Claude，请选择 Codex 型号');
     const tried = new Set<string>();
     const modelKey = model ?? 'default';
-    let account = this.next(modelKey, tried);
-    if (account && account.id !== this.activeId) this.activate(account.id);
+    if (fixed) this.find(fixed);
+    let account = this.next(modelKey, tried, fixed, previous);
     while (account) {
       signal.throwIfAborted();
       tried.add(account.id);
@@ -314,9 +341,8 @@ export class ClaudeAccounts {
       } catch (err) {
         if (signal.aborted) throw err;
         const failure = attempt.terminalError(err);
-        if (!failure || this.accounts.length === 1) {
-          if (failure) Object.assign(failure, { interrupt: { reason: failure.reason === 'quota' ? 'quota' : 'auth', ...(toMs(failure.until) ? { until: toMs(failure.until) } : {}) } satisfies InterruptInfo });
-          throw failure ?? err;
+        if (!failure) {
+          throw err;
         }
         const now = Date.now();
         const reset = failure.until && failure.until < 1e12 ? failure.until * 1000 : failure.until;
@@ -324,13 +350,15 @@ export class ClaudeAccounts {
         const block = this.blocks.get(account.id) ?? new Map<string, number>();
         block.set(failure.modelOnly ? modelKey : '', until);
         this.blocks.set(account.id, block);
-        const next = this.next(modelKey, tried);
-        if (this.activeId === account.id && next) this.activate(next.id);
-        else this.onChange();
+        const next = this.next(modelKey, tried, fixed);
+        this.onChange();
+        if (!next && (fixed || failure.reason !== 'quota')) {
+          throw Object.assign(failure, { interrupt: { reason: failure.reason === 'quota' ? 'quota' : 'auth', until, modelOnly: failure.modelOnly } satisfies InterruptInfo });
+        }
         if (attempt.didWork) {
           const followUp = next ? `后续消息可用「${next.label}」接着处理。` : '有可用账号后可发消息接着处理。';
           throw Object.assign(new Error(`「${account.label}」${failure.message}。本轮已调用工具，进度已保留。${followUp}`), {
-            interrupt: { reason: failure.reason === 'quota' ? 'quota' : 'auth', until, failover: !!next } satisfies InterruptInfo,
+            interrupt: { reason: failure.reason === 'quota' ? 'quota' : 'auth', until, failover: !!next, modelOnly: failure.modelOnly } satisfies InterruptInfo,
           });
         }
         if (next) onSwitch?.(account, next, failure.message);
@@ -339,9 +367,9 @@ export class ClaudeAccounts {
     }
     // 都被限住了：最早恢复的那个时间
     const now = Date.now();
-    const untils = this.accounts.filter(usable).map((a) => Math.max(this.blocks.get(a.id)?.get('') ?? 0, this.blocks.get(a.id)?.get(modelKey) ?? 0)).filter((u) => u > now);
+    const untils = this.accounts.filter(a => usable(a) && (fixed ? a.id === fixed : a.id === this.activeId || this.rotation.includes(a.id))).map((a) => Math.max(this.blocks.get(a.id)?.get('') ?? 0, this.blocks.get(a.id)?.get(modelKey) ?? 0)).filter((u) => u > now);
     throw Object.assign(new Error('当前没有可用的 Claude 账号。请在用量面板查看账号状态，待额度恢复或重新登录后再试。'), {
-      interrupt: { reason: 'quota', ...(untils.length ? { until: Math.min(...untils) } : {}) } satisfies InterruptInfo,
+      interrupt: { reason: 'quota', ...(untils.length ? { until: Math.min(...untils) } : {}), modelOnly: this.accounts.some(a => usable(a) && (this.blocks.get(a.id)?.get('') ?? 0) <= now) } satisfies InterruptInfo,
     });
   }
 }

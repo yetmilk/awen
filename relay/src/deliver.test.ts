@@ -6,8 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { DELIVER_LIMITS, DeliverStore, cleanItem, mediaUrl, serveBlob, signMedia, verifyMedia, viewItem } from './deliver';
-import { buildLeadPrompt } from './lead';
-import { mediaPaths, workerResult } from './supervisor';
+import { mediaPaths } from './supervisor';
 import { parseAttachments } from '../../shared/attachments';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'deliver-'));
@@ -139,31 +138,9 @@ test('发副本：支持 Range（拖进度条）、HEAD、越界 416', async () 
   }
 });
 
-test('负责 AI 的输入：工人交的成品写在工人结果和事项聊天里（工人写的内容包在不可信标记里）；没声明的只提示', () => {
-  const meta = { id: 's1', title: '做怪物', projectId: 'm/p', state: 'idle', lastSeq: 3 } as never;
-  const ev = (seq: number, body: object) => ({ seq, ts: 1, ...body }) as never;
-  const w = workerResult(
-    {
-      meta,
-      project: 'game',
-      events: [ev(1, { kind: 'user', text: '做' }), ev(2, { kind: 'deliver', items: [{ id: 'x', kind: 'image', name: 'out/刀客.png', caption: '撑伞刀客' }] }), ev(3, { kind: 'text', text: '做好了 `out/刀客.png`' })],
-    },
-    'N',
-  );
-  assert.match(w, /交了成品（已自动显示在事项聊天里/);
-  assert.match(w, /撑伞刀客/);
-  const w2 = workerResult({ meta, project: 'game', events: [ev(1, { kind: 'user', text: '做' }), ev(2, { kind: 'text', text: '预览在 `out/a.mp4` 和 shots/b.png，命令 `ffmpeg -i x.mov`' })] }, 'N');
-  assert.match(w2, /没声明为成品，不会自动显示/);
+test('回复里提到的图片 / 视频路径（命令里的不算）；附件行能被认出来', () => {
   assert.deepEqual(mediaPaths('预览在 `out/a.mp4` 和 shots/b.png，命令 `ffmpeg -i x.mov`'), ['out/a.mp4', 'shots/b.png'], '命令里的不算');
 
   const text = '\n\n📎 附件：\n- 图片 `/a/.local/deliverables/d/s-1/image.jpg`（撑伞刀客）';
   assert.equal(parseAttachments(text)[0].path, '/a/.local/deliverables/d/s-1/image.jpg', '附件行能被 roundImages 认出来');
-  const prompt = buildLeadPrompt({
-    trigger: 'worker', now: 1, tz: 'Asia/Taipei', nonce: 'N',
-    task: { id: 't', title: '新怪物', status: 'in_progress', createdAt: 1, sessionIds: [] } as never,
-    chat: [ev(5, { kind: 'deliver', items: [{ id: 'x', kind: 'image', name: 'out/刀客.png', caption: '撑伞刀客' }], from: 's1', title: '做怪物', text })],
-    userAfter: 0, workers: [], batch: [], relays: [], projects: [], memory: '', answersWorkers: true,
-  });
-  assert.match(prompt, /工人「.*做怪物.*」交了成品（已显示给用户）/);
-  assert.match(prompt, /image\.jpg/);
 });

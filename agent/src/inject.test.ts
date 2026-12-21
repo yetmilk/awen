@@ -33,7 +33,7 @@ test('不能插话的情况', () => {
   assert.match(injectRefusal({ ...ok, parked: true })!, /结束/);
   assert.match(injectRefusal({ ...ok, ended: true })!, /结束/);
   assert.match(injectRefusal({ ...ok, live: false })!, /结束/);
-  assert.match(injectRefusal({ ...ok, canResume: false })!, /系统授权/);
+  assert.match(injectRefusal({ ...ok, canResume: false })!, /系统的执行消息/);
   assert.match(injectRefusal({ ...ok, sameModel: false })!, /模型/);
 });
 

@@ -7,7 +7,7 @@ export type RuleTool = (typeof RULE_TOOLS)[number];
 
 /** 一份规则给人看的名字：关联过的带上别名（“errand（另一台电脑上叫 Remote Claude）”） */
 export function scopeLabel(lessons: LessonStore, acc: string, key: string, name: string): string {
-  if (key === SECRETARY_SCOPE) return '秘书规则';
+  if (key === SECRETARY_SCOPE) return 'Awen 规则';
   const al = lessons.aliasNames(acc, key).filter((x) => x.toLowerCase() !== name.toLowerCase());
   return al.length ? `${name}（另一台电脑上叫 ${al.join('、')}）` : name;
 }
@@ -35,7 +35,7 @@ export function ruleTool(lessons: LessonStore, acc: string, tool: RuleTool, a: R
       .scopes(acc)
       .filter((s) => s.rules.length)
       .map((s) => ({ key: s.key, label: scopeLabel(lessons, acc, s.key, s.name), rules: s.rules }))
-      .filter((s) => !q || (q === '秘书' ? s.key === SECRETARY_SCOPE : s.label.toLowerCase().includes(q)));
+      .filter((s) => !q || (q === 'awen' || q === '秘书' ? s.key === SECRETARY_SCOPE : s.label.toLowerCase().includes(q)));
     return {
       scopes: scopes.map((s) => ({
         scope: s.label,
@@ -80,7 +80,7 @@ export function rulesView(lessons: LessonStore, acc: string) {
       .filter((s) => s.rules.length)
       .map((s) => ({
         key: s.key,
-        name: s.key === SECRETARY_SCOPE ? '秘书规则' : s.name,
+        name: s.key === SECRETARY_SCOPE ? 'Awen 规则' : s.name,
         secretary: s.key === SECRETARY_SCOPE,
         aliases: s.key === SECRETARY_SCOPE ? [] : lessons.aliasInfo(acc, s.key),
         remotes: s.key === SECRETARY_SCOPE ? [] : lessons.remotesOf(acc, s.key),

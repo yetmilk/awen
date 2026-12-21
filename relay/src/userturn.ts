@@ -130,10 +130,10 @@ export function planUserRound(items: (TurnMsg & Partial<Pick<RedoItem, 'fails' |
     }
     if (!o.ok) {
       if (o.touched && !o.supported) {
-        giveUp.push({ seq: m.seq, why: `秘书那一轮出错了（${err}），已经做了一部分，不确定这条办了没有` });
+        giveUp.push({ seq: m.seq, why: `Awen 那一轮出错了（${err}），已经做了一部分，不确定这条办了没有` });
         continue;
       }
-      if (fails + 1 >= USERTURN.failMax) giveUp.push({ seq: m.seq, why: `秘书处理这条时出错了 ${fails + 1} 次（${err}）` });
+      if (fails + 1 >= USERTURN.failMax) giveUp.push({ seq: m.seq, why: `Awen 处理这条时出错了 ${fails + 1} 次（${err}）` });
       else redo.push({ ...base, fails: fails + 1, misses, why: `之前那一轮出错了（${err}），没处理完${o.touched ? '：那一轮已经做了一部分，先看聊天和事项，办过的别重复' : ''}` });
       continue;
     }
@@ -150,7 +150,7 @@ export function planUserRound(items: (TurnMsg & Partial<Pick<RedoItem, 'fails' |
       }
     }
     const why = o.replied || o.acted ? '之前那一轮你回了话，但没标这条处理了' : '之前那一轮没回话也没办事';
-    if (misses + 1 >= USERTURN.missMax) giveUp.push({ seq: m.seq, why: o.replied || o.acted ? '秘书回了话，但补处理之后还是没对上这条' : '秘书两次都没回话也没办' });
+    if (misses + 1 >= USERTURN.missMax) giveUp.push({ seq: m.seq, why: o.replied || o.acted ? 'Awen 回了话，但补处理之后还是没对上这条' : 'Awen 两次都没回话也没办' });
     else redo.push({ ...base, fails, misses: misses + 1, why });
   }
   return { done, redo, giveUp };
@@ -292,4 +292,20 @@ export class UserTurnStore {
     st.redo = st.redo?.filter((r) => !seqs.includes(r.seq));
     this.save();
   }
+}
+
+/**
+ * 话说完就收工（2026-12-20，agent/src/roundend.ts）：post_message / mark_handled 之后，这一轮要是现在结束，还有哪几条用户消息没着落。
+ * 空的就在工具结果里写 end: true，电脑端等这一批调用跑完就结束这一轮，不再调一次模型写收尾（以前那段收尾会被丢掉）。
+ * 没有 turn 时返回空（server.ts 那边没有要处理的消息就不提前收工）。
+ */
+export function leftIfEndNow(turn: { items: (TurnMsg & Partial<Pick<RedoItem, 'fails' | 'misses' | 'at'>>)[]; marked: Map<number, HandledHow>; supported: boolean } | undefined, did: { replied: boolean; acted: boolean }): number[] {
+  if (!turn) return [];
+  const plan = planUserRound(turn.items, { ok: true, supported: turn.supported, replied: did.replied, acted: did.acted, touched: true, marked: turn.marked });
+  return [...plan.redo.map((x) => x.seq), ...plan.giveUp.map((x) => x.seq)];
+}
+
+/** 工具结果里要加的：可以收工了 { end: true }，或者还有哪几条没着落 */
+export function endMark(left: number[]): { end: true } | { notMarkedYet: string[] } {
+  return left.length ? { notMarkedYet: left.map((n) => `#${n}`) } : { end: true };
 }

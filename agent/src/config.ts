@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DiskConfig } from './diskguard';
 import type { UnityConfig } from './unityguard';
+import type { PoolConfig } from './wtpool';
 import type { MemConfig } from './memguard';
 import { applyDataDir } from './datahome';
 
@@ -43,6 +44,7 @@ export interface AgentConfig {
   claudePath?: string;
   /** 独立登录的备用 Claude Code 配置，按顺序尝试 */
   claudeAccounts?: ClaudeProfileConfig[];
+  claudeSelection?: { active: string; rotation: string[] };
   projects: ProjectConfig[];
   /** 设为 false 关掉这台电脑的终端（网页上就开不了） */
   terminal?: boolean;
@@ -52,6 +54,8 @@ export interface AgentConfig {
   disk?: DiskConfig;
   /** Unity 内存保护（见 unityguard.ts 的 UnityConfig；环境变量优先） */
   unity?: UnityConfig;
+  /** worktree 池（复用工人的工作目录，见 wtpool.ts 的 PoolConfig） */
+  worktreePool?: PoolConfig;
   /** 整机内存保护的阈值（见 memguard.ts 的 MemConfig；环境变量优先） */
   memory?: MemConfig;
   /** 第二家模型 OpenAI（ChatGPT / Codex），见 providers.ts；不配就只用 Claude */
@@ -60,6 +64,10 @@ export interface AgentConfig {
   claude?: boolean;
   /** Awen 数据目录（worktree、日志、secrets 等），默认 ~/.errand；环境变量 ERRAND_HOME 优先。见 datahome.ts */
   dataDir?: string;
+  /** 迁移数据目录时等工人停下多久（分钟，默认 2），还没停的打断、迁移完自动接着做；环境变量 ERRAND_DATADIR_WAIT_MIN 优先 */
+  dataDirWaitMinutes?: number;
+  /** 第三家模型 Gemini（Google 账号登录的 Antigravity CLI，命令 agy；path 指 agy 的位置），见 gemini.ts */
+  gemini?: { path?: string; disabled?: boolean };
 }
 
 export interface OpenAiConfig {
@@ -77,7 +85,7 @@ export interface OpenAiConfig {
 
 const configFile = path.resolve(process.argv[2] ?? 'config.json');
 
-function saveConfigSetting(key: 'projects' | 'claudeAccounts', value: ProjectConfig[] | ClaudeProfileConfig[]) {
+function saveConfigSetting(key: 'projects' | 'claudeAccounts' | 'dataDir' | 'claudeSelection', value: NonNullable<AgentConfig['claudeSelection']> | ProjectConfig[] | ClaudeProfileConfig[] | string) {
   const raw = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^﻿/, ''));
   raw[key] = value;
   fs.writeFileSync(configFile + '.tmp', JSON.stringify(raw, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -87,6 +95,25 @@ function saveConfigSetting(key: 'projects' | 'claudeAccounts', value: ProjectCon
 /** 把项目列表写回 config.json（只改 projects，其他设置原样保留） */
 export function saveProjects(projects: ProjectConfig[]) {
   saveConfigSetting('projects', projects.map(({ id, name, path }) => ({ id, name, path })));
+}
+
+/** 数据目录写回 config.json（设置里迁移数据目录后，见 datamove.ts） */
+export function saveDataDir(dir: string) {
+  saveConfigSetting('dataDir', dir);
+}
+
+export function saveClaudeSelection(value: NonNullable<AgentConfig['claudeSelection']>) {
+  saveConfigSetting('claudeSelection', value);
+}
+
+/** 防爆盘策略写回 config.json：合并进 "disk" 和 "worktreePool"（只改给出的字段，其他原样保留）。返回合并后的两段 */
+export function saveDiskPolicy(disk: Partial<DiskConfig>, pool: Partial<PoolConfig>): { disk: DiskConfig; worktreePool: PoolConfig } {
+  const raw = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, ''));
+  raw.disk = { ...(raw.disk ?? {}), ...disk };
+  raw.worktreePool = { ...(raw.worktreePool ?? {}), ...pool };
+  fs.writeFileSync(configFile + '.tmp', JSON.stringify(raw, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(configFile + '.tmp', configFile);
+  return { disk: raw.disk, worktreePool: raw.worktreePool };
 }
 
 export function saveClaudeAccounts(profiles: ClaudeProfileConfig[]) {

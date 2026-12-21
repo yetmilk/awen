@@ -1,6 +1,4 @@
-// 真浏览器检查（本机 Chrome，无头，触摸事件）：手机上点「秘书」「事项」是同一页里的标签切换，不是换页。
-// 没有滑动动画；标签栏是同一个节点、位置大小不变（两边一样宽）；“当前电脑”那一行同一高度；不出现“加载中”；
-// 来回切保留秘书聊天的滚动位置、输入框草稿和事项列表的滚动位置；返回键行为不变（见 ui-tabs-nav.mjs）；电脑宽屏左栏的「秘书 / 全部事项」也是原地切换（不换页，见 public/panel.js 方案 D）。
+// 真浏览器检查：从手机侧边栏切换秘书和全部事项，顶栏保留当前电脑，草稿、滚动位置和返回历史不变。
 // 用法（在仓库根目录）：node relay/test/ui-tabs-inplace.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -38,7 +36,7 @@ let auto = false;
 async function autoRound(a, m) {
   if (!auto) return;
   await sleep(400);
-  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假秘书回复）' });
+  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假 Awen 回复）' });
   a.send(JSON.stringify({ t: 'sup_done', roundId: m.roundId, ok: true, text: '' }));
 }
 const mac = await mkAgent('mac', '家里Mac', ['game', 'errand'], { version: { commit: 'abc1234def', branch: 'main', dirty: false, originMain: 'fff9999', behind: 3, ahead: 0 } });
@@ -65,7 +63,7 @@ const newTask = async (title, fn) => {
 };
 // 秘书先聊几句
 csend({ t: 'sup_send', text: '帮我看看登录页改版进展' });
-let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', '秘书');
+let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', 'Awen');
 await call(mac, s.roundId, 'post_message', { title: '登录页改版在等你定按钮颜色；支付对接缺测试密钥。' });
 mac.send(JSON.stringify({ t: 'sup_done', roundId: s.roundId, ok: true, text: '' }));
 const A = await newTask('登录页改版', async (rid) => {
@@ -158,7 +156,11 @@ const cancelSheet = async () => { if (await ev(`!!document.querySelector('dialog
 const waitFor = async (expr, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(250); } return false; };
 const back = async () => { await tap('.bar .back'); await sleep(700); };
 const page = () => ev(`(() => { const v = document.querySelector('#view'); return v.querySelector('#sup-chat') ? 'sup' : v.querySelector('.task-home') ? 'tasks' : v.querySelector('#settings-page') ? 'settings' : /^#\\/t\\//.test(location.hash) ? 'task' : /^#\\/s\\//.test(location.hash) ? 'worker' : '?'; })()`);
-const tabOn = () => ev(`document.querySelector('.mtab.on span')?.innerText ?? ''`);
+const switchMain = async (label) => {
+  await tap('#view .dr-btn');
+  await tap(label === '事项' ? '#side .side-home' : '#side [data-sup-ent]');
+};
+const drawerClosed = () => ev(`!document.body.classList.contains('drawer-open') && !document.querySelector('.mtabs')`);
 const histLen = () => ev('history.length');
 /** 安卓 App 的返回键（MainActivity 调 errandHandleBack，返回 false 就退出 App） */
 const appBack = async () => { const r = await ev('window.errandHandleBack()'); await sleep(900); return r; };
@@ -168,9 +170,9 @@ const openTask = () => tap('.task-home a[href^="#/t/"], .task-home .tline');
 
 // ---- 秘书 / 事项原地切换 ----
 for (let i = 0; i < 14; i++) await newTask('多余事项 ' + i, async (rid) => { await call(mac, rid, 'update_status', { text: '进行中 ' + i }); });
-for (let i = 0; i < 25; i++) { csend({ t: 'sup_send', text: '测试消息 ' + i + ' 这是一条比较长的消息用来把秘书聊天撑满可以滚动' }); await sleep(120); }
+for (let i = 0; i < 25; i++) { csend({ t: 'sup_send', text: '测试消息 ' + i + ' 这是一条比较长的消息用来把 Awen 聊天撑满可以滚动' }); await sleep(120); }
 await sleep(1500);
-const sampler = `window.__samp=(ms)=>new Promise(r=>{const log=[];const t0=performance.now();const nav0=document.querySelector('.mtabs');const f=()=>{const n=document.querySelector('.mtabs');const b=n?.getBoundingClientRect();const c=document.querySelector('#view .cur-mchip')?.getBoundingClientRect();log.push({same:n===nav0,box:b?[b.top,b.left,b.width,b.height].map(Math.round).join('/'):'',chip:c?Math.round(c.top):null,vt:document.documentElement.dataset.nav||'',vtAnim:document.getAnimations().filter(a=>a.effect?.target?.id==='view'||/view-transition/.test(a.effect?.pseudoElement||'')).length,loading:!!document.querySelector('.tl-loading')});if(performance.now()-t0<ms)requestAnimationFrame(f);else r(log)};f()})`;
+const sampler = `window.__samp=(ms)=>new Promise(r=>{const log=[];const t0=performance.now();const f=()=>{const n=document.querySelector('#view .main-bar');const b=n?.getBoundingClientRect();const c=document.querySelector('#view .cur-mchip')?.getBoundingClientRect();log.push({noTabs:!document.querySelector('.mtabs'),box:b?[b.top,b.left,b.width,b.height].map(Math.round).join('/'):'',chip:c?Math.round(c.top):null,vt:document.documentElement.dataset.nav||'',vtAnim:document.getAnimations().filter(a=>a.effect?.target?.id==='view'||/view-transition/.test(a.effect?.pseudoElement||'')).length,loading:!!document.querySelector('.tl-loading')});if(performance.now()-t0<ms)requestAnimationFrame(f);else r(log)};f()})`;
 for (const kind of ['new', 'browser']) {
   console.log(`\n=== ${kind === 'new' ? '新版 App' : '手机浏览器'}（390 宽，触摸）===`);
   await setup(kind, '#/'); await sleep(1500);
@@ -178,53 +180,54 @@ for (const kind of ['new', 'browser']) {
   await ev(`(()=>{const tl=document.querySelector('#timeline');tl.scrollTop=Math.max(0,tl.scrollHeight-tl.clientHeight-400);return 1})()`);
   await tap('#msg'); await cmd('Input.insertText', { text: '草稿：没发出去的话' }); await sleep(300);
   const supTop = await ev(`document.querySelector('#timeline').scrollTop`);
-  const box0 = await ev(`(()=>{const b=document.querySelector('.mtabs').getBoundingClientRect();return [b.top,b.left,b.width,b.height].map(Math.round).join('/')})()`);
+  const box0 = await ev(`(()=>{const b=document.querySelector('#view .main-bar').getBoundingClientRect();return [b.top,b.left,b.width,b.height].map(Math.round).join('/')})()`);
   let tasksTop = null; const len0 = await histLen();
-  for (const [lab, to] of [['事项', 'tasks'], ['秘书', 'sup'], ['事项', 'tasks'], ['秘书', 'sup']]) {
+  for (const [lab, to] of [['事项', 'tasks'], ['Awen', 'sup'], ['事项', 'tasks'], ['Awen', 'sup']]) {
+    await tap('#view .dr-btn');
     const p = ev('window.__samp(700)');
-    await tap('.mtab', lab);
+    await tap(lab === '事项' ? '#side .side-home' : '#side [data-sup-ent]');
     const log = await p;
     await at(to, `点“${lab}”`);
-    check(log.every((x) => x.same), `点“${lab}”：标签栏还是原来那个（没有重新挂载）`);
-    check(log.every((x) => x.box === box0), `点“${lab}”：标签栏位置、大小一直不变`, [...new Set(log.map((x) => x.box))].join(' '));
+    check(log.every((x) => x.noTabs), `点“${lab}”：顶部没有双标签`);
+    check(log.every((x) => x.box === box0), `点“${lab}”：顶栏位置、大小一直不变`, [...new Set(log.map((x) => x.box))].join(' '));
     check(log.every((x) => !x.vt) && log.every((x) => !x.vtAnim), `点“${lab}”：没有换页动画`);
     check(log.every((x) => !x.loading), `点“${lab}”：没有出现“加载中”`);
-    check(await tabOn() === lab, `“${lab}”高亮`);
+    check(await drawerClosed(), `进入${lab}后抽屉收起`);
     if (to === 'tasks') {
       if (tasksTop == null) tasksTop = await ev(`(()=>{const p=document.querySelector('.page');p.scrollTop=200;return p.scrollTop})()`);
       else check(await ev(`document.querySelector('.page').scrollTop`) === tasksTop, '切回事项：列表还在原来的滚动位置');
     } else {
-      check(Math.abs(await ev(`document.querySelector('#timeline').scrollTop`) - supTop) <= 2, '切回秘书：聊天还在原来看的位置（没跳到最底下）', `${await ev(`document.querySelector('#timeline').scrollTop`)} vs ${supTop}`);
-      check(await ev(`document.querySelector('#msg').value`) === '草稿：没发出去的话', '切回秘书：输入框草稿还在');
+      check(Math.abs(await ev(`document.querySelector('#timeline').scrollTop`) - supTop) <= 2, '切回 Awen：聊天还在原来看的位置（没跳到最底下）', `${await ev(`document.querySelector('#timeline').scrollTop`)} vs ${supTop}`);
+      check(await ev(`document.querySelector('#msg').value`) === '草稿：没发出去的话', '切回 Awen：输入框草稿还在');
     }
     await sleep(300);
   }
   check(await histLen() === len0, '来回切 4 次：历史记录没变多');
   // “当前电脑”那一行两边同一高度
   await ev(`document.querySelector('.page')?.scrollTo(0,0); 1`);
-  await tap('.mtab', '事项'); await ev(`document.querySelector('.page').scrollTop=0; 1`); await sleep(200);
+  await switchMain('事项'); await ev(`document.querySelector('.page').scrollTop=0; 1`); await sleep(200);
   const chipT = await ev(`Math.round(document.querySelector('#view .cur-mchip').getBoundingClientRect().top)`);
-  await tap('.mtab', '秘书');
+  await switchMain('Awen');
   const chipS = await ev(`Math.round(document.querySelector('#view .cur-mchip').getBoundingClientRect().top)`);
-  check(chipT === chipS, '“当前电脑”在秘书和事项上同一高度', `${chipS} vs ${chipT}`);
+  check(chipT === chipS, '“当前电脑”在 Awen 和事项上同一高度', `${chipS} vs ${chipT}`);
   // 返回键：事项上返回回秘书（不动画），秘书上返回退出
   if (kind === 'new') {
-    await tap('.mtab', '事项');
+    await switchMain('事项');
     const p = ev('window.__samp(700)');
     check(await appBack() === true, '事项上按返回键：App 不退出');
     const log = await p;
     await at('sup', '事项上按返回键');
-    check(log.every((x) => !x.vt && !x.vtAnim) && log.every((x) => x.same), '返回键回秘书：也是原地切换（没有动画、标签栏不重建）');
-    check(await appBack() === false, '秘书上按返回键：退出 App');
+    check(log.every((x) => !x.vt && !x.vtAnim) && log.every((x) => x.noTabs), '返回键回 Awen：也是原地切换（没有动画、没有双标签）');
+    check(await appBack() === false, 'Awen 上按返回键：退出 App');
   }
 }
-// 窄屏 360 宽：两边标签栏一样宽
+// 窄屏 360 宽：两边顶栏一样宽
 await cmd('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
 await setup('new', '#/'); await sleep(1200);
-const w1 = await ev(`Math.round(document.querySelector('.mtabs').getBoundingClientRect().width)`);
-await tap('.mtab', '事项');
-const w2 = await ev(`Math.round(document.querySelector('.mtabs').getBoundingClientRect().width)`);
-check(w1 === w2 && w1 > 200, '360 宽：秘书 / 事项标签栏一样宽', `${w1} vs ${w2}`);
+const w1 = await ev(`Math.round(document.querySelector('#view .main-bar').getBoundingClientRect().width)`);
+await switchMain('事项');
+const w2 = await ev(`Math.round(document.querySelector('#view .main-bar').getBoundingClientRect().width)`);
+check(w1 === w2 && w1 > 200, '360 宽：Awen / 事项顶栏一样宽', `${w1} vs ${w2}`);
 check(await ev(`(()=>{const b=document.querySelector('#view .main-bar');return b.scrollWidth<=b.clientWidth})()`), '360 宽：顶栏没有挤出屏幕');
 await shot('tabs-inplace-360');
 // 电脑宽屏：左栏的“秘书 / 全部事项”也是原地切换，没有换页动画（全局不跳页）
@@ -234,7 +237,7 @@ await setup('browser', '#/'); await sleep(1500);
 await ev(`window.__vt=0; const _s=document.startViewTransition?.bind(document); if(_s) document.startViewTransition=(f)=>{window.__vt++;return _s(f)}; 1`);
 await ev(`document.querySelector('a.side-home[href="#/tasks"]').click(); 1`); await sleep(900);
 check(await hash() === '#/tasks', '宽屏：点左栏“全部事项”');
-check(await ev('window.__vt') === 0, '宽屏：秘书 ↔ 全部事项原地切换，没有换页动画', await ev('window.__vt'));
+check(await ev('window.__vt') === 0, '宽屏：Awen ↔ 全部事项原地切换，没有换页动画', await ev('window.__vt'));
 const errs = events.filter(e => e.method === 'Runtime.exceptionThrown').map(e => e.params.exceptionDetails.exception?.description?.slice(0,200));
 check(!errs.length, '没有脚本报错', JSON.stringify(errs));
 console.log(`\n${ok} 通过，${bad} 失败`);

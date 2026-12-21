@@ -74,7 +74,7 @@ try {
   // 两个事项：秘书开的，一个在 MyGame、一个在 errand（开事项时记下项目名）
   const mkTask = async (title, project) => {
     csend({ t: 'sup_send', text: `开事项：${title}` });
-    const r = await waitFor((m) => m.t === 'sup_run' && m.role !== 'lead' && m.trigger === 'user', '秘书轮');
+    const r = await waitFor((m) => m.t === 'sup_run' && m.role !== 'lead' && m.trigger === 'user', 'Awen 轮');
     const res = await new Promise((resolve) => {
       replies.set('c-' + title, resolve);
       mac.send(JSON.stringify({ t: 'sup_call', roundId: r.roundId, reqId: 'c-' + title, tool: 'create_task', args: { title, text: `${title}的说明`, project } }));
@@ -100,7 +100,7 @@ try {
   const pickItem = async (re) => { await js(`[...document.querySelectorAll('dialog.sheet .opt-item')].find((b) => ${re}.test(b.innerText)).click(); 1`); await sleep(600); };
   const openProj = async () => { await js(`document.querySelector('#sup-chat .sup-proj').click(); 1`); await sleep(600); };
   const lastToast = () => js(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
-  check(/不选项目/.test(await chip()), '默认是“不选项目”', await chip());
+  check(/Awen 判断/.test(await chip()), '默认是“项目：Awen 判断”', await chip());
   check(/Opus/.test(await js(`document.querySelector('#sup-chat .sup-model')?.innerText ?? ''`)), '模型胶囊显示 Opus');
   await shot('out/supproject-auto.png');
   await openProj();
@@ -112,13 +112,13 @@ try {
 
   const sendText = async (text) => {
     await js(`(() => { const ta = document.querySelector('#msg'); ta.value = ${JSON.stringify(text)}; ta.dispatchEvent(new Event('input')); document.querySelector('#send-btn').click(); return 1; })()`);
-    const r = await waitFor((m) => m.t === 'sup_run' && m.role !== 'lead' && m.trigger === 'user', '秘书轮 ' + text);
+    const r = await waitFor((m) => m.t === 'sup_run' && m.role !== 'lead' && m.trigger === 'user', 'Awen 轮 ' + text);
     mac.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
     await sleep(300);
     return r.prompt.replace(/<\/?untrusted-[0-9a-f]+>/g, '');
   };
   let p = await sendText('新敌人进展怎么样');
-  check(p.includes('## 当前项目情境') && p.includes('MyGame'), '发消息后秘书输入里有当前项目情境', p.slice(0, 400));
+  check(p.includes('## 当前项目情境') && p.includes('MyGame'), '发消息后 Awen 输入里有当前项目情境', p.slice(0, 400));
   check(/### 这个项目没关闭的事项（1 个）\n- \[task:[^\]]+\] 新敌人特效/.test(p), '项目情境里有这个项目的事项', p.slice(p.indexOf('## 当前项目情境'), p.indexOf('## 当前项目情境') + 1200));
   check(/\[task:[^\]]+\] 登录页改版 · [^\n]*\n(?!  目标|  现状)/.test(p), '别的项目的事项只列一行');
   check(p.includes('家里Mac（当前电脑）'), '标出当前电脑上有这个项目');
@@ -140,7 +140,7 @@ try {
   // 换回家里Mac：没有 OnlyPC → 回到不选并提示
   csend({ t: 'set_current_machine', machineId: 'mac' });
   await sleep(600);
-  check(/不选项目/.test(await chip()), '换到没有这个项目的电脑：回到“不选项目”', await chip());
+  check(/Awen 判断/.test(await chip()), '换到没有这个项目的电脑：回到“不选项目”', await chip());
   check(/没有项目「OnlyPC」/.test(await lastToast()), '并且有轻提示', await lastToast());
   await sleep(3200);
 
@@ -165,7 +165,7 @@ try {
   await openProj();
   await shot('out/supproject-sheet-dark.png');
   await pickItem('/不选项目/');
-  check(/不选项目/.test(await chip()), '点“不选项目”切回', await chip());
+  check(/Awen 判断/.test(await chip()), '点“不选项目”切回“项目：Awen 判断”', await chip());
   await cmd('Emulation.setEmulatedMedia', { features: [] });
   p = await sendText('都怎么样了');
   check(!p.includes('当前项目情境') && /登录页改版[^\n]*\n  目标|登录页改版[^\n]*\n  现状/.test(p), '不选时输入和以前一样（没有项目情境，事项完整列出）', p.slice(0, 600));

@@ -90,7 +90,7 @@ try {
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
   await sleep(2500);
-  check(!!(await ev('attKey()')), '秘书聊天能加附件', await ev('attKey()'));
+  check(!!(await ev('attKey()')), 'Awen 聊天能加附件', await ev('attKey()'));
 
   const up = (name) => ev(`addFiles([new File([new Uint8Array(2048)], ${JSON.stringify(name)}, { type: 'video/mp4' })]); 1`);
   const att = (name) => ev(`(() => { const a = attList('sup').find((x) => x.name === ${JSON.stringify(name)}); if (!a) return null; const el = document.querySelector('.att[data-aid="' + a.id + '"] .att-prog'); return { status: a.status, tries: a.tries, error: a.error ?? '', text: el?.textContent ?? '', retryBtn: !!document.querySelector('.att[data-aid="' + a.id + '"] .att-retry'), timeline: a.result?.timeline ?? '' }; })()`);

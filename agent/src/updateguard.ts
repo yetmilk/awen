@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withLongPaths } from './longpath';
 
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_DIR = path.resolve(AGENT_DIR, '..');
@@ -31,7 +32,7 @@ interface Marker {
 }
 
 function git(args: string[]): string {
-  return execFileSync('git', args, { cwd: REPO_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, windowsHide: true }).trim();
+  return execFileSync('git', withLongPaths(args), { cwd: REPO_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, windowsHide: true }).trim();
 }
 
 const rm = (f: string) => fs.rmSync(f, { force: true });

@@ -21,7 +21,7 @@ const seed = {
   'project:remote claude': { key: 'project:remote claude', name: 'Remote Claude', rules: [mk('83105fe4', '合并冲突不问用户，让工人合 origin/main'), mk('c949d12a', '工作树里不要用 junction')] },
   'project:errand': { key: 'project:errand', name: 'errand', rules: [mk('fd8a311b', '改安卓原生代码时同时把 versionCode 加 1', 'versionCode 没加'), mk('8f1d6ce8', '被 versionCode 拦住用 --skip-apk', '只能 --skip-apk'), mk('d307e870', '手机端入口要醒目')] },
   'project:other': { key: 'project:other', name: 'Other', rules: [mk('99999999', '无关项目的规则')] },
-  secretary: { key: 'secretary', name: '秘书', rules: [mk('5045d321', '查事要读事项聊天'), { ...mk('cd027696', '求助时写清要什么、给谁、做完怎么回报；秘书及时把求助分派给能办的事项或开新事项'), by: 'user' }] },
+  secretary: { key: 'secretary', name: 'Awen', rules: [mk('5045d321', '查事要读事项聊天'), { ...mk('cd027696', '求助时写清要什么、给谁、做完怎么回报；Awen 及时把求助分派给能办的事项或开新事项'), by: 'user' }] },
 };
 
 let relay, log = '', port;
@@ -86,7 +86,7 @@ try {
   fs.mkdirSync(accDir, { recursive: true });
   fs.writeFileSync(path.join(accDir, `${acc}.json`), JSON.stringify(seed));
   await start();
-  check(!/迁移：.*删掉秘书规则/.test(log) && /迁移：.*「Remote Claude」并进「errand」/.test(log) && /迁移：.*2 条并成一条/.test(log), '启动时跑了迁移（并、合；不再删用户记下的秘书规则）', log.slice(0, 1500));
+  check(!/迁移：.*删掉 Awen 规则/.test(log) && /迁移：.*「Remote Claude」并进「errand」/.test(log) && /迁移：.*2 条并成一条/.test(log), '启动时跑了迁移（并、合；不再删用户记下的 Awen 规则）', log.slice(0, 1500));
   const after1 = fs.readFileSync(path.join(accDir, `${acc}.json`), 'utf8');
   await stop();
   await start();
@@ -97,7 +97,7 @@ try {
   const e = ls.find((s) => s.key === 'project:errand');
   check(e && e.rules.length === 4 && e.aliases.includes('Remote Claude'), '网页 lessons_get：一份 errand（4 条），标着别名 Remote Claude', JSON.stringify(ls));
   check(!ls.some((s) => s.key === 'project:remote claude'), '没有单独的 Remote Claude 那份');
-  check(ls.find((s) => s.key === 'secretary').rules.some((r) => r.rule.startsWith('求助时写清')), '用户记下的秘书规则没被迁移删掉');
+  check(ls.find((s) => s.key === 'secretary').rules.some((r) => r.rule.startsWith('求助时写清')), '用户记下的 Awen 规则没被迁移删掉');
 
   // ---------- 两台电脑：老版台式机（不报远程）+ 新版 MacBook ----------
   const pc = agentConn({ id: 'pc', name: '家里台式机' }, [{ id: 'rc', name: 'Remote Claude', path: 'D:\\work\\app', isGit: true }, { id: 'o', name: 'Other', path: 'D:\\o', isGit: true }], FEAT);
@@ -130,12 +130,12 @@ try {
   // ---------- 秘书删改 ----------
   client.send(JSON.stringify({ t: 'sup_send', text: '把“手机端入口要醒目”那条项目规则删掉，junction 那条改成：工作树里禁止 junction / 符号链接' }));
   const sec = mac.msgs.some((m) => m.t === 'sup_run') ? mac : pc;
-  let sr = await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 5000) { for (const a of [mac, pc]) { const m = a.msgs.find((x) => x.t === 'sup_run' && x.role === 'secretary' && x.trigger === 'user'); if (m) { a.msgs.splice(a.msgs.indexOf(m), 1); return [a, m]; } } await sleep(30); } throw new Error('等不到秘书一轮\n' + log.slice(-1500)); })();
+  let sr = await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 5000) { for (const a of [mac, pc]) { const m = a.msgs.find((x) => x.t === 'sup_run' && x.role === 'secretary' && x.trigger === 'user'); if (m) { a.msgs.splice(a.msgs.indexOf(m), 1); return [a, m]; } } await sleep(30); } throw new Error('等不到 Awen 一轮\n' + log.slice(-1500)); })();
   void sec;
   const [sa, run] = sr;
   const ids = [...run.prompt.matchAll(/\[r:([0-9a-f-]{8})\] ([^\n（]+)/g)].map((m) => ({ id: m[1], rule: m[2] }));
   const canEdit = sa === mac;
-  check(!canEdit || (ids.length >= 4 && run.prompt.includes('forget_rule')), '有 rule_edit 的电脑跑秘书：规则带 [r:id] 和用法', run.prompt.slice(0, 200));
+  check(!canEdit || (ids.length >= 4 && run.prompt.includes('forget_rule')), '有 rule_edit 的电脑跑 Awen：规则带 [r:id] 和用法', run.prompt.slice(0, 200));
   const idOf = (t) => (ids.find((x) => x.rule.includes(t)) ?? {}).id ?? (ls.flatMap((s) => s.rules).find((r) => r.rule.includes(t))?.id ?? '').slice(0, 8);
   let r = await sa.call(run.roundId, 'forget_rule', { id: idOf('醒目') });
   check(r.ok && /已删掉/.test(r.data.note), 'forget_rule 删掉一条', r.error ?? JSON.stringify(r.data));

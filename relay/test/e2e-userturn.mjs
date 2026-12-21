@@ -103,7 +103,7 @@ try {
   check(old.readyState !== WebSocket.OPEN, '旧连接被挤掉');
   let r3 = await waitFor(isUserRound, '重连后马上补处理（不等 5 分钟超时）', 3000);
   check(seqOf(r3.prompt, TODO) === todoSeq && /系统补交/.test(newSection(r3.prompt)), '补处理那一轮带着“做完”这条、标着系统补交', newSection(r3.prompt));
-  check(notices().some((e) => /重新连上了/.test(e.text) && /会自动再交给秘书/.test(e.text)), '聊天里说这一轮出错、会自动再交', JSON.stringify(notices().slice(-2)));
+  check(notices().some((e) => /重新连上了/.test(e.text) && /会自动再交给 Awen/.test(e.text)), '聊天里说这一轮出错、会自动再交', JSON.stringify(notices().slice(-2)));
   // 只标“开了事项”但没开：退回
   let mk = await call(r3.roundId, 'mark_handled', { ids: [todoSeq], how: 'task' });
   check(!mk.ok && /还没有开事项/.test(mk.error), '标“开了事项”但没开 → 退回', JSON.stringify(mk));
@@ -119,7 +119,7 @@ try {
 
   // ---------- 2. 截图 + 文字同一轮、只标了截图 ----------
   say('先看下这个');
-  let r = await waitFor(isUserRound, '占住秘书的一轮');
+  let r = await waitFor(isUserRound, '占住 Awen 的一轮');
   say(ATT);
   say('顺便把登录页按钮改成蓝色');
   await sleep(150);
@@ -129,7 +129,7 @@ try {
   const a2 = seqOf(r.prompt, '请看附件');
   const b2 = seqOf(r.prompt, '顺便把登录页按钮改成蓝色');
   check(a2 > 0 && b2 > a2, '两条各自单列、带编号', newSection(r.prompt));
-  check(/逐条对一遍/.test(newSection(r.prompt)), '提示秘书逐条标');
+  check(/每条都要有着落/.test(newSection(r.prompt)), '提示 Awen 逐条标');
   await call(r.roundId, 'post_message', { title: '截图看了：后台耗电偏高', handled: [a2] });
   done(r.roundId);
   r = await waitFor(isUserRound, '文字那条补处理');

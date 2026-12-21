@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentManaged, AgentVersionInfo, UpdatePhase } from '../../shared/protocol';
 import { writeUpdateMarker } from './updateguard';
 import { PACKAGED, pkgPrepareUpdate, pkgVersion } from './pkgmode';
+import { withLongPaths } from './longpath';
 
 export const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // ERRAND_SELFUPDATE_REPO：只给测试用（在临时仓库里跑一键更新，见 selfupdate-latest.test.ts）
@@ -25,7 +26,7 @@ const UPSTREAM = `${REMOTE}/${BRANCH}`;
 
 function git(args: string[], timeout = 60_000): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-c', 'core.quotePath=false', ...args], { cwd: REPO_DIR, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) =>
+    execFile('git', ['-c', 'core.quotePath=false', ...withLongPaths(args)], { cwd: REPO_DIR, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) =>
       err ? reject(new Error(String(stderr || err.message).trim())) : resolve(String(stdout).trim()),
     );
   });
@@ -49,6 +50,8 @@ export function detectManaged(): AgentManaged {
 }
 
 let last: AgentVersionInfo | undefined;
+/** 进程启动后第一次算出的提交：这个进程跑的代码 */
+let bootCommit: string | undefined;
 /** 安装包版查最新版本用的 relay 地址（main.ts 启动时设置） */
 let pkgRelay: string | undefined;
 export function setPackageRelay(url: string) {
@@ -60,6 +63,7 @@ export async function agentVersion(fetch = false): Promise<AgentVersionInfo | un
   if (PACKAGED) return pkgRelay ? pkgVersion(pkgRelay, fetch) : undefined;
   const commit = await tryGit(['rev-parse', 'HEAD']);
   if (!commit) return undefined; // 不是 git 仓库（复制过来的文件），没法自动更新
+  bootCommit ??= commit;
   let fetchedAt = last?.fetchedAt;
   if (fetch && (await tryGit(['fetch', '--quiet', REMOTE, BRANCH], 90_000)) != null) fetchedAt = Date.now();
   const branch = (await tryGit(['rev-parse', '--abbrev-ref', 'HEAD'])) ?? undefined;
@@ -74,6 +78,7 @@ export async function agentVersion(fetch = false): Promise<AgentVersionInfo | un
   }
   last = {
     commit,
+    running: bootCommit,
     ...(branch && branch !== 'HEAD' ? { branch } : {}),
     dirty: dirtyList.length > 0,
     ...(dirtyList.length ? { dirtyFiles: dirtyList.slice(0, 5).map((l) => l.slice(3)) } : {}),
@@ -154,7 +159,7 @@ async function waitSupThenInterrupt(h: UpdateHooks, why: string): Promise<number
   const until = Date.now() + grace;
   let told = false;
   while (h.supIdle && !h.supIdle() && Date.now() < until) {
-    if (!told) h.report('waiting_idle', `${why}，等秘书 / 负责 AI 这一轮说完就重启（最多 ${Math.round(grace / 1000)} 秒）`);
+    if (!told) h.report('waiting_idle', `${why}，等 Awen / 负责 AI 这一轮说完就重启（最多 ${Math.round(grace / 1000)} 秒）`);
     told = true;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -168,7 +173,7 @@ async function waitSupThenInterrupt(h: UpdateHooks, why: string): Promise<number
  * - 等空闲：等空闲 → 告诉 relay 要重启了（它先不往这台电脑派任务）→ 再确认一次空闲 → 退出。
  * 两种都是：依赖变了就 npm ci → 提醒终端 → 退出。
  */
-async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, npm: 'none' | 'now' | 'marker', rollback?: string, to?: string) {
+async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, npm: 'none' | 'now' | 'marker', rollback?: string, to?: string, catchUp = false) {
   let cut = 0;
   for (;;) {
     if (nowRequested) {
@@ -181,6 +186,16 @@ async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, n
     // relay 收到“要重启了”之前可能刚派了任务过来：等一下再确认还是空闲
     await new Promise((r) => setTimeout(r, 1200));
     if (h.idle()) break;
+  }
+  // 一键更新：从拉代码到真正重启可能隔了很久（等空闲），这期间 origin/main 又有了新提交——重启前再拉一次，免得用旧代码重启、重启后还落后
+  if (catchUp) {
+    const c = await catchUpBeforeRestart(h, managed, rollback);
+    if (c) {
+      why = `代码已更新到 ${short(c.to)}`;
+      rollback = c.base;
+      to = c.to;
+      if (c.lockChanged && npm === 'none') npm = managed === 'windows' ? 'marker' : 'now';
+    }
   }
   if (npm === 'now') {
     h.report('installing', '依赖有变化，正在 npm ci（大约 1 分钟）');
@@ -202,6 +217,33 @@ async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, n
   h.report('restarting', `${why}，正在重启${cut ? `（打断了 ${cut} 个在跑的工人，重启后自动接着做）` : ''}${n ? `（关闭了 ${n} 个终端）` : ''}`);
   setTimeout(() => h.exit(), n ? 1500 : 500);
   void managed;
+}
+
+/**
+ * 重启前再拉一次最新代码（一键更新等空闲期间 origin/main 可能又有了新提交）：能快进就快进到最新，返回更新后的提交；
+ * 已是最新、拉不下来、不能快进（有改动 / 分叉 / 不在 main 上）就返回 undefined，照原来拉好的代码重启（报告里如实说）。
+ * base：这次更新之前的提交（新版本起不来时退回到它、依赖有没有变也跟它比）。
+ */
+async function catchUpBeforeRestart(h: UpdateHooks, managed: AgentManaged, base?: string): Promise<{ to: string; base: string; lockChanged: boolean } | undefined> {
+  if (PACKAGED || managed === 'windows-old' || managed === 'manual') return undefined;
+  const v = await agentVersion(true);
+  if (!v || !v.originMain || (v.behind ?? 0) === 0) return undefined;
+  if (v.dirty || v.branch !== BRANCH || (v.ahead ?? 0) > 0) {
+    h.report('restarting', `重启前想再拉一次最新代码没成（${v.dirty ? '有没提交的改动' : (v.ahead ?? 0) > 0 ? '和 ' + UPSTREAM + ' 分叉了' : '不在 ' + BRANCH + ' 上'}），照 ${short(v.commit)} 重启，重启后可能还落后 ${v.behind} 个提交`);
+    return undefined;
+  }
+  h.report('merging', `重启前再拉一次：更新到 ${short(v.originMain)}（等待期间又落后了 ${v.behind} 个提交）`);
+  try {
+    await git(['merge', '--ff-only', UPSTREAM]);
+  } catch (err) {
+    h.report('restarting', `重启前再拉一次没成（${(err as Error).message.split('\n')[0]}），照 ${short(v.commit)} 重启，重启后可能还落后`);
+    return undefined;
+  }
+  const after = await agentVersion(false);
+  if (!after?.commit || after.commit === v.commit) return undefined;
+  const from = base ?? v.commit;
+  const lockChanged = (await tryGit(['diff', '--quiet', from, after.commit, '--', 'agent/package-lock.json'])) == null;
+  return { to: after.commit, base: from, lockChanged };
 }
 
 /** 一键更新 */
@@ -236,7 +278,7 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
     if ((before.behind ?? 0) === 0) {
       const latest = (before.ahead ?? 0) > 0 ? `本地比 ${UPSTREAM} 还新（多 ${before.ahead} 个没推送的提交），不用更新` : `已经是最新（${short(before.commit)}）`;
       const a = latestAction(latest, managed, opts);
-      if (a.restart) return void (await restartSoon(h, managed, a.why, 'none'));
+      if (a.restart) return void (await restartSoon(h, managed, a.why, 'none', undefined, undefined, true));
       h.report('done', a.text, before);
       return;
     }
@@ -256,7 +298,7 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
       h.report('manual_restart', `${what}，这台电脑的 agent 是手动启动的：需要手动重启${lockChanged ? '（依赖有变化：重启前先在 agent 目录 npm ci）' : ''}`, after);
       return;
     }
-    await restartSoon(h, managed, what, !lockChanged ? 'none' : managed === 'windows' ? 'marker' : 'now', before.commit, after?.commit);
+    await restartSoon(h, managed, what, !lockChanged ? 'none' : managed === 'windows' ? 'marker' : 'now', before.commit, after?.commit, true);
   } finally {
     busy = false;
     nowRequested = false;

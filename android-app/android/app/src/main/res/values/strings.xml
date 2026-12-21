@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">阿稳</string>
-    <string name="title_activity_main">阿稳</string>
+    <string name="app_name">Awen</string>
+    <string name="title_activity_main">Awen</string>
     <string name="package_name">app.errand</string>
     <string name="custom_url_scheme">app.errand</string>
 </resources>

@@ -1,13 +1,13 @@
 'use strict';
 
-// ============ 设置 → 规则（#/settings/rules） ============
+// ============ 设置 → 记忆和规则 → 学到的规矩（#/settings/rules） ============
 // 秘书规则（秘书记给自己的）和项目规则（事项收尾时沉淀的）：查看、展开看起因 / 来源、行内改写、删除（可撤销）；
 // 项目规则按项目折叠成卡片，同一个产品在几台电脑上的仓库共用一份（自动认定 / 手动关联，能解除）。
 // 数据走 WebSocket：rules_get / rule_update / rule_delete / rule_restore / rule_link / rule_unlink（relay/src/rulehub.ts）。
 // 本文件在 settings.js 之后、app.js 之前加载；用到的 S、$、esc、ic、request、toast、sheet、setConfirm… 都是全局的。
 
 const RULES = { data: null, loading: false, err: '', tab: '', q: '', open: new Set(), groups: new Set(), editing: null, tries: 0 };
-const RULE_BY = { lead: '负责 AI', secretary: '秘书', user: '你' };
+const RULE_BY = { lead: '负责 AI', secretary: 'Awen', user: '你' };
 const LINK_HOW = { auto: '自动认定：git 远程地址相同', manual: '手动关联', migrate: '部署时迁移关联' };
 const RULES_HINT_KEY = 'rules_hint_seen';
 
@@ -30,7 +30,7 @@ function rulesLoad(quiet) {
       if (!quiet || RULES.data) rulesPaint();
       // 设置首页那一行的条数
       const r = route();
-      if (RULES.data && r.name === 'settings' && !r.sub) renderSettings();
+      if (RULES.data && r.name === 'settings' && (!r.sub || r.sub === 'mem')) renderSettings();
     });
 }
 
@@ -39,21 +39,20 @@ const rulesProj = () => (RULES.data?.scopes ?? []).filter((s) => !s.secretary);
 const rulesCount = () => ({ sec: rulesSec()?.rules.length ?? 0, proj: rulesProj().reduce((n, s) => n + s.rules.length, 0) });
 const ruleRank = (a, b) => b.hits - a.hits || b.at - a.at;
 
-/** 设置首页那一行 */
-function rulesSettingsRow() {
-  if (!RULES.data && !RULES.loading && !RULES.err && S.connected) setTimeout(() => rulesLoad(true), 0);
-  const c = RULES.data ? rulesCount() : null;
-  const isNew = !storage.get(RULES_HINT_KEY);
-  return setRow(`规则${isNew ? ' <span class="tag new">新</span>' : ''}`, c ? `秘书 ${c.sec} 条 · 项目 ${c.proj} 条` : '秘书和项目积累的规则：查看、改写、删除', '', '#/settings/rules');
-}
-
 /** 规则页（renderSettings 调用；之后的变化只重画 #rules-body，不冲掉搜索框和正在改写的字） */
-function settingsRules() {
+function settingsRules(pid) {
+  if (pid) {
+    RULES.tab = 'proj';
+    RULES.q = '';
+    RULES.focus = pid;
+    RULES.focusOpened = false;
+  } else RULES.focus = '';
+
   RULES.tab ||= storage.get('rules_tab') === 'proj' ? 'proj' : 'sec'; // storage 在 app.js 里定义，这里用时才读
   if (!RULES.data && !RULES.loading) setTimeout(() => rulesLoad(), 0);
   return `<div class="rl-stick">
       <div class="rl-seg" role="tablist">
-        ${rulesTab('sec', '秘书规则')}${rulesTab('proj', '项目规则')}
+        ${rulesTab('sec', 'Awen 规则')}${rulesTab('proj', '项目规则')}
       </div>
       <label class="rl-search">${ic('search')}<input id="rules-q" type="search" placeholder="搜索规则内容" aria-label="搜索规则" value="${esc(RULES.q)}" /></label>
     </div>
@@ -72,7 +71,7 @@ function rulesPaint() {
   const keep = $('#settings-page')?.scrollTop;
   b.innerHTML = rulesBody();
   const seg = $('.rl-seg');
-  if (seg) seg.innerHTML = rulesTab('sec', '秘书规则') + rulesTab('proj', '项目规则');
+  if (seg) seg.innerHTML = rulesTab('sec', 'Awen 规则') + rulesTab('proj', '项目规则');
   if (keep != null) $('#settings-page').scrollTop = keep;
   const ta = $('#rl-ed-rule');
   if (ta && !ta.dataset.focused) {
@@ -103,12 +102,21 @@ function rulesBody() {
   if (!RULES.data) return RULES.err ? `<p class="err-text small sg-empty">读不到规则：${esc(RULES.err)} <button class="small-btn ghost" data-action="rules-reload">重试</button></p>` : '<p class="muted small sg-empty">正在读取规则…</p>';
   const hint = storage.get(RULES_HINT_KEY)
     ? ''
-    : `<div class="rl-hint"><span>秘书规则每一轮对话都会用到；项目规则会自动带给这个项目的工人、负责 AI 和秘书。点一条展开，能改写、删除。</span><button type="button" data-action="rules-hint-x">知道了</button></div>`;
+    : `<div class="rl-hint"><span>Awen 规则每一轮对话都会用到；项目规则会自动带给这个项目的执行 AI、负责 AI 和 Awen。点一条展开，能改写、删除。</span><button type="button" data-action="rules-hint-x">知道了</button></div>`;
   if (RULES.tab === 'sec') {
     const rs = [...(rulesSec()?.rules ?? [])].sort(ruleRank).filter(rulesHit);
-    return `${hint}${rs.length ? `<div class="card rl-card">${rs.map((r) => ruleHtml(r, null)).join('')}</div>` : `<p class="muted small sg-empty">${RULES.q ? '没有匹配的秘书规则' : '还没有秘书规则'}</p>`}`;
+    return `${hint}${setHeading('Awen 规则')}${rs.length ? `<div class="card rl-card">${rs.map((r) => ruleHtml(r, null)).join('')}</div>` : `<p class="muted small sg-empty">${RULES.q ? '没有匹配的 Awen 规则' : '还没有 Awen 规则'}</p>`}`;
   }
   const groups = rulesProj();
+  if (RULES.focus) {
+    const name = S.projects.find(p => p.id === RULES.focus)?.name;
+    const key = RULES.data.projects?.find(p => p.name === name)?.scope;
+    if (key) {
+      groups.sort((a, b) => Number(b.key === key) - Number(a.key === key));
+      if (!RULES.focusOpened) RULES.groups.add(key);
+      RULES.focusOpened = true;
+    }
+  }
   let any = false;
   const cards = groups
     .map((g) => {
@@ -142,8 +150,8 @@ function rulesBody() {
       </div>`;
     })
     .join('');
-  if (!groups.length) return `${hint}<p class="muted small sg-empty">还没有项目规则：事项收尾时负责 AI 会记下学到的规则。</p>`;
-  return `${hint}${any ? cards : '<p class="muted small sg-empty">没有匹配的项目规则</p>'}`;
+  if (!groups.length) return `${hint}${setHeading('项目规则', 'project')}<p class="muted small sg-empty">还没有项目规则：事项收尾时负责 AI 会记下学到的规则。</p>`;
+  return `${hint}${setHeading('项目规则', 'project')}${any ? cards : '<p class="muted small sg-empty">没有匹配的项目规则</p>'}`;
 }
 
 function ruleHtml(r, g) {
@@ -186,8 +194,8 @@ function rulesDelete(id) {
   if (!f) return;
   const shared = (f.s.aliases ?? []).length;
   const desc = f.s.secretary
-    ? '删除后秘书之后每一轮都不会再用它。'
-    : `删除后${shared ? `${shared + 1} 个共用这份规则的项目` : '这个项目'}的工人、负责 AI、秘书都不会再收到它。`;
+    ? '删除后 Awen 之后每一轮都不会再用它。'
+    : `删除后${shared ? `${shared + 1} 个共用这份规则的项目` : '这个项目'}的执行 AI、负责 AI、Awen 都不会再收到它。`;
   setConfirm('删除这条规则？', '删除', `「${f.r.rule.length > 40 ? f.r.rule.slice(0, 39) + '…' : f.r.rule}」${desc}`, async () => {
     try {
       await request({ t: 'rule_delete', id });
@@ -257,7 +265,7 @@ function rulesLinkPick(key, name) {
       label: c.name,
       sub: c.extra,
       fn: () =>
-        setConfirm(`关联「${c.name}」和「${name}」？`, '关联', `「${c.name}」的规则并进「${name}」，以后两边的工人、负责 AI、秘书看到同一份。之后可以解除，但已经并进来的规则会留在「${name}」。`, async () => {
+        setConfirm(`关联「${c.name}」和「${name}」？`, '关联', `「${c.name}」的规则并进「${name}」，以后两边的执行 AI、负责 AI、Awen 看到同一份。之后可以解除，但已经并进来的规则会留在「${name}」。`, async () => {
           try {
             const r = await request({ t: 'rule_link', from: c.name, to: name });
             toast(`已关联${r.moved ? `，并进来 ${r.moved} 条` : ''}`);

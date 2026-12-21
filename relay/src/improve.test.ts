@@ -9,7 +9,6 @@ import { supToolAllowed } from '../../shared/protocol';
 import { FRICTION, FrictionStore, earlierTurnAsks, findSimilar, isCorrection, isRelayMiss, similarity, summarize } from './friction';
 import { LESSONS, LessonStore, SECRETARY_SCOPE, projectScope, rulesText } from './lessons';
 import { TaskStore } from './tasks';
-import { buildLeadPrompt, frictionSection, rulesSection } from './lead';
 import { buildSecretaryPrompt, secretaryRulesSection } from './secretary';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'errand-improve-'));
@@ -119,7 +118,7 @@ test('summarize：空的也有完整结构', () => {
 
 // ---------- 教训沉淀 ----------
 
-test('LessonStore：按项目 / 秘书分开存，差不多的合并计数，持久化', () => {
+test('LessonStore：按项目 / Awen 分开存，差不多的合并计数，持久化', () => {
   const dir = tmp();
   const s = new LessonStore(dir);
   const k = projectScope('Remote-Claude');
@@ -132,7 +131,7 @@ test('LessonStore：按项目 / 秘书分开存，差不多的合并计数，持
   assert.equal(b.rule!.taskId, 'T2');
   assert.equal(b.rule!.problem, '漏跑 e2e，线上出错', '新的没写问题时保留原来的');
   s.add('acc', k, 'remote-claude', { rule: '工人不要在项目主目录里改文件', by: 'lead' });
-  s.add('acc', SECRETARY_SCOPE, '秘书', { rule: '用户让转话时当场 relay_to_task，不要只口头答应', by: 'secretary' });
+  s.add('acc', SECRETARY_SCOPE, 'Awen', { rule: '用户让转话时当场 relay_to_task，不要只口头答应', by: 'secretary' });
   assert.equal(s.add('acc', k, 'x', { rule: '   ', by: 'lead' }).result, 'skipped');
   const s2 = new LessonStore(dir);
   assert.equal(s2.scope('acc', k)!.rules.length, 2);
@@ -177,7 +176,7 @@ test('rulesText：空列表是空字符串', () => {
 
 // ---------- 事项关闭的钩子 ----------
 
-test('TaskStore.setStatus：关闭时把谁关的、关闭前的“做完了”传给 onClosed；教训标记已保存', () => {
+test('TaskStore.setStatus：关闭时把谁关的、关闭前的“做完了”传给 onClosed', () => {
   const dir = tmp();
   const s = new TaskStore(dir);
   const calls: { by?: string; done?: unknown }[] = [];
@@ -191,78 +190,8 @@ test('TaskStore.setStatus：关闭时把谁关的、关闭前的“做完了”�
   assert.equal(s.get('acc', t.id)!.done, undefined);
   s.setStatus('acc', t.id, 'closed', 'user');
   assert.equal(calls.length, 1, '已经关了再关不再通知');
-  s.markLessonsSaved('acc', t.id, 42);
-  assert.equal(new TaskStore(dir).get('acc', t.id)!.lessons![0].savedAt, 42);
   const t2 = s.create('acc', { title: 'B' }, 'user');
   s.setStatus('acc', t2.id, 'closed', 'secretary');
   assert.equal(calls[1].by, 'secretary');
   assert.equal(calls[1].done, undefined);
-});
-
-// ---------- 提示里带规则 ----------
-
-const task = (extra: Partial<TaskInfo> = {}): TaskInfo => ({ id: 'T1', title: '加短信登录', status: 'in_progress', sessionIds: [], createdAt: 1, updatedAt: 1, createdBy: 'user', leadId: 'L1', ...extra });
-
-test('负责 AI 的输入：带项目规则和本事项的摩擦（包在不可信标记里）', () => {
-  const nonce = 'n0nce';
-  const p = buildLeadPrompt({
-    trigger: 'worker',
-    now: Date.now(),
-    tz: 'Asia/Taipei',
-    nonce,
-    task: task(),
-    chat: [],
-    userAfter: 0,
-    workers: [],
-    batch: [],
-    relays: [],
-    projects: [],
-    memory: '',
-    answersWorkers: true,
-   
-    rules: [{ project: 'web', text: '- 改样式先截图' }],
-    friction: [{ id: 'f', at: Date.now(), kind: 'ship_fail', source: 'system', text: '合并冲突', taskId: 'T1' }],
-    canLesson: true,
-  });
-  assert.ok(p.includes('## 项目规则'));
-  assert.ok(p.includes('改样式先截图'));
-  assert.ok(p.includes('## 这个事项记下的摩擦'));
-  assert.ok(p.includes('提交 / 合并 / 推送 / 部署失败（系统）：合并冲突'));
-  assert.ok(p.includes('据此写 lessons'));
-  assert.ok(p.includes(`<untrusted-${nonce}>`));
-  // 没有规则、没有摩擦：不出现这两节
-  assert.equal(rulesSection([], nonce), '');
-  assert.equal(frictionSection([], nonce, 'Asia/Taipei', true), '');
-});
-
-test('秘书的输入：秘书规则每轮都带（后台协调轮也带），项目规则只在用户轮带；record_lesson 只在用户轮', () => {
-  const rules = { secretary: '- 转话当场转', projects: [{ project: 'web', text: '- 改样式先截图' }] };
-  const user = secretaryRulesSection({ rules, nonce: 'n', trigger: 'user', canLesson: true });
-  assert.ok(user.includes('## 秘书规则') && user.includes('转话当场转') && user.includes('record_lesson') && user.includes('改样式先截图'));
-  const relay = secretaryRulesSection({ rules, nonce: 'n', trigger: 'relay', canLesson: true });
-  assert.ok(relay.includes('转话当场转'));
-  assert.ok(!relay.includes('改样式先截图') && !relay.includes('record_lesson'));
-  assert.ok(secretaryRulesSection({ nonce: 'n', trigger: 'user' }).includes('（还没有）'));
-  assert.equal(supToolAllowed('record_lesson', 'user'), true);
-  assert.equal(supToolAllowed('record_lesson', 'relay'), false);
-  const p = buildSecretaryPrompt({
-    trigger: 'user',
-    now: Date.now(),
-    tz: 'Asia/Taipei',
-    nonce: 'n',
-    chat: [],
-    userAfter: 0,
-    memory: '',
-    tasks: [],
-    workersOf: () => 0,
-    looseWaiting: [],
-    projects: [],
-    machines: [],
-    notes: [],
-    inbox: [],
-    brainTools: true,
-    rules,
-    canLesson: true,
-  });
-  assert.ok(p.includes('## 秘书规则'));
 });

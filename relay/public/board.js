@@ -5,7 +5,7 @@
 (function (root) {
   /**
    * 分组：最要紧的在前。open 默认展开；空分组不显示。
-   * 状态由 relay 按工人事件实时算（t.board，见 relay/src/taskstate.ts），永远是确定的一类：已停 / 等你 / 在干活 / 在等条件 / 观察中 / 做完待关闭
+   * 状态由 relay 按工人事件实时算（t.board，见 relay/src/taskstate.ts），永远是确定的一类：已停 / 等你 / 在干活 / 在等条件 / 观察中
    */
   const GROUPS = [
     { key: 'stopped', label: '已停', open: true },
@@ -13,7 +13,6 @@
     { key: 'running', label: '在干活', open: false },
     { key: 'waiting', label: '在等条件', open: false },
     { key: 'observing', label: '观察中', open: false },
-    { key: 'done', label: '做完待关闭', open: false },
   ];
 
   /** relay 算的看板状态 → 分组（和 relay/src/taskstate.ts 的 boardGroup 一样，board.test.ts 核对两边一致） */
@@ -23,9 +22,6 @@
     if (b.kind === 'working') return 'running';
     if (b.kind === 'observing') return 'observing';
     if (b.on === 'user') return 'ask';
-    if (b.on === 'close') return 'done';
-    // 工人刚有结果、负责 AI 几分钟内就跟进：在推进，不算在等
-    if (b.on === 'lead') return 'running';
     return 'waiting';
   }
 
@@ -49,22 +45,21 @@
   }
 
   /**
-   * 旧的分法（relay 没给看板状态时退回用）：f 是 app.js 按事项现在的情况算好的 { closed, needs 在等你回答 / 确认, done 做完待关闭, stuck 停了 }
+   * 旧的分法（relay 没给看板状态时退回用）：f 是 app.js 按事项现在的情况算好的 { closed, needs 在等你回答 / 确认, stuck 停了 }
    */
   function group(f) {
     if (f.closed) return null;
     if (f.needs) return 'ask';
-    if (f.done) return 'done';
     if (f.stuck) return 'stopped';
     return 'running';
   }
 
   /**
-   * 变化签名：这些不变就算这个事项“没变化”。换了组、负责 AI 更新了现状、换了问题 / 确认、标了做完都算变化；
+   * 变化签名：这些不变就算这个事项“没变化”。换了组、负责 AI 更新了现状、换了问题 / 确认都算变化；
    * 在干活里工人跑 / 负责 AI 接手来回切不算（不然一直在闪“新”）；别的组里状态换了对象（换了工人、换了在等的事）算
    */
   function sig(t, g) {
-    return [g, (g !== 'running' && t.board && t.board.key) || '', t.statusAt || 0, (t.awaiting && t.awaiting.since) || '', (t.confirm && t.confirm.at) || '', (t.done && t.done.since) || '', (t.leadHold && t.leadHold.since) || ''].join('|');
+    return [g, (g !== 'running' && t.board && t.board.key) || '', t.statusAt || 0, (t.awaiting && t.awaiting.since) || '', (t.confirm && t.confirm.at) || '', (t.leadHold && t.leadHold.since) || ''].join('|');
   }
 
   /** 去掉 markdown 记号、合并空白 */

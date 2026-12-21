@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头，390 宽）：新账号还没接电脑时，秘书页说清原因并引导去装电脑端（审计 docs/first-run-audit.md P3）。
 // - 秘书页离线条写“还没有接入电脑”，带“去添加电脑”链接；顶栏小字“还没有接入电脑”；空状态有“去装电脑端”卡片
-// - 跟秘书说话：秘书聊天里的提示是“还没有接入电脑…设置 → 添加电脑”，不再说“Awen 程序需要更新”
+// - 跟秘书说话：秘书聊天里的提示是“还没有接入电脑…设置 → 电脑 → 添加电脑”，不再说“Awen 程序需要更新”
 // - 设置 → AI：说“还没有接入电脑”，不说“要更新到新版”
 // - 有电脑（离线）时：卡片收起，提示改成“电脑不在线”
 // 截图 out/nomachine-*.png。用法（在仓库根目录）：node relay/test/ui-nomachine.mjs relay（CHROME=Chrome 路径）
@@ -77,7 +77,7 @@ try {
   await cmd('Page.navigate', { url: `${base}/` });
   await sleep(800);
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(su.token)}); location.reload(); 1`);
-  check(await until(`!!document.querySelector('#sup-chat')`), '新账号首页是秘书聊天');
+  check(await until(`!!document.querySelector('#sup-chat')`), '新账号首页是 Awen 聊天');
   check(await until(`/还没有接入电脑/.test(document.querySelector('#sup-off')?.textContent ?? '')`), '离线条：还没有接入电脑', await ev(`document.querySelector('#sup-off')?.textContent`));
   check(await ev(`!!document.querySelector('#sup-off a[href="#/settings/add"]')`), '离线条带“去添加电脑”链接');
   check(await ev(`[...document.querySelectorAll('.sup-sub')].some((e) => e.textContent === '还没有接入电脑')`), '顶栏小字：还没有接入电脑');
@@ -85,7 +85,7 @@ try {
   await shot('out/nomachine-home.png');
 
   await ev(`(() => { const t = document.querySelector('#msg'); t.value = '你好'; t.dispatchEvent(new Event('input', { bubbles: true })); sendSup(); return 1; })()`);
-  check(await until(`/还没有接入电脑[\\s\\S]*添加电脑/.test(document.querySelector('#timeline')?.textContent ?? '')`), '跟秘书说话：提示还没有接入电脑、去添加电脑');
+  check(await until(`/还没有接入电脑[\\s\\S]*设置 → 电脑 → 添加电脑/.test(document.querySelector('#timeline')?.textContent ?? '')`), '跟 Awen 说话：提示还没有接入电脑、去添加电脑');
   check(!(await ev(`/Awen 程序需要更新/.test(document.querySelector('#timeline')?.textContent ?? '')`)), '不再说“Awen 程序需要更新”');
   await shot('out/nomachine-sent.png');
 
@@ -104,7 +104,7 @@ try {
     await sleep(800);
     await cmd('Page.navigate', { url: `${base}/#/` });
     await cmd('Page.reload');
-    check(await until(`!!document.querySelector('#sup-chat')`), '有电脑后回到秘书页');
+    check(await until(`!!document.querySelector('#sup-chat')`), '有电脑后回到 Awen 页');
     check(await until(`!/还没有接入电脑/.test(document.querySelector('#sup-off')?.textContent ?? '') && !document.querySelector('.nm-card:not([hidden])')`), '有电脑（离线）：卡片收起、不再说没接电脑', await ev(`document.querySelector('#sup-off')?.textContent`));
   } else console.log('（跳过接电脑那段：生成令牌接口返回', JSON.stringify(tok), '）');
   check(pageErrors.length === 0, '页面没有脚本错误', pageErrors.join('\n'));

@@ -1,5 +1,5 @@
-// 端到端：真 relay + 几台假电脑 + 假网页（不跑模型）。视频时间线：秘书 / 负责 AI 拿到时间线和 ★ 帧（带时间），
-// 派给另一台电脑的工人时时间线和所有帧整组复制过去；旧版电脑端（没有 video_timeline）照旧。
+// 端到端：真 relay + 几台假电脑 + 假网页（不跑模型）。视频时间线：秘书拿到时间线和 ★ 帧（带时间），
+// 事项开在另一台电脑上时时间线和所有帧整组复制过去；旧版电脑端（没有 video_timeline）照旧。
 // 用法（在仓库根目录）：node relay/test/e2e-video.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import net from 'node:net';
 const RELAY = process.argv[2];
 const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-vid-'));
-const env = { ...process.env, UPLOAD_REPLY_MS: '3000', UPLOAD_RECONNECT_MS: '1500', PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100' };
+const env = { ...process.env, UPLOAD_REPLY_MS: '3000', UPLOAD_RECONNECT_MS: '1500', PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456' };
 const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
@@ -19,7 +19,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 
-const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'lead', 'secretary', 'help', 'sup_images'];
+const FULL = ['upload', 'projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'evidence', 'claim', 'secretary', 'sup_images'];
 const JPEG_HEAD = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
 const NFRAMES = 50;
 const fname = (k, t) => `f${String(k).padStart(3, '0')}-00m${t.toFixed(1).padStart(4, '0')}s.jpg`;
@@ -136,55 +136,43 @@ try {
   const reads = desk.msgs.filter((m) => m.t === 'read_file' && /f\d{3}-/.test(m.path)).length;
   check(reads === NFRAMES, `relay 后台预取了所有帧（${reads} 张）`);
 
-  // ---------- 2. 事项聊天里发视频：负责 AI 拿到时间线和 40 张带时间的帧 ----------
+  // ---------- 2. 秘书聊天里发视频：秘书拿到时间线和 40 张带时间的帧 ----------
   const up = await upload('desk/chat', 'shot.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('png')]));
-  const ct = await (async () => {
-    csend({ t: 'sup_send', text: '开个事项：看视频里的问题' });
-    const sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
-    const r = await desk.call(sec.roundId, 'create_task', { title: '视频问题', text: '用户要发视频' });
-    desk.done(sec.roundId);
-    return r;
-  })();
-  check(ct.ok, 'create_task', ct.error);
-  const T = ct.data?.taskId;
-  let lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T, '负责 AI 第一轮');
-  desk.done(lead.roundId);
   desk.msgs.length = 0;
-  csend({ t: 'lead_send', taskId: T, text: `看这个视频和截图${att([vline(vid), `- 图片 \`${up.path}\``])}` });
-  lead = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T && m.trigger === 'user', '负责 AI 用户轮（视频）');
-  check(lead.videos?.length === 1 && lead.videos[0].path === vid.path && lead.videos[0].timeline.includes('🗣 这里卡住了'), '负责 AI 拿到时间线内容', JSON.stringify(lead.videos));
-  const frameImgs = (lead.images ?? []).filter((x) => x.label);
-  check(lead.images?.length === 41 && frameImgs.length === 40, '截图 + 40 张 ★ 帧', `${lead.images?.length} / ${frameImgs.length}`);
+  csend({ t: 'sup_send', text: `看这个视频和截图${att([vline(vid), `- 图片 \`${up.path}\``])}` });
+  let sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮（视频）');
+  check(sec.videos?.length === 1 && sec.videos[0].path === vid.path && sec.videos[0].timeline.includes('🗣 这里卡住了'), '秘书拿到时间线内容', JSON.stringify(sec.videos));
+  const frameImgs = (sec.images ?? []).filter((x) => x.label);
+  check(sec.images?.length === 41 && frameImgs.length === 40, '截图 + 40 张 ★ 帧', `${sec.images?.length} / ${frameImgs.length}`);
   check(frameImgs[2]?.label.includes('视频 `clip.mp4` · 00:01.0') && Buffer.from(frameImgs[2].data, 'base64').subarray(4).toString() === 'frame3-of-台式机', '帧标着视频名和时间、内容对', frameImgs[2]?.label);
   check(!desk.msgs.some((m) => m.t === 'read_file' && /f\d{3}-/.test(m.path)), '帧用 relay 预取的副本，不再找电脑要');
-  check(lead.prompt.includes(vid.timeline), '负责 AI 的输入里有时间线路径（派工人时用）');
+  check(sec.prompt.includes(vid.timeline), '秘书的输入里有时间线路径（开事项时用）');
 
-  // ---------- 3. 派给 MacBook 上的工人：时间线和所有帧整组复制，路径换成那边的 ----------
-  const cw = await desk.call(lead.roundId, 'create_worker', { project: 'macproj', machine: 'MacBook', text: `看视频修问题${att([vline(vid)])}` });
-  check(cw.ok, 'create_worker 到 MacBook', cw.error);
-  const W = cw.data?.sessionId;
-  const run = await mac.waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始', 15000);
-  const got = mac.msgs.filter((m) => m.t === 'uploaded');
+  // ---------- 3. 事项开在 MacBook 上：时间线和所有帧整组复制，路径换成那边的 ----------
+  const ct = await desk.call(sec.roundId, 'create_task', { title: '视频问题', text: `看视频修问题${att([vline(vid)])}`, project: 'macproj', machine: 'MacBook' });
+  check(ct.ok, 'create_task 到 MacBook', ct.error);
+  desk.done(sec.roundId);
+  const run = await mac.waitFor((m) => m.t === 'run', '执行会话开始', 15000);
+  // 你这一轮发的截图也跟着事项过去了（不算在视频那一组里）
+  check(mac.msgs.some((m) => m.t === 'uploaded' && m.name === 'shot.png'), '同一轮的截图也复制过去');
+  const got = mac.msgs.filter((m) => m.t === 'uploaded' && m.name !== 'shot.png');
   check(got.length === NFRAMES + 2 && got.every((m) => m.h.group === 'clip-frames' && m.h.raw === true), `MacBook 收到时间线 + ${NFRAMES} 张帧 + 视频，放同一个文件夹、不再分析`, `${got.length} ${JSON.stringify(got[0]?.h)}`);
   const tcopy = got.find((m) => m.name === '时间线.md');
   const vcopy = got.find((m) => m.name === 'clip.mp4');
   check(tcopy?.path === '/Users/me/rc/agent/.local/uploads/2026-12-06/clip-frames/时间线.md' && mac.files.get(tcopy.path)?.toString().includes('这里卡住了'), '时间线复制过去，内容一样');
   check(mac.files.has('/Users/me/rc/agent/.local/uploads/2026-12-06/clip-frames/f005-00m02.0s.jpg'), '帧文件名不变，和时间线在同一个文件夹');
-  check(run.text.includes(tcopy.path) && run.text.includes(vcopy.path) && !run.text.includes('D:/rc') && !run.text.includes('系统说明'), '工人收到的路径都换成 MacBook 上的', run.text);
-  desk.done(lead.roundId);
+  check(run.text.includes(tcopy.path) && run.text.includes(vcopy.path) && !run.text.includes('D:/rc') && !run.text.includes('系统说明'), '执行会话收到的路径都换成 MacBook 上的', run.text);
 
-  // ---------- 4. 派给旧版电脑：照旧复制视频（那边自己截关键帧），时间线说明带不过去 ----------
-  lead = await (async () => {
-    csend({ t: 'lead_send', taskId: T, text: `也让旧笔记本看看${att([vline(vid)])}` });
-    return desk.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T && m.trigger === 'user', '负责 AI 用户轮（旧电脑）');
-  })();
-  const cw2 = await desk.call(lead.roundId, 'create_worker', { project: 'oldproj', machine: '旧笔记本', text: `看视频${att([vline(vid)])}` });
-  check(cw2.ok, 'create_worker 到旧笔记本', cw2.error);
-  const run2 = await oldpc.waitFor((m) => m.t === 'run' && m.sessionId === cw2.data?.sessionId, '旧电脑工人开始', 15000);
+  // ---------- 4. 事项开在旧版电脑上：照旧复制视频（那边自己截关键帧），时间线说明带不过去 ----------
+  csend({ t: 'sup_send', text: '也让旧笔记本看看' });
+  sec = await desk.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮（旧电脑）');
+  const ct2 = await desk.call(sec.roundId, 'create_task', { title: '旧笔记本看视频', text: `看视频${att([vline(vid)])}`, project: 'oldproj', machine: '旧笔记本' });
+  check(ct2.ok, 'create_task 到旧笔记本', ct2.error);
+  desk.done(sec.roundId);
+  const run2 = await oldpc.waitFor((m) => m.t === 'run', '旧电脑执行会话开始', 15000);
   const oldGot = oldpc.msgs.filter((m) => m.t === 'uploaded');
   check(oldGot.length === 1 && oldGot[0].name === 'clip.mp4' && !oldGot[0].h.group, '旧电脑只收到视频（照旧方式）', JSON.stringify(oldGot.map((m) => m.name)));
-  check(run2.text.includes(oldGot[0]?.path) && run2.text.includes('旧版本，收不了视频时间线'), '工人那边有说明', run2.text);
-  desk.done(lead.roundId);
+  check(run2.text.includes(oldGot[0]?.path) && run2.text.includes('旧版本，收不了视频时间线'), '执行会话那边有说明', run2.text);
 
   // ---------- 4b. 上传可靠性：断线补发、手机断了查进度、晚到的结果、电脑一直不回来 ----------
   const H = { authorization: `Bearer ${login.token}`, 'content-type': 'application/octet-stream' };
@@ -231,15 +219,15 @@ try {
   check((await status('uid-gone-0001')).state === 'error', '查进度：error');
   await desk.open();
   await sleep(300);
-  // ---------- 5. 跑负责 AI 的电脑是旧版（有 sup_images、没有 video_timeline）：照旧每段视频看 3 张 ----------
+  // ---------- 5. 跑秘书的电脑是旧版（有 sup_images、没有 video_timeline）：照旧每段视频看 3 张 ----------
   desk.ws.close();
   await sleep(300);
   const deskOld = await fakeAgent('desk', '台式机', 'D:/rc/agent/.local', FULL, [chatProj, { id: 'p1', name: 'deskproj', path: 'D:/code/x', isGit: true }], desk.files);
   await sleep(300);
-  csend({ t: 'lead_send', taskId: T, text: `再看${att([vline(vid)])}` });
-  lead = await deskOld.waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === T && m.trigger === 'user', '旧版负责 AI 轮');
-  check(!lead.videos && lead.images?.length === 3 && lead.images.every((x) => vid.modelFrames.includes(x.path)), '旧版电脑端：不带时间线，照旧 3 张帧', JSON.stringify({ v: lead.videos, n: lead.images?.length }));
-  deskOld.done(lead.roundId);
+  csend({ t: 'sup_send', text: `再看${att([vline(vid)])}` });
+  sec = await deskOld.waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '旧版电脑端的秘书轮');
+  check(!sec.videos && sec.images?.length === 3 && sec.images.every((x) => vid.modelFrames.includes(x.path)), '旧版电脑端：不带时间线，照旧 3 张帧', JSON.stringify({ v: sec.videos, n: sec.images?.length }));
+  deskOld.done(sec.roundId);
 
   // ---------- 6. relay 重启后登记还在 ----------
   relay.kill();

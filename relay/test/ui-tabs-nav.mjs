@@ -1,5 +1,6 @@
-// 真浏览器检查（本机 Chrome，无头，390 宽，触摸事件）：秘书 / 事项两个主入口来回切换、从事项详情 / 工人页 / 设置返回、安卓返回键和浏览器返回走的历史记录。
-// 切换主入口不往历史里加记录（返回键不会在秘书和事项之间来回跳）；事项上返回回秘书，秘书上返回退出 App；通知直接打开的事项返回到事项列表。
+// 真浏览器检查（本机 Chrome，无头，390 宽，触摸事件）：秘书 / 事项两个主入口来回切换、从事项详情 / 设置返回、安卓返回键和浏览器返回走的历史记录。
+// 切换主入口不往历史里加记录（返回键不会在秘书和事项之间来回跳）；事项上返回回秘书，秘书上返回退出 App；通知直接打开的事项返回到首页。
+// 用户 12-18：返回 / 关闭只回上一级，不冒出上一个开过的事项；设置首页返回直接回首页（navplan.js）。
 // 用法（在仓库根目录）：node relay/test/ui-tabs-nav.mjs relay
 // 用法（在仓库根目录）：node relay/test/ui-settings.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
@@ -18,7 +19,7 @@ const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: [
 let relayLog = ''; relay.stdout.on('data', (d) => (relayLog += d)); relay.stderr.on('data', (d) => (relayLog += d));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'help', 'report', 'self_update', 'manage_claude_accounts'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'self_update', 'manage_claude_accounts'];
 const agentMsgs = []; const replies = new Map(); let rq = 0;
 const GB = 1024 ** 3;
 const mkAgent = async (id, name, projs, extra = {}) => {
@@ -27,6 +28,7 @@ const mkAgent = async (id, name, projs, extra = {}) => {
     const m = JSON.parse(e.data); agentMsgs.push(m);
     if (m.t === 'sup_reply') replies.get(m.reqId)?.(m);
     else if (m.t === 'sup_run') autoRound(a, m);
+    else if (m.t === 'git' && m.op === 'info') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: { mode: 'worktree', dirty: 0, ahead: 0, gh: false } }));
     else if (m.reqId) a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: m.t === 'term_settings' ? undefined : {} }));
   };
   await new Promise((r) => (a.onopen = r));
@@ -38,7 +40,7 @@ let auto = false;
 async function autoRound(a, m) {
   if (!auto) return;
   await sleep(400);
-  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假秘书回复）' });
+  if (m.role === 'secretary') await call(a, m.roundId, 'post_message', { title: '收到。（本地演练的假 Awen 回复）' });
   a.send(JSON.stringify({ t: 'sup_done', roundId: m.roundId, ok: true, text: '' }));
 }
 const mac = await mkAgent('mac', '家里Mac', ['game', 'errand'], { version: { commit: 'abc1234def', branch: 'main', dirty: false, originMain: 'fff9999', behind: 3, ahead: 0 } });
@@ -55,32 +57,31 @@ await new Promise((r) => (client.onopen = r)); await sleep(200);
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 200; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('无回复 ' + m.t); };
 const aev = (a, sessionId, event) => a.send(JSON.stringify({ t: 'event', sessionId, event }));
-const newTask = async (title, fn) => {
-  const c = await creply({ t: 'task_create', title, lead: true, text: title });
+/** 开一个事项（新流程：绑一个执行会话），再发几条执行会话的事件；返回 [事项 id, 执行会话 id] */
+const newTask = async (title, evs = []) => {
+  const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/game', machineId: 'mac' });
   const id = c.data?.task?.id ?? c.task?.id;
-  const r = await agentWait((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === id, title);
-  if (fn) await fn(r.roundId);
-  mac.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
-  await sleep(150); return id;
+  const r = await agentWait((m) => m.t === 'run', title);
+  for (const e of evs) aev(mac, r.sessionId, e);
+  await sleep(150); return [id, r.sessionId];
 };
 // 秘书先聊几句
 csend({ t: 'sup_send', text: '帮我看看登录页改版进展' });
-let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', '秘书');
+let s = await agentWait((m) => m.t === 'sup_run' && m.role === 'secretary', 'Awen');
 await call(mac, s.roundId, 'post_message', { title: '登录页改版在等你定按钮颜色；支付对接缺测试密钥。' });
 mac.send(JSON.stringify({ t: 'sup_done', roundId: s.roundId, ok: true, text: '' }));
-const A = await newTask('登录页改版', async (rid) => {
-  await call(mac, rid, 'update_status', { text: '首页样式改好了，在等你定按钮颜色。' });
-  await call(mac, rid, 'say', { text: '登录按钮用**蓝色**还是**黑色**？我建议黑色。', awaitUser: true, brief: '登录按钮用蓝色还是黑色？', options: ['黑色（推荐）', '蓝色'] });
-});
-const B = await newTask('支付对接', async (rid) => { await call(mac, rid, 'update_status', { text: '支付回调写好了，测试环境商户密钥还没有。' }); await call(mac, rid, 'ask_for_help', { text: '要测试环境的支付商户密钥' }); });
-const Cc = await newTask('日志清理', async (rid) => { await call(mac, rid, 'update_status', { text: '清理脚本在测试环境跑。' }); });
-await newTask('推送提醒文案', async (rid) => { await call(mac, rid, 'mark_done', { result: '推送文案改好了，已合并上线' }); });
-const mk = async (proj, text, taskId) => (await creply({ t: 'create_session', projectId: proj, text, taskId })).data.session.id;
+const run = (text) => [{ kind: 'status', state: 'running' }, { kind: 'report', status: 'in_progress', text }];
+const [A, WA] = await newTask('登录页改版', run('首页样式改好了，在等你定按钮颜色。'));
+const [B] = await newTask('支付对接', [...run('支付回调写好了，测试环境商户密钥还没有。'), { kind: 'report', status: 'blocked', text: '要测试环境的支付商户密钥' }, { kind: 'status', state: 'idle' }]);
+const [Cc] = await newTask('日志清理', run('清理脚本在测试环境跑。'));
+await newTask('推送提醒文案', [...run('推送文案'), { kind: 'report', status: 'done', goalDone: true, text: '推送文案改好了，已合并上线' }, { kind: 'status', state: 'idle' }]);
+// 新流程的事项只有一个执行会话：其余工人是不归事项的普通会话
+const mk = async (proj, text) => (await creply({ t: 'create_session', projectId: proj, text })).data.session.id;
 const W = {};
-W.run = await mk('mac/game', '改登录页样式', A);
-W.ask = await mk('mac/game', '选登录方式', A);
-W.done = await mk('mac/game', '修按钮颜色', A);
-W.off = await mk('pc/site', '官网加登录入口', A);
+W.run = WA;
+W.ask = await mk('mac/game', '选登录方式');
+W.done = await mk('mac/game', '修按钮颜色');
+W.off = await mk('pc/site', '官网加登录入口');
 await sleep(300);
 aev(mac, W.run, { kind: 'status', state: 'running' });
 aev(mac, W.run, { kind: 'text', text: '正在改登录页的输入框和按钮布局' });
@@ -158,7 +159,11 @@ const cancelSheet = async () => { if (await ev(`!!document.querySelector('dialog
 const waitFor = async (expr, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(250); } return false; };
 const back = async () => { await tap('.bar .back'); await sleep(700); };
 const page = () => ev(`(() => { const v = document.querySelector('#view'); return v.querySelector('#sup-chat') ? 'sup' : v.querySelector('.task-home') ? 'tasks' : v.querySelector('#settings-page') ? 'settings' : /^#\\/t\\//.test(location.hash) ? 'task' : /^#\\/s\\//.test(location.hash) ? 'worker' : '?'; })()`);
-const tabOn = () => ev(`document.querySelector('.mtab.on span')?.innerText ?? ''`);
+const switchMain = async (label) => {
+  await tap('#view .dr-btn');
+  await tap(label === '事项' ? '#side .side-home' : '#side [data-sup-ent]');
+};
+const drawerClosed = () => ev(`!document.body.classList.contains('drawer-open') && !document.querySelector('.mtabs')`);
 const histLen = () => ev('history.length');
 /** 安卓 App 的返回键（MainActivity 调 errandHandleBack，返回 false 就退出 App） */
 const appBack = async () => { const r = await ev('window.errandHandleBack()'); await sleep(900); return r; };
@@ -173,47 +178,62 @@ for (const kind of ['new', 'old', 'browser']) {
   await at('sup', '打开首页');
   const len0 = await histLen();
   for (let i = 0; i < 2; i++) {
-    await tap('.mtab', '事项'); await at('tasks', '点“事项”');
-    check(await tabOn() === '事项', '“事项”高亮');
-    await tap('.mtab', '秘书'); await at('sup', '点“秘书”');
-    check(await tabOn() === '秘书', '“秘书”高亮');
+    await switchMain('事项'); await at('tasks', '点“事项”');
+    check(await drawerClosed(), '进入事项后抽屉收起、无双标签');
+    await switchMain('Awen'); await at('sup', '点“Awen”');
+    check(await drawerClosed(), '进入 Awen 后抽屉收起、无双标签');
   }
   check(await histLen() === len0, '来回切 4 次：历史记录没变多', `${len0} → ${await histLen()}`);
-  await tap('.mtab', '事项');
+  await switchMain('事项');
   if (app) {
     check(await appBack() === true, '事项上按返回键：App 不退出');
     await at('sup', '事项上按返回键');
-    check(await appBack() === false, '秘书上按返回键：交给系统退出 App（不再跳回事项）');
+    check(await appBack() === false, 'Awen 上按返回键：交给系统退出 App（不再跳回事项）');
   }
-  // 事项 → 事项详情 → 工人 → 一路返回
+  // 事项 → 事项详情 → 一路返回（新流程的事项详情就是它的执行会话，没有单独的工人页可点）
   await setup(kind, '#/'); await sleep(1500);
-  await tap('.mtab', '事项'); await openTask(); await at('task', '事项列表点一个事项');
-  await tap('#view a[href^="#/s/"], #view [data-href^="#/s/"]'); await at('worker', '事项详情点工人');
-  app ? await appBack() : await hBack(); await at('task', '工人页返回');
+  await switchMain('事项'); await openTask(); await at('task', '事项列表点一个事项');
   app ? await appBack() : await hBack(); await at('tasks', '事项详情返回');
   if (app) { await appBack(); await at('sup', '事项列表返回'); }
   // 事项详情左上返回，再切秘书，再返回不跳回事项
   await setup(kind, '#/'); await sleep(1500);
-  await tap('.mtab', '事项'); await openTask(); await back(); await at('tasks', '事项详情左上返回');
-  await tap('.mtab', '秘书'); await at('sup', '再点“秘书”');
-  if (app) check(await appBack() === false && (await page()) === 'sup', '秘书上返回：退出 App，不跳回事项 / 事项详情');
+  await switchMain('事项'); await openTask(); await back(); await at('tasks', '事项详情左上返回');
+  await switchMain('Awen'); await at('sup', '再点“Awen”');
+  if (app) check(await appBack() === false && (await page()) === 'sup', 'Awen 上返回：退出 App，不跳回事项 / 事项详情');
   // 事项 → 设置 → 子页 → 返回
   await setup(kind, '#/'); await sleep(1500);
-  await tap('.mtab', '事项');
+  await switchMain('事项');
   await tap('[data-action="main-more"]'); await tap('dialog[open] .sheet-item', '设置'); await sleep(800); await at('settings', '事项里“•••→设置”');
   await tap('#settings-page .sg-tap', '通知'); await sleep(800);
   check(await hash() === '#/settings/notify', '设置里点“通知”');
   app ? await appBack() : await hBack(); check(await hash() === '#/settings', '通知页返回：回设置首页', await hash());
-  app ? await appBack() : await hBack(); await at('tasks', '设置首页返回：回事项（从哪进的回哪）');
+  app ? await appBack() : await hBack(); await at('sup', '设置首页返回：直接回首页');
   // 秘书 → 设置 → 返回
-  await tap('.mtab', '秘书');
+  if (app) check(await appBack() === false, '首页再返回：退出 App，不再冒出设置 / 事项');
   await tap('[data-action="main-more"]'); await tap('dialog[open] .sheet-item', '设置'); await sleep(800);
-  app ? await appBack() : await hBack(); await at('sup', '秘书里进设置再返回：回秘书');
-  // 通知直接打开事项：返回到事项列表
+  app ? await appBack() : await hBack(); await at('sup', 'Awen 里进设置再返回：回 Awen');
+  // 事项 → 跳到另一个事项 → 返回：回首页，不冒出前一个；再从它进设置返回也回首页
+  await setup(kind, '#/'); await sleep(1500);
+  await switchMain('事项'); await openTask(); await at('task', '事项列表点一个事项');
+  await ev(`go('#/t/' + ${JSON.stringify(encodeURIComponent(st.tasks.C))}); 1`); await sleep(1000);
+  check(await hash() === '#/t/' + encodeURIComponent(st.tasks.C), '事项里跳到另一个事项', await hash());
+  app ? await appBack() : await hBack(); await at('sup', '另一个事项返回：回首页，不冒出前一个事项');
+  if (app) check(await appBack() === false, '首页再返回：退出 App，不冒出前一个事项 / 事项列表');
+  await setup(kind, '#/'); await sleep(1500);
+  await switchMain('事项'); await openTask();
+  await ev(`go('#/t/' + ${JSON.stringify(encodeURIComponent(st.tasks.C))}); 1`); await sleep(1000);
+  await back(); await at('sup', '另一个事项左上返回：回首页');
+  await ev(`go('#/t/' + ${JSON.stringify(encodeURIComponent(st.tasks.C))}); 1`); await sleep(1000);
+  await ev(`go('#/settings'); 1`); await sleep(1000); await at('settings', '事项里进设置');
+  await ev(`go('#/settings/notify'); 1`); await sleep(800);
+  await ev(`go('#/settings/security'); 1`); await sleep(800);
+  await back(); check(await hash() === '#/settings', '设置里换了两个分类再返回：回设置首页', await hash());
+  await back(); await at('sup', '设置首页左上返回：回首页，不冒出事项');
+  // 通知直接打开事项：返回到首页
   await setup(kind, '#/t/' + encodeURIComponent(st.tasks.A)); await sleep(1500);
   await at('task', '通知直接打开事项');
-  if (app) { await appBack(); await at('tasks', '通知打开的事项按返回键'); await appBack(); await at('sup', '再按返回键'); }
-  else { await back(); await at('tasks', '通知打开的事项左上返回'); }
+  if (app) { await appBack(); await at('sup', '通知打开的事项按返回键：回首页'); check(await appBack() === false, '再按返回键：退出 App'); }
+  else { await back(); await at('sup', '通知打开的事项左上返回：回首页'); }
 }
 await shot('tabs-nav');
 const errs = events.filter(e => e.method === 'Runtime.exceptionThrown').map(e => e.params.exceptionDetails.exception?.description?.slice(0,200));

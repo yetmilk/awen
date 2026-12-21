@@ -225,7 +225,7 @@ try {
   const text = (sent.match(/请按交互稿[^"]*/) ?? [''])[0].replace(/\\n/g, '\n');
   check(/请按交互稿「记账首页 React」v2 实现/.test(text) && /共 2 版，我选的是 v2）：绿色头部，预算改成 2500/.test(text), '发给负责 AI：哪份稿、哪一版、这一版的说明', text.slice(0, 300));
   check(/选择器 #add/.test(text) && /加号换成/.test(text) && !/v1 的数字字号刚好/.test(text), '带上 v2 的标注（v1 的不带）');
-  check(/补充：先只做首页/.test(text) && /派工人/.test(text) && /不用再交新版本的交互稿/.test(text), '带上补充说明和怎么做');
+  check(/补充：先只做首页/.test(text) && /安排执行 AI/.test(text) && /不用再交新版本的交互稿/.test(text), '带上补充说明和怎么做');
   const link = (text.match(/(http:\/\/127\.0\.0\.1:\d+\/api\/artifact\/[^\s）]+&raw=1)/) ?? [])[1];
   check(!!link, '带这一版的看稿链接（工人下载对照）', text);
   if (link) {

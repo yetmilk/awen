@@ -80,9 +80,22 @@ install_apk() {
   echo "安卓安装包：${name}（versionCode $(json_num "$dst/android.json" versionCode)）已放到 ${dst}，App 里会提示更新"
 }
 
+# iPhone App 的服务器配置（APNs 推送密钥、TestFlight 链接，见 ios-app/README.md）：$ROOT/ios/ios.json，含密钥，只给 relay 读（640，组 remote-claude）。
+# deploy.sh 发现本机 ~/.config/errand/ios.json 和服务器上的不一样才带上来；部署成功之后放，relay 按修改时间自己重读，不用重启。
+file_sha() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-64; }
+install_ios() {
+  src="$1/ios/ios.json"
+  dst="$ROOT/ios"
+  mkdir -p "$dst" && chmod 750 "$dst" && cp "$src" "$dst/.ios.json.tmp" && chmod 640 "$dst/.ios.json.tmp" || return 1
+  rm -f "$src"
+  if id -g remote-claude >/dev/null 2>&1; then chgrp remote-claude "$dst" "$dst/.ios.json.tmp" || return 1; fi
+  mv "$dst/.ios.json.tmp" "$dst/ios.json" || return 1
+  echo "iPhone App 配置（APNs 密钥、TestFlight 链接）已更新：$dst/ios.json"
+}
+
 # 电脑端更新包放在 $ROOT/desktop/{agent,app}（relay 的 desktoprelease.ts 从这里读，不登录就能下载）：
 # 部署包里有 desktop/<类>/latest.json 才放：先放文件（临时名再改名），最后换 latest.json，客户端不会读到指向半个文件的清单。
-# 每类保留最近 3 个版本的文件（latest.json 指着的一定保留）。部署成功之后才放。
+# 每类默认只留最新 1 个版本的文件（DESK_KEEP；latest.json 指着的一定保留）。部署成功之后才放。
 install_desktop() {
   for kind in agent app; do
     src="$1/desktop/$kind"
@@ -101,14 +114,14 @@ install_desktop() {
   done
 }
 
-# 电脑端安装包 / 更新包按版本只留最近 DESK_KEEP 个（默认 3；一个版本有好几个平台的文件，按版本算不按文件数算）。
+# 电脑端安装包 / 更新包按版本只留最近 DESK_KEEP 个（默认 1；一个版本有好几个平台的文件，按版本算不按文件数算）。
 # latest.json 指着的文件一定留着。
 DESK_FILES='^((errand|awen)-agent-.*\.tgz|(Errand|Awen)-.*\.(zip|dmg|exe))$'
 desk_ver() { sed -n 's/^.*-\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-.*$/\1/p'; }
 prune_desktop() {
   dst=$1
   keep=$(sed -n 's/.*"file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dst/latest.json" 2>/dev/null)
-  keepv=$(ls -1t "$dst" | grep -E "$DESK_FILES" | desk_ver | awk '!seen[$0]++' | head -n "${DESK_KEEP:-3}")
+  keepv=$(ls -1t "$dst" | grep -E "$DESK_FILES" | desk_ver | awk '!seen[$0]++' | head -n "${DESK_KEEP:-1}")
   ls -1t "$dst" | grep -E "$DESK_FILES" | while read -r f; do
     printf '%s\n' "$keep" | grep -qxF "$f" && continue
     v=$(printf '%s\n' "$f" | desk_ver)
@@ -179,10 +192,32 @@ leftovers() {
   printf '%s' "${out# }"
 }
 
+# 以前留下的上传临时目录（errand-deploy.*）：上传到一半断了、或者 follow 时 ssh 断了没人删，/tmp 不重启不会自己清
+# 只删：不是这次的、目录和 log 都超过 TMP_MAX_AGE 分钟（默认 120）没动过的；部署锁被占时，还没写 rc 的（可能正在跑）一律不动
+prune_tmp() { # prune_tmp <这次的目录>
+  base=$(dirname "$1")
+  age=$(printf '%s' "${TMP_MAX_AGE:-120}" | tr -cd '0-9')
+  [ -n "$age" ] || age=120
+  busy=0
+  [ -n "${ROOT:-}" ] && lock_held && busy=1
+  n=0
+  for d in "$base"/errand-deploy.*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ "$d" = "$1" ] && continue
+    [ -n "$(find "$d" -maxdepth 0 -mmin +"$age" 2>/dev/null)" ] || continue
+    [ -f "$d/log" ] && [ -z "$(find "$d/log" -maxdepth 0 -mmin +"$age" 2>/dev/null)" ] && continue
+    [ "$busy" = 1 ] && [ -f "$d/log" ] && [ ! -f "$d/rc" ] && continue
+    rm -rf "$d" && n=$((n + 1))
+  done
+  [ "$n" = 0 ] || echo "清掉了 $n 个以前留下的部署临时目录（$base/errand-deploy.*）"
+}
+
 if [ "$MODE" = start ]; then
   # 脱离 ssh 在后台跑：ssh 断了（网络、合上电脑）部署照样做完或者回滚
   DIR=$2
+  ROOT=$(sed -n "s/^ROOT='\(.*\)'\$/\1/p" "$DIR/params.sh" 2>/dev/null)
   : >"$DIR/log"
+  prune_tmp "$DIR" >>"$DIR/log" 2>&1
   if command -v setsid >/dev/null 2>&1; then
     setsid nohup sh -c 'sh "$1/deploy-remote.sh" deploy "$1" >>"$1/log" 2>&1 </dev/null; echo $? >"$1/rc.tmp"; mv "$1/rc.tmp" "$1/rc"' sh "$DIR" >/dev/null 2>&1 </dev/null &
   else
@@ -231,6 +266,7 @@ if [ "$MODE" = status ]; then
     echo "APK_SRC=$(json_field "$ROOT/android/android.json" src)"
     echo "APK_COMMIT=$(json_field "$ROOT/android/android.json" commit)"
   fi
+  [ -f "$ROOT/ios/ios.json" ] && echo "IOS_SHA=$(file_sha "$ROOT/ios/ios.json")"
   if [ -f "$ROOT/desktop/agent/latest.json" ]; then
     echo "DESK_AGENT_VER=$(json_field "$ROOT/desktop/agent/latest.json" version)"
     echo "DESK_AGENT_SRC=$(json_field "$ROOT/desktop/agent/latest.json" src)"
@@ -366,7 +402,7 @@ rollback() {
   exit 6
 }
 
-# ---------- 停服务、备份数据（停了才是一致的快照；各留最近 BACKUP_KEEP 份，默认 3；图片 / 附件副本不打包，见 DATA_SKIP）----------
+# ---------- 停服务、备份数据（停了才是一致的快照；各留最近 BACKUP_KEEP 份，默认 2（回滚只用这次刚打的）；图片 / 附件副本不打包，见 DATA_SKIP）----------
 DATA_BAK=''
 echo "== 停 ${SERVICE}，备份数据"
 $SYSTEMCTL stop "$SERVICE" || { echo '停服务失败'; exit 1; }
@@ -381,8 +417,8 @@ if [ -d "$ROOT/relay/data" ]; then
     exit 1
   fi
 fi
-KEEP_N=${BACKUP_KEEP:-3}
-case "$KEEP_N" in '' | *[!0-9]* | 0) KEEP_N=3 ;; esac
+KEEP_N=${BACKUP_KEEP:-2}
+case "$KEEP_N" in '' | *[!0-9]* | 0) KEEP_N=2 ;; esac
 # code-<时间>、data-<时间>、data-failed-<时间> 各算各的（data-* 不能把 data-failed-* 算进去）
 for kind in code-2 data-2 data-failed-; do
   ls -1t "$BACKUP_DIR"/$kind*.tgz 2>/dev/null | tail -n +$((KEEP_N + 1)) | while read -r f; do rm -f "$f" && echo "删掉旧备份：$(basename "$f")"; done
@@ -434,6 +470,9 @@ if [ -d "$DIR/desktop" ]; then
 fi
 # 这次没发新更新包也按版本清一次旧的电脑端文件
 for kind in agent app; do [ -f "$ROOT/desktop/$kind/latest.json" ] && prune_desktop "$ROOT/desktop/$kind"; done
+if [ -f "$DIR/ios/ios.json" ]; then
+  install_ios "$DIR" || echo '警告：iPhone App 配置（ios.json）没放上去（服务器部署已经成功），下次部署会再带'
+fi
 if [ -f "$DIR/android/android.json" ]; then
   install_apk "$DIR" || { echo '警告：安卓安装包没放上去（服务器部署已经成功）'; exit 11; }
 fi

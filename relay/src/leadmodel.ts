@@ -1,27 +1,24 @@
-// 事项负责 AI 用哪个模型、在哪台电脑跑（纯逻辑，server.ts 接线）：
-// - 每个事项可以单独选模型（TaskInfo.leadModel，原始型号编号），不选跟设置里的“负责 AI 默认模型”；随时能换，下一轮生效。
-//   负责 AI 每一轮都是新会话、上下文由 relay 现拼（事项聊天、现状、工作笔记、项目规则），所以换模型 / 换引擎后记录照常延续。
-// - Claude 型号照旧用 Claude Code 跑；OpenAI 型号用 Codex 跑（电脑端要有 lead_codex 功能、接入了 ChatGPT / OpenAI、网络能连上 OpenAI）。
-// - 选了 Codex 但没有能连上的电脑：按设置 leadFallback——claude（默认）这一轮自动用 Claude 顶上、连上后换回；ask 停下来问你。
+// 事项执行会话的默认模型（设置里的 models.lead / leadEffort，沿用“负责 AI”时期的字段名）和型号编号的小工具（纯逻辑，server.ts 接线）：
+// - Claude 型号用 Claude Code 跑；OpenAI 型号用 Codex 跑。
+// - 秘书 create_task 的 model 参数怎么换成原始型号编号（resolveLeadModel）；别名换成最新的原始编号（rawModelId）。
 import type { EffortLevel } from '../../shared/effort';
 import { providerOf } from '../../shared/routing';
 
-/** 电脑端能用 Codex 跑负责 AI（agent/src/leadcodex.ts） */
-export const LEAD_CODEX_FEATURE = 'lead_codex';
-/** Codex 跑负责 AI 时报了网络错（ECONNRESET 之类）：这台电脑多久内不再用 Codex 跑负责 AI */
+/** Codex 报了网络错 / 额度不足（ECONNRESET 之类）：这台电脑多久内不再用 Codex */
 export const CODEX_HOLD_MS = 10 * 60_000;
-
-export type LeadFallback = 'claude' | 'ask';
 
 export interface LeadModelSettings {
   models?: { lead?: string };
   leadEffort?: EffortLevel;
-  leadFallback?: LeadFallback;
 }
 
 export const isCodex = (model: string | undefined) => !!model && providerOf(model) === 'openai';
+/** Gemini 型号：用电脑上的 Antigravity CLI 跑（agent/src/geminirun.ts） */
+export const isGemini = (model: string | undefined) => !!model && providerOf(model) === 'google';
+/** 不是 Claude 跑的（Codex / Gemini）：Claude 账号、额度那一套都不适用 */
+export const otherEngine = (model: string | undefined) => isCodex(model) || isGemini(model);
 
-/** 这个事项的负责 AI 想用的模型 / 思考强度：事项自己选的 → 设置里的默认 → def */
+/** 事项执行会话想用的模型 / 思考强度：事项自己选的 → 设置里的默认 → def */
 export function leadWant(task: { leadModel?: string; leadEffort?: EffortLevel } | undefined, s: LeadModelSettings | undefined, def: string): { model: string; effort?: EffortLevel } {
   const model = task?.leadModel || s?.models?.lead || def;
   const effort = task?.leadModel ? task.leadEffort : (task?.leadEffort ?? s?.leadEffort);
@@ -31,51 +28,7 @@ export function leadWant(task: { leadModel?: string; leadEffort?: EffortLevel } 
 /** Codex 不通时顶上的 Claude 型号：设置里的默认是 Claude 就用它，否则用 def */
 export function claudeFallback(s: LeadModelSettings | undefined, def: string): string {
   const m = s?.models?.lead;
-  return m && !isCodex(m) ? m : def;
-}
-
-/** 一台候选电脑：why 有值 = 这台不能用 Codex 跑负责 AI 的原因 */
-export interface CodexCand {
-  key: string;
-  name: string;
-  why?: string;
-}
-
-export type LeadPick =
-  | { kind: 'run'; model: string; codex: boolean; machineKey?: string; fallback?: { want: string; reason: string } }
-  | { kind: 'ask'; want: string; fallback: string; reason: string }
-  | { kind: 'wait'; want: string; reason: string };
-
-/** “MacBook Pro：连不上 OpenAI（ECONNRESET）；台式机：离线” */
-export function codexWhy(cands: CodexCand[]): string {
-  const bad = cands.filter((c) => c.why);
-  return bad.length ? bad.map((c) => `${c.name}：${c.why}`).join('；') : '没有在线的电脑';
-}
-
-/**
- * 这一轮怎么跑。cands：账号下能跑负责 AI 的电脑（按优先顺序，why 为空的能用 Codex）。
- * once：你点了“这一轮先用 Claude”；waiting：你点了“等连上”（ask 模式下不再重复问，只等）。
- */
-export function pickLead(o: { want: string; fallback: string; mode?: LeadFallback; once?: boolean; waiting?: boolean; cands: CodexCand[] }): LeadPick {
-  if (!isCodex(o.want)) return { kind: 'run', model: o.want, codex: false };
-  if (o.once) return { kind: 'run', model: o.fallback, codex: false, fallback: { want: o.want, reason: '你选了这一轮先用 Claude' } };
-  const ok = o.cands.find((c) => !c.why);
-  if (ok) return { kind: 'run', model: o.want, codex: true, machineKey: ok.key };
-  const reason = codexWhy(o.cands);
-  if ((o.mode ?? 'claude') === 'claude') return { kind: 'run', model: o.fallback, codex: false, fallback: { want: o.want, reason } };
-  if (o.waiting) return { kind: 'wait', want: o.want, reason };
-  return { kind: 'ask', want: o.want, fallback: o.fallback, reason };
-}
-
-export const fallbackNotice = (want: string, model: string, reason: string) =>
-  `负责 AI 选的 ${want} 要用 OpenAI（Codex），现在没有能连上的电脑（${reason}）：先用 ${model} 顶上，连上后自动换回 ${want}`;
-export const askNotice = (want: string, fallback: string, reason: string) =>
-  `负责 AI 停下来了：选的 ${want} 要用 OpenAI（Codex），现在没有能连上的电脑（${reason}）。要改用 ${fallback}、这一轮先用它，还是等连上再跑？`;
-export const backNotice = (want: string, machine: string) => `OpenAI 连上了：负责 AI 换回 ${want}（在 ${machine} 上跑）`;
-export function switchNotice(from: string, to: string, effort?: string): string {
-  const cross = isCodex(from) !== isCodex(to);
-  const eng = cross ? `（换了引擎：${isCodex(from) ? 'Codex → Claude' : 'Claude → Codex'}）` : '';
-  return `负责 AI 从 ${from} 换成 ${to}${effort ? `（思考强度：${effort}）` : ''}${eng}，下一轮生效。事项聊天、现状、工作笔记、项目规则照常带给它`;
+  return m && !isCodex(m) && !isGemini(m) ? m : def;
 }
 
 /** Codex 报的错是不是网络连不上（不是额度、登录、型号不支持） */

@@ -90,7 +90,8 @@ function isKept(line, i) {
   if (/^Errand\.(app|exe|git)\b/.test(line.slice(i))) return true;
   if (/[/\\]$/.test(line.slice(0, i))) return true; // 路径里的目录名：Programs\Errand、Application Support/Errand、yetmilk/awen
   if (/Awen-|\(Errand\|Awen\)/.test(line)) return true; // 新旧发布文件名都认的兼容行
-  if (/^Errand Agent\b/.test(line.slice(i))) return true; // 以前 git 方式装的开机启动快捷方式名，要认得出来才能迁移
+  if (/^Errand Agent\b/.test(line.slice(i))) return true;
+  if (/旧名保留/.test(line)) return true; // 明确标了要认老名字的兼容行（比如老用户的项目名还叫 Errand） // 以前 git 方式装的开机启动快捷方式名，要认得出来才能迁移
   // 产品名 = 系统里的目录名 / 可执行文件名 / Electron 的 app 名（决定数据目录）：productName 改之前都不能动
   return /productName|setName|shortcutName|Application Support|'MacOS'|homedir\(\), 'Errand'|pgrep|Get-Process|Stop-Process|-name |taskkill|IMAGENAME/.test(line);
 }

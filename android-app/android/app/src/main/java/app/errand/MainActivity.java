@@ -1,6 +1,11 @@
 package app.errand;
 
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.PowerManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -19,7 +24,8 @@ import org.json.JSONObject;
  * - 返回键：网页能后退就后退，退到第一页再按就回到桌面；
  * - 选文件时多给“拍照 / 录像”入口（ErrandWebChromeClient）；
  * - 长按图片“保存图片”、网页里的下载，存进相册 / 下载目录（MediaSaver）；
- * - 系统分享（分享 → Errand）收到的文字和文件，通过 window 事件 errand-share 交给网页（见 README）。
+ * - 系统分享（分享 → Errand）收到的文字和文件，通过 window 事件 errand-share 交给网页（见 README）；
+ * - 切到后台 / 锁屏 / 回到前台，通过 window 事件 errand-app-state 告诉网页（relay/public/taskhere.js 报给 Awen）。
  */
 public class MainActivity extends BridgeActivity {
 
@@ -35,6 +41,22 @@ public class MainActivity extends BridgeActivity {
     private String pendingShare = null;
     /** window.ErrandAndroid（推送注册等） */
     private ErrandBridge errandBridge;
+    /** 最近一次告诉网页的 App 状态：foreground / background / locked */
+    private String appState = "foreground";
+    private boolean resumed = false;
+    /** 锁屏（屏幕关了）/ 解锁 */
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String a = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(a)) {
+                sendAppState("locked");
+            } else if (Intent.ACTION_USER_PRESENT.equals(a) && !resumed) {
+                sendAppState("background"); // 解锁了但 App 不在前台
+            }
+        }
+    };
+    private boolean screenReceiverOn = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +76,20 @@ public class MainActivity extends BridgeActivity {
         errandBridge.attach(webView, bridge.getServerUrl());
         errandBridge.saver.attach(webView, bridge.getServerUrl()); // 长按图片“保存图片”、网页里的下载
         PushService.ensureChannels(this);
+        PushStore pushStore = new PushStore(this);
+        if (!restoring && pushStore.token() != null && !pushStore.authFailed() && !pushStore.checklistShown()) {
+            // 升级到通知分两档的版本后打开一次“消息提醒设置”：新的“等你处理”类别在小米上要自己打开横幅和锁屏
+            pushStore.setChecklistShown();
+            webView.postDelayed(() -> PushGuideActivity.open(this), 1500);
+        }
+        try {
+            IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_USER_PRESENT);
+            ContextCompat.registerReceiver(this, screenReceiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
+            screenReceiverOn = true;
+        } catch (Exception e) {
+            Log.w(TAG, "注册锁屏广播失败", e);
+        }
 
         bridge.addWebViewListener(
             new WebViewListener() {
@@ -67,6 +103,7 @@ public class MainActivity extends BridgeActivity {
                     pageReady = !isErrorPage(view.getUrl());
                     errandBridge.onPageLoaded(view);
                     deliverPendingShare();
+                    sendAppState(appState);
                 }
             }
         );
@@ -155,6 +192,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        resumed = true;
+        sendAppState("foreground");
         if (errandBridge != null) {
             errandBridge.ensureServiceRunning();
             errandBridge.updater.onResume(); // 从“安装未知应用”设置回来：允许了就接着安装
@@ -226,7 +265,54 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        resumed = false;
+        sendAppState(screenLocked() ? "locked" : "background"); // 网页随后可能停跑：先告诉它
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        if (screenLocked()) {
+            sendAppState("locked");
+        }
+        super.onStop();
+    }
+
+    /** 屏幕关了或者在锁屏界面 */
+    private boolean screenLocked() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            return (pm != null && !pm.isInteractive()) || (km != null && km.isKeyguardLocked());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 告诉网页 App 现在的状态（window.__errandAppState + errand-app-state 事件）；只说状态，不带别的 */
+    private void sendAppState(String state) {
+        appState = state;
+        if (bridge == null || bridge.getWebView() == null || !pageReady) {
+            return;
+        }
+        String q = JSONObject.quote(state);
+        bridge
+            .getWebView()
+            .evaluateJavascript(
+                "(function(s){window.__errandAppState=s;try{window.dispatchEvent(new CustomEvent('errand-app-state',{detail:{state:s}}))}catch(e){}})(" + q + ")",
+                null
+            );
+    }
+
+    @Override
     public void onDestroy() {
+        if (screenReceiverOn) {
+            try {
+                unregisterReceiver(screenReceiver);
+            } catch (Exception ignored) {}
+            screenReceiverOn = false;
+        }
         io.shutdown();
         if (errandBridge != null) errandBridge.saver.shutdown();
         super.onDestroy();

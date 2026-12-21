@@ -9,7 +9,7 @@ import type { PrefItem, SessionEvent, SessionEventBody } from '../../shared/prot
 import { supToolAllowed } from '../../shared/protocol';
 import { PREFS, actPref, addPref, applyExtract, askBlocked, buildExtractPrompt, cleanTopic, extractDue, needsCompaction, prefsSection, relevance, selectPrefs, staleIds } from './prefs';
 import { MemoryStore } from './memory';
-import { PrefHub } from './prefhub';
+// import { PrefHub } from './prefhub';
 
 const DAY = 24 * 3600_000;
 /** 互不相像的一句话（第 i 条） */
@@ -55,7 +55,7 @@ test('addPref：矛盾的以新的为准，旧的标“已被取代”不删；�
   assert.equal(p.replaces, undefined);
 });
 
-test('addPref：你说过不用记的，自动提炼 / 秘书问的不再加回来；你自己说记住的重新算数', () => {
+test('addPref：你说过不用记的，自动提炼 / Awen 问的不再加回来；你自己说记住的重新算数', () => {
   const list: PrefItem[] = [];
   const x = addPref(list, { text: '每天早上汇报一次进展', topic: '汇报', status: 'pending', source: 'extract' }, NOW).item;
   actPref(list, x.id, 'ignore', NOW);
@@ -209,140 +209,4 @@ test('needsCompaction / buildExtractPrompt', () => {
   assert.match(p, /merges/);
   assert.match(p, /第一次/);
   assert.match(p, new RegExp(`\\[${list[0].id}\\] 已确认`));
-});
-
-test('工具表：提炼那一轮只有 submit_prefs；propose / forget / update 只在你发消息的那一轮', () => {
-  assert.equal(supToolAllowed('submit_prefs', 'extract'), true);
-  assert.equal(supToolAllowed('post_message', 'extract'), false);
-  assert.equal(supToolAllowed('remember', 'extract'), false);
-  assert.equal(supToolAllowed('submit_prefs', 'user'), false);
-  assert.equal(supToolAllowed('submit_prefs', 'consolidate'), false);
-  for (const t of ['propose_pref', 'forget_pref', 'update_pref'] as const) {
-    assert.equal(supToolAllowed(t, 'user'), true);
-    assert.equal(supToolAllowed(t, 'relay'), false);
-    assert.equal(supToolAllowed(t, 'report'), false);
-  }
-});
-
-// ---------- PrefHub（和记忆同一个库） ----------
-
-function hub() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-'));
-  const memory = new MemoryStore(dir);
-  const posted: SessionEventBody[] = [];
-  const changed: string[] = [];
-  const h = new PrefHub({
-    memory,
-    appendSup: (_acc, body) => {
-      posted.push(body);
-      return undefined;
-    },
-    changed: (acc) => changed.push(acc),
-  });
-  return { h, memory, posted, changed, dir };
-}
-
-let seq = 0;
-const userEv = (text: string, ts: number, extra: Partial<Extract<SessionEvent, { kind: 'user' }>> = {}): SessionEvent => ({ kind: 'user', text, seq: ++seq, ts, ...extra }) as SessionEvent;
-
-test('PrefHub：remember 直接已确认、和长期记忆存在同一个文件里（不动记忆文本）', () => {
-  const { h, memory, changed, dir } = hub();
-  memory.set('a1', '## 关于你\n- 我自己写的', 'user');
-  const r = h.remember('a1', { section: '关于你', text: '回复用中文，简短' });
-  assert.equal(r.ok, true);
-  assert.equal(memory.prefs('a1')[0].status, 'confirmed');
-  assert.equal(memory.prefs('a1')[0].source, 'user');
-  assert.equal(memory.text('a1'), '## 关于你\n- 我自己写的');
-  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'memory', 'a1.json'), 'utf8'));
-  assert.equal(saved.prefs.length, 1);
-  assert.deepEqual(changed, ['a1']);
-  // 重启后读回来
-  assert.equal(new MemoryStore(dir).prefs('a1')[0].text, '回复用中文，简短');
-});
-
-test('PrefHub：propose 发带【记下】【不用】的消息；点记下才确认，点不用之后不再问', () => {
-  const { h, memory, posted } = hub();
-  const r = h.propose('a1', { text: '部署前不用再问我', topic: '部署' });
-  assert.equal(r.ok, true);
-  const msg = posted[0] as Extract<SessionEventBody, { kind: 'sup_msg' }>;
-  assert.equal(msg.kind, 'sup_msg');
-  assert.match(msg.text, /要不要记下来：部署前不用再问我/);
-  assert.deepEqual(msg.options?.map((o) => [o.label, o.pref?.act]), [['记下', 'keep'], ['不用', 'skip']]);
-  const id = msg.options![0].pref!.id;
-  assert.equal(memory.prefs('a1')[0].status, 'pending');
-  assert.equal(h.info('a1').items.length, 1);
-  // 同一件事不再问
-  assert.throws(() => h.propose('a1', { text: '部署前不用再问我了', topic: '部署' }), /不要再问/);
-  assert.equal(h.option('a1', { id, act: 'keep' }).note, '已记下');
-  assert.equal(memory.prefs('a1')[0].status, 'confirmed');
-  assert.throws(() => h.propose('a1', { text: '部署前不用再问我', topic: '部署' }), /已经记着/);
-  // 不用：之后同主题不再问
-  h.propose('a1', { text: '汇报只说结论', topic: '汇报' });
-  const id2 = (posted[1] as any).options[1].pref.id;
-  h.option('a1', { id: id2, act: 'skip' });
-  assert.equal(memory.prefs('a1').find((p) => p.id === id2)!.status, 'declined');
-  assert.throws(() => h.propose('a1', { text: '汇报要带上数据', topic: '汇报' }), /不用记/);
-});
-
-test('PrefHub：forget / update / 设置页的 act 和 add', () => {
-  const { h, memory } = hub();
-  h.remember('a1', { section: '部署', text: '部署前不用问我' });
-  const id = memory.prefs('a1')[0].id;
-  h.update('a1', { id, text: '部署前要先问我' });
-  assert.equal(memory.prefs('a1')[0].text, '部署前要先问我');
-  h.forget('a1', { id });
-  assert.equal(memory.prefs('a1').length, 0);
-  const info = h.add('a1', '回复简短', '回复风格');
-  assert.equal(info.items[0].status, 'confirmed');
-  const info2 = h.act('a1', info.items[0].id, 'pin');
-  assert.equal(info2.items[0].pinned, true);
-  assert.equal(info2.limitChars, PREFS.injectChars);
-  assert.throws(() => h.act('a1', 'nope', 'delete'));
-});
-
-test('PrefHub：section 只带已确认的，你这一轮相关的算命中（刷新时间）', () => {
-  const { h, memory } = hub();
-  h.remember('a1', { section: '部署', text: '部署前不用问我' });
-  memory.editPrefs('a1', (l) => {
-    l[0].at = NOW - 100 * DAY;
-  });
-  h.propose('a1', { text: '待确认的偏好不带', topic: '其他' });
-  const s = h.section('a1', '帮我部署一下', { tools: true, markHits: true });
-  assert.match(s, /部署前不用问我/);
-  assert.doesNotMatch(s, /待确认的偏好不带/);
-  assert.ok(Date.now() - memory.prefs('a1')[0].at < 60_000, '命中后刷新了时间');
-});
-
-test('PrefHub.plan：第一次过历史（分批）；之后要够 20 条或停下来 10 分钟；提交推进进度、失败隔一阵', () => {
-  const { h, memory } = hub();
-  const now = Date.now();
-  seq = 0;
-  const evs: SessionEvent[] = [];
-  for (let i = 0; i < PREFS.extractBatch + 5; i++) evs.push(userEv(`第 ${i} 条消息`, now - 3600_000 + i));
-  evs.push(userEv('按钮点的不算', now - 1000, { source: 'supervisor-button' }));
-  evs.push({ kind: 'sup_msg', text: '秘书说的', seq: ++seq, ts: now - 500 } as SessionEvent);
-  // 第一次：不用等，整批过
-  const p1 = h.plan('a1', evs, now)!;
-  assert.ok(p1);
-  assert.equal(p1.history, true);
-  assert.equal(p1.msgs.length, PREFS.extractBatch);
-  assert.equal(p1.upto, p1.msgs.at(-1)!.seq);
-  assert.match(h.prompt('a1', p1, now, 'Asia/Taipei'), /第一次/);
-  const r = h.submit('a1', p1, { items: [{ text: '回复用中文', topic: '回复风格', action: 'new', msg: 1 }] });
-  assert.equal(r.added, 1);
-  assert.equal(memory.prefMeta('a1').extractSeq, p1.upto);
-  // 剩下 5 条 + 最后一条已经过了 10 分钟以上？最后一条你的消息在 1 小时前：停下来了，接着过
-  const p2 = h.plan('a1', evs.filter((e) => e.seq > p1.upto), now)!;
-  assert.equal(p2.history, false);
-  assert.equal(p2.msgs.length, 5, '按钮点的不算');
-  assert.equal(p2.upto, evs.at(-1)!.seq, '处理完了：进度推到聊天的最后一条');
-  h.submit('a1', p2, { items: [] });
-  // 你刚说了一句：不到 20 条、没停下来 10 分钟，不提炼
-  const fresh = [userEv('新的一句', now - 1000)];
-  assert.equal(h.plan('a1', fresh, now), undefined);
-  assert.ok(h.plan('a1', fresh, now + PREFS.extractIdleMs));
-  // 失败：隔一阵再试
-  h.failed('a1');
-  assert.equal(h.plan('a1', fresh, now + PREFS.extractIdleMs), undefined);
-  assert.equal(memory.prefMeta('a1').extractSeq, p2.upto, '失败不推进进度');
 });

@@ -2,7 +2,9 @@ package app.errand;
 
 import android.Manifest;
 import android.content.ContentResolver;
+import android.content.ClipData;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -24,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -390,6 +393,89 @@ final class MediaSaver {
             if (total > MAX_BYTES) throw new IOException("文件太大");
             out.write(buf, 0, n);
         }
+    }
+
+    // ---------------- 分享（网页调用 window.ErrandAndroid.share） ----------------
+
+    /** 分享时带的文件上限：超了只分享文字（链接） */
+    private static final long SHARE_MAX_BYTES = 200L * 1024 * 1024;
+
+    /**
+     * 调起系统分享面板。url（http/https）给了就先下载到缓存目录（cache/share-out，每次清掉上一次的），带文件分享，text 一起带上；
+     * 没给 url 就只分享 text。完成（分享面板弹出）后在主线程回调 {mode: file|text}。
+     */
+    void share(String url, String name, String text, String title, Callback cb) {
+        String t = text == null ? "" : text;
+        if (url == null || url.isEmpty()) {
+            activity.runOnUiThread(() -> cb.done(openShare(null, null, t, title, "text"), null));
+            return;
+        }
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            activity.runOnUiThread(() -> cb.done(null, "不支持的地址"));
+            return;
+        }
+        io.execute(() -> {
+            try {
+                File dir = new File(activity.getCacheDir(), "share-out");
+                File[] old = dir.listFiles();
+                if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("建不了缓存目录");
+                HttpURLConnection c = open(url);
+                File out;
+                String mime;
+                try {
+                    int code = c.getResponseCode();
+                    if (code != 200) throw new IOException(code == 403 ? "链接已过期，请刷新页面再试" : code == 202 ? "视频还在处理，稍后再试" : "下载失败（HTTP " + code + "）");
+                    if (c.getContentLengthLong() > SHARE_MAX_BYTES) throw new IOException("文件太大");
+                    mime = c.getContentType();
+                    mime = mime == null ? "" : mime.split(";")[0].trim().toLowerCase(Locale.ROOT);
+                    if (mime.isEmpty()) mime = "application/octet-stream";
+                    out = new File(dir, fixName(name, mime));
+                    try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(out)) {
+                        byte[] buf = new byte[64 * 1024];
+                        long total = 0;
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            total += n;
+                            if (total > SHARE_MAX_BYTES) throw new IOException("文件太大");
+                            o.write(buf, 0, n);
+                        }
+                    }
+                } finally {
+                    c.disconnect();
+                }
+                Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", out);
+                String m = mime;
+                activity.runOnUiThread(() -> cb.done(openShare(uri, m, t, title, "file"), null));
+            } catch (Throwable e) {
+                Log.w(TAG, "分享失败", e);
+                String err = e.getMessage() != null ? e.getMessage() : e.toString();
+                activity.runOnUiThread(() -> cb.done(null, err));
+            }
+        });
+    }
+
+    private JSONObject openShare(Uri file, String mime, String text, String title, String mode) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        if (file != null) {
+            send.setType(mime);
+            send.putExtra(Intent.EXTRA_STREAM, file);
+            send.setClipData(ClipData.newRawUri("", file));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            send.setType("text/plain");
+        }
+        if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+        if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+        Intent chooser = Intent.createChooser(send, title == null || title.isEmpty() ? "分享" : title);
+        if (file != null) chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        activity.startActivity(chooser);
+        JSONObject r = new JSONObject();
+        try {
+            r.put("mode", mode);
+        } catch (Exception ignored) {}
+        return r;
     }
 
     void shutdown() {

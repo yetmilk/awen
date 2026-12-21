@@ -1,10 +1,10 @@
 // 事项：一件跨多个会话、可能持续几天的事。每个账号一个文件 DATA_DIR/tasks/<账号 id>.json（0600）。
-// 没关闭的事项都由它的负责 AI 处理（leadId）；旧的计划、步骤、批准已经去掉，旧计划整理成只读的 legacy。
+// 新事项直接绑定执行会话（direct），旧事项仍由负责 AI 处理（leadId）；旧的计划、步骤、批准已经去掉，旧计划整理成只读的 legacy。
 // 一个会话最多属于一个事项：归到新事项时自动从原来的事项里移出。
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { TaskInfo, TaskLegacy, TaskStall, TaskStatus } from '../../shared/protocol';
+import type { TaskInfo, TaskLegacy, TaskStatus } from '../../shared/protocol';
 
 export const TASK_STATUSES: TaskStatus[] = ['planned', 'in_progress', 'closed'];
 
@@ -37,6 +37,24 @@ export function legacyOf(raw: Record<string, any>): TaskLegacy | undefined {
     ...(text('blocker') ? { blocker: text('blocker') } : {}),
   };
   return steps.length || l.progress || l.nextStep || l.blocker ? l : undefined;
+}
+
+/** 曾用名最多留几个 */
+export const PREV_TITLES_MAX = 10;
+
+/**
+ * 改标题后的曾用名：把改之前的旧标题放到最前面；去重（不分大小写、忽略首尾空白），去掉和新标题一样的，最多 PREV_TITLES_MAX 个。
+ * 标题没变就原样返回（整理过的）；整理完是空的返回 undefined
+ */
+export function nextPrevTitles(prev: unknown, oldTitle: string, newTitle: string): string[] | undefined {
+  const key = (x: string) => x.trim().toLowerCase();
+  const list = [...(oldTitle !== newTitle ? [oldTitle] : []), ...(Array.isArray(prev) ? prev : [])]
+    .filter((x): x is string => typeof x === 'string')
+    .map((x) => oneLine(x, 80))
+    .filter(Boolean);
+  const seen = new Set([key(newTitle)]);
+  const out = list.filter((x) => !seen.has(key(x)) && !!seen.add(key(x))).slice(0, PREV_TITLES_MAX);
+  return out.length ? out : undefined;
 }
 
 /** 每个账号最多多少个事项（关闭的也算） */
@@ -151,6 +169,19 @@ export class TaskStore {
       } catch {
         l = [];
       }
+      // 老版本在用户选型或秘书按明确要求开事项时写 leadModel，后加的 fixedModel 可能缺失。
+      // 运行记录在 sup_round / takeoverModel 中，不据此固定。明确恢复跟随的旧记录优先。
+      for (const t of l) {
+        // 曾用名：旧数据没有；手改过文件的整理一下（去重、不含当前标题、限个数）
+        if (t.prevTitles !== undefined) {
+          const p = nextPrevTitles(t.prevTitles, t.title, t.title);
+          if (p) t.prevTitles = p;
+          else delete t.prevTitles;
+        }
+        if (t.fixedModel === false) delete t.leadModel;
+        if (t.leadModel) t.fixedModel = true;
+        else delete t.fixedModel;
+      }
       this.cache.set(acc, l);
       if (this.fillNos(acc, l)) this.save(acc);
     }
@@ -188,7 +219,7 @@ export class TaskStore {
     return this.list(acc).find((t) => t.sessionIds.includes(sessionId));
   }
 
-  create(acc: string, input: { title: unknown; goal?: unknown; status?: unknown }, by: 'user' | 'supervisor', opts?: { fromChat?: boolean }): TaskInfo {
+  create(acc: string, input: { title: unknown; goal?: unknown; status?: unknown }, by: 'user' | 'supervisor', opts?: { fromChat?: boolean; direct?: { sessionId: string; machineId: string; project: string; projectKey?: string } }): TaskInfo {
     const title = oneLine(input.title, 80);
     if (!title) throw new Error('事项要有标题');
     const list = this.list(acc);
@@ -196,9 +227,19 @@ export class TaskStore {
     const status = TASK_STATUSES.includes(input.status as TaskStatus) && input.status !== 'closed' ? (input.status as TaskStatus) : 'in_progress';
     const now = Date.now();
     const goal = multiLine(input.goal, 1000);
-    const t: TaskInfo = { id: crypto.randomUUID(), no: this.nextNo(acc, list), title, ...(goal ? { goal } : {}), status, sessionIds: [], createdAt: now, updatedAt: now, createdBy: by, ...(opts?.fromChat ? { fromChat: true } : {}) };
+    const direct = opts?.direct;
+    if (direct && this.ofSession(acc, direct.sessionId)?.direct) throw new Error('不能移走事项的唯一会话');
+    const t: TaskInfo = {
+      id: crypto.randomUUID(), no: this.nextNo(acc, list), title, ...(goal ? { goal } : {}),
+      status, sessionIds: [], createdAt: now, updatedAt: now, createdBy: by,
+      ...(direct ? { direct: true, machineId: direct.machineId, project: direct.project } : {}),
+      ...(direct?.projectKey ? { projectKey: direct.projectKey } : {}),
+      ...(opts?.fromChat ? { fromChat: true } : {}),
+    };
     list.unshift(t);
-    this.save(acc);
+    // link 一次写入归属和事项，避免重启时出现没有会话的单会话事项。
+    if (direct) this.link(acc, direct.sessionId, t.id);
+    else this.save(acc);
     return t;
   }
 
@@ -208,6 +249,12 @@ export class TaskStore {
     if (patch.title !== undefined) {
       const title = oneLine(patch.title, 80);
       if (!title) throw new Error('事项要有标题');
+      // 标题真变了：旧标题留作曾用名（用户按记得的旧名还能搜到）
+      if (title !== t.title) {
+        const p = nextPrevTitles(t.prevTitles, t.title, title);
+        if (p) t.prevTitles = p;
+        else delete t.prevTitles;
+      }
       t.title = title;
     }
     if (patch.goal !== undefined) t.goal = multiLine(patch.goal, 1000) || undefined;
@@ -217,37 +264,53 @@ export class TaskStore {
   }
 
   /** by：谁关的 / 重新打开的（摩擦记录用：done 你一键关闭“做完了”的、user 你直接关的、lead 负责 AI、secretary 秘书） */
-  setStatus(acc: string, id: unknown, status: unknown, by?: TaskCloser): TaskInfo {
+  /** byUser：是不是你自己关的（一键关闭“做完了”记的是 done，要另外说是你点的） */
+  setStatus(acc: string, id: unknown, status: unknown, by?: TaskCloser, byUser = by === 'user'): TaskInfo {
     const t = this.must(acc, id);
     if (!TASK_STATUSES.includes(status as TaskStatus)) throw new Error('状态只能是 planned / in_progress / closed');
+    // 旧流程（负责 AI）已经去掉：旧事项只能看，不能重开（2026-12-18）
+    if (status !== 'closed' && t.status === 'closed' && t.leadId && !t.direct) throw new Error('这是旧版事项，不能重新打开了；要接着做就开一个新事项');
     // 已经关了再关一次（别的设备先关了）：不动，也不再通知一遍
     if (status === 'closed' && t.status === 'closed') return t;
     const done = t.done;
     t.status = status as TaskStatus;
-    delete t.done; // 关闭 / 重新打开：“待关闭”的标记都不要了
+    if (t.status === 'closed') {
+      delete t.switchMode;
+      delete t.switchWait;
+      delete t.takeoverModel;
+      delete t.switchOnce;
+    }
+    delete t.closeRequest;
+    delete t.done; // 旧版“待关闭”留下的标记（12-21 起不再有）：关闭 / 重新打开都清掉
     if (t.status !== 'closed') delete t.watch; // 重新打开：观察期也不要了（关闭时留着，记录观察的结论）
     t.closedAt = t.status === 'closed' ? Date.now() : undefined;
+    if (t.status === 'closed') t.closedBy = byUser ? 'user' : 'ai';
+    else delete t.closedBy;
     t.updatedAt = Date.now();
     this.save(acc);
     if (t.status === 'closed') this.onClosed?.(acc, t, { by, done });
     return t;
   }
 
-  /** 事项关闭了（不管是谁关的）：server 用它通知在等这个事项帮忙的事项、记摩擦、存教训。info.done 是关闭前的“做完了”标记 */
+  /** 事项关闭了（不管是谁关的）：server 用它停掉执行会话。info.done 是关闭前的“做完了”标记 */
   onClosed?: (acc: string, t: TaskInfo, info: { by?: TaskCloser; done?: TaskInfo['done'] }) => void;
 
-  /** 负责 AI 写的教训存进规则了（不改 updatedAt） */
-  markLessonsSaved(acc: string, id: string, at = Date.now()) {
-    const t = this.get(acc, id);
-    if (!t?.lessons?.length) return;
-    for (const l of t.lessons) l.savedAt ??= at;
+  /** 旧流程（负责 AI）的事项转成新流程：绑到一个执行会话上，由 Awen 照看；其他会话不再归它 */
+  toDirect(acc: string, id: string, sessionId: string): TaskInfo {
+    const t = this.must(acc, id);
+    t.direct = true;
+    t.sessionIds = [sessionId];
+    for (const k of ['leadId', 'leadWait', 'helpWait', 'helpFor', 'helpDepth', 'awaiting', 'confirm', 'leadHold', 'leadNotes', 'leadRun', 'blockedOn', 'watch'] as const) delete (t as unknown as Record<string, unknown>)[k];
+    if (t.workLog?.pendingWrite) t.workLog = { ...t.workLog, pendingWrite: undefined };
+    t.updatedAt = Date.now();
     this.save(acc);
+    return t;
   }
 
-  // ---------- 事项负责 AI ----------
+  // ---------- 事项的字段 ----------
 
-  /** 改负责 AI 的字段（leadId、现状、工作笔记、在等你回答、要你确认、自动推进暂停、先放着、做完了待关闭、观察中）。undefined 的字段清掉 */
-  lead(acc: string, id: unknown, patch: Partial<Pick<TaskInfo, 'leadId' | 'statusText' | 'leadNotes' | 'awaiting' | 'confirm' | 'leadHold' | 'helpWait' | 'helpFor' | 'helpDepth' | 'parked' | 'done' | 'lessons' | 'watch' | 'closedResult' | 'reopened' | 'outcome' | 'fromChat' | 'leadModel' | 'leadEffort' | 'engineWait'>>): TaskInfo {
+  /** 改事项的字段（现状、在等你回答、要你确认、暂停、先放着、做完了待关闭……；名字沿用负责 AI 时期的）。undefined 的字段清掉 */
+  lead(acc: string, id: unknown, patch: Partial<Pick<TaskInfo, 'switchMode' | 'takeoverModel' | 'switchWait' | 'switchOnce' | 'fixedModel' | 'workLog' | 'pauseState' | 'generation' | 'related' | 'acceptance' | 'blockedOn' | 'leadId' | 'statusText' | 'awaiting' | 'confirm' | 'leadHold' | 'parked' | 'done' | 'closeRequest' | 'lessons' | 'watch' | 'closedResult' | 'reopened' | 'outcome' | 'fromChat' | 'leadModel' | 'leadEffort' | 'engineWait' | 'handoff' | 'fromQuick' | 'backToAwen' | 'resultBack'>>): TaskInfo {
     const t = this.must(acc, id);
     for (const [k, v] of Object.entries(patch) as [keyof typeof patch, unknown][]) {
       if (v === undefined) delete t[k];
@@ -257,6 +320,21 @@ export class TaskStore {
     t.updatedAt = Date.now();
     this.save(acc);
     return t;
+  }
+
+  /** 只撤销原默认型号的等待 / 接手，不动正在跑的轮次和事项排序。 */
+  resetLeadWaits(acc: string) {
+    let changed = false;
+    for (const t of this.list(acc)) {
+      if (t.leadModel || !(t.engineWait || t.switchOnce || t.switchWait || t.takeoverModel)) continue;
+      delete t.engineWait;
+      delete t.switchOnce;
+      delete t.switchWait;
+      delete t.takeoverModel;
+      changed = true;
+    }
+    if (changed) this.save(acc);
+    return changed;
   }
 
   /** 事项所在的电脑（开事项时记下；不改 updatedAt） */
@@ -269,6 +347,15 @@ export class TaskStore {
   }
 
   /** 开事项时写的项目名 */
+  /** 事项属于哪个项目（projreg.ts 的 key） */
+  setProjectKey(acc: string, id: unknown, key: string | undefined) {
+    const t = this.must(acc, id);
+    if (key) t.projectKey = key;
+    else delete t.projectKey;
+    this.save(acc);
+    return t;
+  }
+
   setProject(acc: string, id: unknown, project: string | undefined) {
     const t = this.must(acc, id);
     if (project) t.project = project;
@@ -277,33 +364,14 @@ export class TaskStore {
     return t;
   }
 
-  /** 卡住自动催的记账（不改 updatedAt：列表顺序不跟着变；没变就不写盘） */
-  setStall(acc: string, id: unknown, stall: TaskStall | undefined) {
-    const t = this.get(acc, id);
-    if (!t || JSON.stringify(t.stall) === JSON.stringify(stall)) return;
-    if (stall) t.stall = stall;
-    else delete t.stall;
-    this.save(acc);
-  }
-
-  /** 你不在线时“卡住了”的通知已经再推过一次负责 AI（stall.ts 的 awayStep；不改 updatedAt） */
-  setStallAway(acc: string, id: unknown, at: number, key: string) {
-    const t = this.get(acc, id);
-    if (!t) return;
-    t.stallAway = { key, at };
-    this.save(acc);
-  }
-
-  /** “做完了”的卡片发过了（不改 updatedAt：列表顺序不跟着变） */
-  markDoneAnnounced(acc: string, ids: string[], at = Date.now()) {
-    let n = 0;
-    for (const t of this.list(acc)) if (ids.includes(t.id) && t.done && !t.done.announcedAt) (t.done.announcedAt = at), n++;
-    if (n) this.save(acc);
-  }
-
   /** 把会话归到事项（taskId 为空：不归类）。调用方负责确认会话是这个账号的。返回原来所在的事项 id */
   link(acc: string, sessionId: string, taskId: unknown): string | undefined {
     const to = taskId ? this.must(acc, taskId) : undefined;
+    const owner = this.ofSession(acc, sessionId);
+    if (owner?.direct && owner !== to)
+      throw new Error('不能移走事项的唯一会话');
+    if (to?.direct && to.sessionIds.length && !to.sessionIds.includes(sessionId))
+      throw new Error('该事项已有执行会话，不能再关联其他会话');
     if (to?.status === 'closed') throw new Error('事项已关闭，不能再归进会话（先重新打开）');
     if (to && !to.sessionIds.includes(sessionId) && to.sessionIds.length >= TASK_SESSIONS_MAX) throw new Error(`一个事项最多关联 ${TASK_SESSIONS_MAX} 个会话`);
     const now = Date.now();
@@ -342,7 +410,12 @@ export class TaskStore {
   view(t: TaskInfo): TaskInfo {
     const v = { ...t } as Record<string, unknown>;
     for (const k of OLD_FIELDS) delete v[k];
-    delete v.stall; // relay 内部的催办记账
+    if (t.direct && t.workLog?.delivery?.phase === 'plan') {
+      v.discussing = true;
+      if (t.workLog.delivery.release) v.releaseAfterPlan = true;
+    }
+    delete v.workLog;
+    delete v.stall; // 旧流程的催办记账（旧数据）
     delete v.stallAway;
     delete v.outcome; // 完整结果只给秘书 / 负责 AI 用（已经发进秘书聊天了），不随事项列表广播
     return v as unknown as TaskInfo;

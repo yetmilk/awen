@@ -8,11 +8,13 @@
 //   4. 扫一遍：替换表里的真实值、常见密钥格式还在就失败（列出文件和行号）
 //   5. git init → 一个提交（作者默认用 GitHub noreply 邮箱），分支 main
 //   --test：把当前工作树的 node_modules 链过去，跑 agent / relay 的类型检查和单元测试
+// 以后的增量更新用 scripts/oss-sync.mjs（在公开仓现有历史上开 PR）。
 // 不会 push。推送前自己看一遍导出结果；绝对不要用 git push --mirror（会把私有仓库的全部历史和本机 ref 推出去）。
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { exportTree } from './oss-lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -27,104 +29,29 @@ const REF = opt('--ref', 'HEAD');
 const AUTHOR = opt('--author', 'yetmilk <130016438+yetmilk@users.noreply.github.com>');
 const RUN_TESTS = args.includes('--test');
 const REPO = path.join(OUT, 'repo');
-
-// 私有文件：这台实例的配置、内部协作规则和记录、替换表本身
-const PRIVATE = [
-  'deploy/instance.env',
-  'deploy/oss-sanitize.tsv',
-  'desktop-app/src/instance.json',
-  'CLAUDE.md', // 内部协作规则（含本机路径、内部流程）；对外的规则在 CONTRIBUTING.md
-  'REQUIREMENTS.md', // 早期的内部需求记录
-  'deploy/README.md', // 正式服务器的连接记录
-  'deploy/DEPLOY.md', // 正式服务器的部署说明（含 root 登录方式）
-];
-const PRIVATE_DIRS = ['out/', '.claude/', '.omc/'];
-// docs/ 下只公开这些，其余是内部复盘、审计、方案草稿
-const PUBLIC_DOCS = ['docs/self-hosting.md', 'docs/rename-awen.md', 'docs/artifact-desktop.md', 'docs/artifact-desktop-skeleton.html']; // 后两个是交互稿电脑端骨架，代码和测试会读
-// 不管替换表里有没有，这些格式出现就算泄露
-const SECRET_PATTERNS = [
-  [/sk-ant-[A-Za-z0-9_-]{20,}/, 'Anthropic key'],
-  [/gh[pousr]_[A-Za-z0-9]{30,}/, 'GitHub token'],
-  [/github_pat_[A-Za-z0-9_]{30,}/, 'GitHub token'],
-  [/AKIA[0-9A-Z]{16}/, 'AWS key'],
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'private key'],
-  [/xox[abpr]-[A-Za-z0-9-]{10,}/, 'Slack token'],
-];
-// 测试里故意写的假密钥（形状像真的）：这些文件里的命中不算
-const FAKE_SECRET_OK = /(\.test\.(ts|mjs|js)$|^relay\/test\/|^agent\/test\/)/;
-
+// 哪些不公开、替换表、扫描规则都在 scripts/oss-lib.mjs（scripts/oss-sync.mjs 增量同步也用同一套）
 const sh = (cmd, a, o = {}) => execFileSync(cmd, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...o });
 
-// ---------- 1. 导出 ----------
+// ---------- 1~4. 导出、删私有文件、替换、扫描 ----------
 if (fs.existsSync(REPO)) {
   console.error(`${REPO} 已经存在：换一个输出目录，或者先自己删掉它`);
   process.exit(1);
 }
-fs.mkdirSync(REPO, { recursive: true });
-const commit = sh('git', ['rev-parse', REF], { cwd: ROOT }).trim();
-const tar = spawnSync('git', ['archive', '--format=tar', commit], { cwd: ROOT, maxBuffer: 1 << 30 });
-if (tar.status !== 0) throw new Error('git archive 失败');
-const x = spawnSync('tar', ['-x', '-C', REPO], { input: tar.stdout });
-if (x.status !== 0) throw new Error('解包失败');
-console.log(`== 导出 ${commit.slice(0, 12)} 到 ${REPO}`);
-
-// ---------- 2. 删私有文件 ----------
-const removed = [];
-const rm = (rel) => {
-  const p = path.join(REPO, rel);
-  if (!fs.existsSync(p)) return;
-  fs.rmSync(p, { recursive: true, force: true });
-  removed.push(rel);
-};
-PRIVATE.forEach(rm);
-PRIVATE_DIRS.forEach((d) => rm(d));
-for (const f of listFiles(path.join(REPO, 'docs'))) {
-  const rel = path.relative(REPO, f).split(path.sep).join('/');
-  if (!PUBLIC_DOCS.includes(rel)) rm(rel);
+const r = exportTree({ root: ROOT, ref: REF, dest: REPO });
+console.log(`== 导出 ${r.commit.slice(0, 12)} 到 ${REPO}`);
+console.log(`== 删掉私有文件 ${r.removed.length} 个`);
+if (!r.mapSize) console.warn('!! 没有 deploy/oss-sanitize.tsv：不做替换，只扫常见密钥格式');
+console.log(`== 替换了 ${r.replaced} 个文件里的服务器地址 / 个人信息（替换表 ${r.mapSize} 条）`);
+if (r.unknownRoot.length) {
+  console.error(`!! 根目录下有不认识的文件 / 目录：${r.unknownRoot.join('、')}。要公开就加进 scripts/oss-lib.mjs 的 ROOT_PUBLIC，不公开就加进 PRIVATE / PRIVATE_DIRS`);
+  process.exit(1);
 }
-console.log(`== 删掉私有文件 ${removed.length} 个：${removed.join('、')}`);
-
-// ---------- 3. 替换 ----------
-const mapFile = path.join(ROOT, 'deploy', 'oss-sanitize.tsv');
-const MAP = fs.existsSync(mapFile)
-  ? fs.readFileSync(mapFile, 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('#') && l.includes('\t')).map((l) => l.split('\t'))
-  : [];
-if (!MAP.length) console.warn('!! 没有 deploy/oss-sanitize.tsv：不做替换，只扫常见密钥格式');
-// 长的先换，免得短的把长的截断
-MAP.sort((a, b) => b[0].length - a[0].length);
-const files = listFiles(REPO).filter((f) => !f.includes(`${path.sep}.git${path.sep}`));
-let replaced = 0;
-const touched = new Set();
-for (const f of files) {
-  const s = readText(f);
-  if (s == null) continue;
-  let t = s;
-  for (const [from, to] of MAP) t = t.replace(ciRe(from), (hit) => sameCase(hit, to));
-  if (t !== s) {
-    fs.writeFileSync(f, t);
-    replaced++;
-    touched.add(path.relative(REPO, f));
-  }
-}
-console.log(`== 替换了 ${replaced} 个文件里的服务器地址 / 个人信息（替换表 ${MAP.length} 条）`);
-
-// ---------- 4. 扫泄露 ----------
-const leaks = [];
-for (const f of files) {
-  const s = readText(f);
-  if (s == null) continue;
-  const rel = path.relative(REPO, f).split(path.sep).join('/');
-  const lines = s.split('\n');
-  lines.forEach((line, i) => {
-    for (const [from] of MAP) if (ciRe(from).test(line)) leaks.push(`${rel}:${i + 1}  还有替换表里的真实值（${mask(from)}）`);
-    if (!FAKE_SECRET_OK.test(rel)) for (const [re, what] of SECRET_PATTERNS) if (re.test(line)) leaks.push(`${rel}:${i + 1}  像是 ${what}`);
-  });
-}
-if (leaks.length) {
-  console.error(`!! 导出结果里还有 ${leaks.length} 处可能泄露，没有建仓库：\n${leaks.slice(0, 50).join('\n')}`);
+if (r.leaks.length) {
+  console.error(`!! 导出结果里还有 ${r.leaks.length} 处可能泄露，没有建仓库：\n${r.leaks.slice(0, 50).join('\n')}`);
   process.exit(1);
 }
 console.log('== 扫描通过：没有替换表里的真实值，没有常见格式的密钥');
+if (r.hints.length) console.log(`== 提示：${r.hints.length} 个本机路径 / 内网地址样子的值（多半是示例，自己看一眼）：\n${r.hints.map((h) => `   ${h.kind} ${h.value}（${h.at}，共 ${h.count} 处）`).join('\n')}`);
 
 // ---------- 5. 单提交 ----------
 const m = /^(.*?)\s*<(.+)>$/.exec(AUTHOR);
@@ -166,27 +93,3 @@ console.log(`
   3. git -C ${REPO} remote add origin git@github.com:yetmilk/awen.git && git -C ${REPO} push -u origin main
      只推这一个 main 分支；不要 git push --mirror，不要从私有仓库直接推
   4. sh scripts/gh-protect-main.sh 开分支保护；仓库 Settings → Pages 选 GitHub Actions`);
-
-function listFiles(dir) {
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== '.git' && e.name !== 'node_modules') out.push(...listFiles(p)); }
-    else if (e.isFile()) out.push(p);
-  }
-  return out;
-}
-function readText(f) {
-  const b = fs.readFileSync(f);
-  if (b.length > 5 << 20 || b.includes(0)) return null;
-  return b.toString('utf8');
-}
-// 不分大小写地找真实值（测试里会有 MyGame / mygame、yetmilk/awen 这样的变体）；替换时尽量保持原来的大小写形态
-function ciRe(s) { return new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); }
-function sameCase(hit, to) {
-  if (hit === hit.toLowerCase() && hit !== hit.toUpperCase()) return to.toLowerCase();
-  if (hit === hit.toUpperCase() && hit !== hit.toLowerCase()) return to.toUpperCase();
-  return to;
-}
-function mask(s) { return s.length <= 6 ? '***' : `${s.slice(0, 4)}***`; }
