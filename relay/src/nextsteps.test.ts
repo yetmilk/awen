@@ -60,7 +60,7 @@ test('nextTaskBrief：带上要做的事、原结果、没选的建议', () => {
   assert.match(b, /写安装文档/);
 });
 
-test('结果卡片（mark_done 发回秘书聊天）：有建议下一步就列出来并带按钮，要你处理', () => {
+test('结果卡片（mark_done 发回 Awen 聊天）：有建议下一步就列出来并带按钮，要你处理', () => {
   const m = resultMessage({ id: 't1', title: '为什么看不到客户端' }, { result: '没装桌面 App', answer: '查了 /Applications', by: 'done', nextSteps: ['打包并安装桌面 App'] });
   assert.match(m.detail!, /建议下一步/);
   assert.match(m.detail!, /- 打包并安装桌面 App/);
@@ -107,7 +107,7 @@ test('转成事项：目标不照抄查询原文，带结论和建议下一步�
   assert.match(g, /建议下一步（先问用户要不要做）：打包并安装桌面 App/);
   const b = taskBrief(info, '家里Mac');
   assert.match(b, /- 打包并安装桌面 App/);
-  assert.match(b, /say\(awaitUser\)/);
+  assert.match(b, /先问用户.*用户说要才执行/);
   // 查询还没结果（改成开事项）：目标就是问题本身
   assert.equal(taskGoal({ q: '数行数', state: 'running', at: 0 }), '数行数');
 });

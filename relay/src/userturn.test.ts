@@ -21,7 +21,7 @@ test('复现 12-11 15:01：带“做完”这条的那一轮出错（电脑重�
   assert.match(p.redo[0].why!, /出错了/);
 });
 
-test('截图 + 文字同一轮，秘书只标了截图（只回了截图的事）→ 文字那条补处理', () => {
+test('截图 + 文字同一轮，Awen 只标了截图（只回了截图的事）→ 文字那条补处理', () => {
   const p = planUserRound([{ seq: 1533, text: ATT }, { seq: 1534, text: TODO }], out({ replied: true, touched: true, marked: new Map([[1533, 'reply']]) }));
   assert.deepEqual(p.done, [1533]);
   assert.deepEqual(p.redo.map((x) => x.seq), [1534]);
@@ -93,7 +93,7 @@ test('parseMarks：编号要是这一轮的；标“开了事项 / 转了话”�
 });
 
 test('unhandledText：列出哪条、为什么，去掉附件块', () => {
-  const s = unhandledText([{ text: TODO, why: '秘书回了话，但补处理之后还是没对上这条' }]);
+  const s = unhandledText([{ text: TODO, why: 'Awen 回了话，但补处理之后还是没对上这条' }]);
   assert.match(s, /^这条还没处理/);
   assert.match(s, /「把我们聊的这些候选都真正做完。」/);
   assert.match(unhandledText([{ text: ATT, why: 'x' }, { text: 'b', why: 'y' }]), /这 2 条还没处理[\s\S]*「请看附件。」/);
@@ -137,13 +137,13 @@ test('UserTurnStore：处理位置、补处理清单存盘；重启时正在跑�
   }
 });
 
-test('秘书输入里的新消息：每条单列、带编号和时间；补处理的标出来；能标时告诉秘书逐条标', () => {
+test('Awen 输入里的新消息：每条单列、带编号和时间；补处理的标出来；能标时告诉 Awen 逐条标', () => {
   const ev = (seq: number, text: string): SessionEvent => ({ kind: 'user', seq, ts: Date.UTC(2026, 11, 11, 7, 1), text }) as SessionEvent;
   const s = newMessagesSection([ev(1533, ATT), ev(1534, TODO)], { tz: 'Asia/Taipei', ackTools: true, redo: new Map([[1534, '之前那一轮出错了（超时），没处理完']]) });
   assert.match(s, /## 用户的新消息（2 条/);
   assert.match(s, /\[#1533 [^\]]*\] 请看附件/);
   assert.match(s, /\[#1534 [^\]]*系统补交：之前那一轮出错了（超时），没处理完\] 把我们聊的/);
-  assert.match(s, /逐条对一遍/);
+  assert.match(s, /每条都要有着落/);
   assert.match(s, /mark_handled 标上，不要重复开事项/);
   const old = newMessagesSection([ev(1, 'a')], { tz: 'Asia/Taipei' });
   assert.doesNotMatch(old, /mark_handled/, '旧版电脑端没有这个工具，不提');

@@ -9,9 +9,14 @@ const GB = 1024 ** 3;
  *  可用内存低于它：新工人 / 新开的 Unity 先排队，并先自动关掉空闲的 Unity 腾内存 */
 export const MEM_FLOOR = { ratio: 0.03, min: 512 * MB, max: 1.5 * GB } as const;
 
-/** 磁盘兜底线：盘总量的 0.5%，夹在 1GB–3GB 之间（256GB 盘约 1.3GB，1TB 以上 3GB）。
- *  剩余空间低于它：不新建 worktree、新工人先排队，并自动回收可以安全删除的 worktree */
-export const DISK_FLOOR = { ratio: 0.005, min: 1 * GB, max: 3 * GB } as const;
+/** 磁盘红线：盘总量的 5%，夹在 8GB–25GB 之间（256GB 盘约 12.8GB，512GB 以上 25GB）。
+ *  以前是 0.5%（1–3GB），大项目（Unity）检出一次就能把盘写满，2026-12 抬高。
+ *  剩余空间低于它：不新建工作目录、新会话先排队，清空预备池并紧急收起工作目录（见 agent/src/reclaim.ts） */
+export const DISK_FLOOR = { ratio: 0.05, min: 8 * GB, max: 25 * GB } as const;
+
+/** 磁盘预警线：盘总量的 12%，夹在 20GB–60GB 之间（256GB 盘约 30.7GB，512GB 以上 60GB）。
+ *  剩余空间低于它：清掉预备池里闲置的条目，按“已关闭 → 闲置最久”主动收起工作目录，新会话照常开 */
+export const DISK_WARN = { ratio: 0.12, min: 20 * GB, max: 60 * GB } as const;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
@@ -25,5 +30,10 @@ export function diskFloorBytes(total: number): number {
   return Math.round(clamp((Number(total) || 0) * DISK_FLOOR.ratio, DISK_FLOOR.min, DISK_FLOOR.max));
 }
 
-/** 只用来显示 / 提醒的“偏紧”线（不拦任何东西）：兜底线的几倍 */
+/** 这块盘的磁盘预警线（字节）；total 读不到（0）时取下限 */
+export function diskWarnBytes(total: number): number {
+  return Math.round(clamp((Number(total) || 0) * DISK_WARN.ratio, DISK_WARN.min, DISK_WARN.max));
+}
+
+/** 内存：只用来显示 / 提醒的“偏紧”线（不拦任何东西）：兜底线的几倍（磁盘改用 diskWarnBytes） */
 export const TIGHT_FACTOR = 3;

@@ -105,6 +105,19 @@ export function netSig(m: NetMachine | undefined, nb?: NetBlockView, now = Date.
   return part.length ? part.join('\n') : undefined;
 }
 
+/**
+ * 网络的“实质状态”（变了才记日志、发提醒、重新派排队的活）：都通 → undefined；全不通 → all:<不通的引擎>；部分不通 → part:<不通的引擎>。
+ * 不含原因文字：同样是不通，只是 超时 ↔ 403 来回变，不算变化（网页卡片照样能看到最新原因，见 server.ts 的 netChanged）。
+ */
+export function netKey(m: NetMachine | undefined, nb?: NetBlockView, now = Date.now()): string | undefined {
+  if (!m) return undefined;
+  const v = netView(m, nb, now);
+  if (!v) return undefined;
+  const down = (v.engines ?? []).filter((e) => !e.ok).map((e) => e.engine).sort();
+  if (!v.ok) return `all:${(down.length ? down : [DEFAULT_ENGINE]).join(',')}`;
+  return down.length ? `part:${down.join(',')}` : undefined;
+}
+
 /** 型号 → 跑它的引擎（OpenAI 型号由 Codex 跑，其余 / 没写按默认的 Claude） */
 export function engineOfModel(model: string | undefined): string {
   const p = model ? providerOf(model) : 'none';

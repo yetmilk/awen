@@ -17,7 +17,7 @@ const projects = [
 ];
 const names = (id: string) => ms.find((m) => m.id === id)?.name ?? id;
 
-test('pickCurrent：设置的优先；没设时只有一台就是它，否则跑秘书的那台', () => {
+test('pickCurrent：设置的优先；没设时只有一台就是它，否则跑 Awen 的那台', () => {
   assert.equal(pickCurrent('pc', ms, 'mac'), 'pc');
   assert.equal(pickCurrent('gone', ms, 'pc'), 'pc');
   assert.equal(pickCurrent(undefined, [ms[1]], 'x'), 'pc');

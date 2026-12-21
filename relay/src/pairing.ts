@@ -199,6 +199,21 @@ export async function handlePairPublic(req: http.IncomingMessage, res: http.Serv
       d.json(res, 200, { status: 'approved', ...issue(r, device, device.machineName, wsUrl(base), d) });
       return true;
     }
+    // 电脑端 App 第 1 步“我有邀请链接”：凭邀请注册（同 /api/signup 的邀请校验、失败限流、用户名密码规则），顺手把这台电脑接上
+    case '/api/pair/signup': {
+      const b = await d.readBody(req);
+      let a: Account;
+      try {
+        a = await accounts.signup(ip, String(b?.invite ?? ''), String(b?.username ?? ''), String(b?.password ?? ''), b?.timezone);
+      } catch (err) {
+        // 用户名重复、密码太短这类校验错误没带状态码：按 400 回给电脑端显示
+        return d.json(res, (err as { status?: number }).status ?? 400, { error: (err as Error).message }), true;
+      }
+      d.log?.(`[relay] 新成员：${a.username}（在电脑端注册）`);
+      const device = cleanDevice(b);
+      d.json(res, 200, { status: 'approved', ...issue(a, device, device.machineName, wsUrl(base), d) });
+      return true;
+    }
   }
   return false;
 }

@@ -13,10 +13,12 @@ export const MEMORY_LIMIT = 8000;
 export const MEMORY_MAX = 20000;
 /** 保留的版本数 */
 export const MEMORY_VERSIONS = 10;
+/** 你连续手动改规矩时，多久之内的并成一个版本 */
+export const USER_MERGE_MS = 10 * 60_000;
 /** 秘书记下的条目的标记（设置页高亮出来，整理时保留，不能当成你自己写的规则） */
-export const SUP_TAG = '（秘书记）';
+export const SUP_TAG = '（Awen 记）';
 /** 改名前用的标记：旧记忆里还有，一样认 */
-export const OLD_SUP_TAG = '（总管记）';
+export const OLD_SUP_TAGS = ['（秘书记）', '（总管记）'];
 /** 手动整理的最短间隔 */
 export const MANUAL_CONSOLIDATE_MS = 10 * 60_000;
 
@@ -137,7 +139,11 @@ export class MemoryStore {
     m.text = text;
     m.updatedAt = now;
     m.by = by;
-    m.versions.unshift({ id: crypto.randomUUID(), at: now, by, text });
+    // 你一条一条地改（设置页每改一条存一次）：10 分钟内接着改的并进同一个版本，免得几下就把 10 个版本挤满
+    const top = m.versions[0];
+    if (by === 'user' && top?.by === 'user' && now - top.at < USER_MERGE_MS && m.versions.length > 1) {
+      Object.assign(top, { id: crypto.randomUUID(), text, at: now }); // 换个 id：前端按 id 缓存了版本内容
+    } else m.versions.unshift({ id: crypto.randomUUID(), at: now, by, text });
     m.versions.length = Math.min(m.versions.length, MEMORY_VERSIONS);
     if (by === 'consolidate') {
       m.consolidatedAt = now;
@@ -166,7 +172,7 @@ export class MemoryStore {
     else section = section.replace(/^项目[：:]\s*/, '项目：');
     const m = this.load(acc);
     const lines = m.text ? m.text.split('\n') : [];
-    const bare = (l: string) => l.replace(/^\s*[-*]\s*/, '').replace(SUP_TAG, '').replace(OLD_SUP_TAG, '').trim();
+    const bare = (l: string) => l.replace(/^\s*[-*]\s*/, '').replace(SUP_TAG, '').replace(OLD_SUP_TAGS[0], '').replace(OLD_SUP_TAGS[1], '').trim();
     if (lines.some((l) => bare(l) === item)) return { section, size: m.text.length }; // 已经记过了
     const head = lines.findIndex((l) => l.trim() === `## ${section}`);
     if (head < 0) {

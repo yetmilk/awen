@@ -1,6 +1,6 @@
 'use strict';
 
-// ============ 设置 → 反馈问题（#/settings/feedback） ============
+// ============ 设置 → 更新与反馈 → 反馈问题（#/settings/feedback） ============
 // Awen 本身出了毛病（不是用户项目的问题）时告诉 Awen 的开发者。三步：写一句话 →【看看要发的内容】服务器脱敏后返回将发送的全部内容 →
 // 用户看过点【发送】才发出去（拿到编号）。交互稿预览器判定“预览器出错”时的【反馈给 Awen】也走这里（feedbackOpen 带上报错）。
 // 数据走 WebSocket：feedback_draft / feedback_send / feedback_list（relay/src/feedbackhub.ts）。
@@ -8,9 +8,9 @@
 
 const FB = { list: null, loading: false, err: '', where: 'other', summary: '', error: '', draft: null, busy: false, sent: null, tries: 0 };
 const FB_WHERES = [
-  ['secretary', '秘书'],
+  ['secretary', 'Awen'],
   ['lead', '事项负责 AI'],
-  ['worker', '工人'],
+  ['worker', '执行 AI'],
   ['artifact', '交互稿预览'],
   ['agent', '电脑端'],
   ['app', '手机 App'],
@@ -24,6 +24,7 @@ function fbClient() {
   const os = /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
   const app = /ErrandAndroid\/([\d.]+)/.exec(ua);
   if (window.ErrandAndroid?.isApp || app) return `安卓 App${app ? ` ${app[1]}` : ''}`;
+  if (window.ErrandIOS?.isApp) return `iPhone App ${window.ErrandIOS.version || ''}`.trim();
   if (window.errandDesktop?.isDesktopApp) return `桌面版${os ? `（${os}）` : ''}`;
   const br = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '浏览器';
   return `网页 ${br}${os ? `（${os}）` : ''}`;
@@ -107,7 +108,7 @@ function fbBody() {
   else
     main = `<h2>出了什么毛病</h2><div class="card set-card fb-form">
       <div class="sg-field"><label>出在哪</label><div class="fb-chips" role="radiogroup">${FB_WHERES.map(([k, t]) => `<button type="button" role="radio" aria-checked="${FB.where === k}" class="fb-chip${FB.where === k ? ' on' : ''}" data-fb-where="${k}">${t}</button>`).join('')}</div></div>
-      <div class="sg-field"><label for="fb-summary">现象（一两句）</label><textarea id="fb-summary" rows="3" maxlength="300" placeholder="例如：事项做完了，秘书聊天里没收到结果">${esc(FB.summary)}</textarea></div>
+      <div class="sg-field"><label for="fb-summary">现象（一两句）</label><textarea id="fb-summary" rows="3" maxlength="300" placeholder="例如：事项做完了，Awen 聊天里没收到结果">${esc(FB.summary)}</textarea></div>
       <details class="fb-err"${FB.error ? ' open' : ''}><summary>报错原文（可选）</summary><textarea id="fb-error" rows="3" maxlength="2000" placeholder="看到的报错文字，没有就不填">${esc(FB.error)}</textarea></details>
       <div class="set-actions"><button class="small-btn" data-fb="preview"${FB.busy ? ' disabled' : ''}>${FB.busy ? '正在整理…' : '看看要发的内容'}</button></div></div>`;
   const items = FB.list?.items?.filter((x) => x.status === 'sent') ?? [];

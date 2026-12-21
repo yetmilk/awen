@@ -5,6 +5,7 @@
 import type { TaskInfo } from '../../shared/protocol';
 import { normName } from './lessons';
 import { clip, fence, fmtTime, shortTitle } from './supervisor';
+import { unfence } from '../../shared/fence';
 
 export const FOCUS = {
   /** 项目情境最多多少字（不算不可信数据标记）；超了先丢最旧的聊天，再丢最久没动的事项 */
@@ -56,7 +57,7 @@ export interface ProjectFocusInput {
 }
 
 /** 去掉不可信数据标记后的长度（上限按内容算） */
-const visibleLen = (s: string, nonce: string) => s.split(`<untrusted-${nonce}>`).join('').split(`</untrusted-${nonce}>`).join('').length;
+const visibleLen = (s: string, nonce: string) => unfence(s, nonce).length;
 
 /** 秘书输入里的“当前项目情境”一节 */
 export function buildProjectFocus(p: ProjectFocusInput): string {

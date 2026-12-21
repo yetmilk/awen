@@ -5,7 +5,7 @@ import { SupPushTags, countUnread, nextReadSeq } from './supread';
 
 const ev = (seq: number, kind: string): SessionEvent => ({ seq, ts: seq, kind, text: 'x' }) as unknown as SessionEvent;
 
-test('未读数只数已读位置之后秘书说的话', () => {
+test('未读数只数已读位置之后 Awen 说的话', () => {
   const list = [ev(1, 'user'), ev(2, 'sup_msg'), ev(3, 'notice'), ev(4, 'sup_msg'), ev(5, 'user'), ev(6, 'sup_msg'), ev(7, 'sup_round')];
   assert.equal(countUnread(list, 0), 3);
   assert.equal(countUnread(list, 2), 2);
@@ -26,7 +26,7 @@ test('已读位置只往前挪，不超过最新一条', () => {
   assert.equal(nextReadSeq(0, '7', 10), 7);
 });
 
-test('推送过的秘书消息读到了才清', () => {
+test('推送过的 Awen 消息读到了才清', () => {
   const t = new SupPushTags();
   t.note('a', 'd:t1', 5);
   t.note('a', 'alert:k', 9);

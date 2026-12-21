@@ -7,8 +7,9 @@
 // - 派活：负责 AI 开工人时带上活的种类（role），relay 按这台电脑能用的型号 resolveModel，型号属于 OpenAI 的交给 Codex 工人。
 
 import { cleanEffort, type EffortLevel } from './effort';
+import type { GeminiQuota } from './gemini';
 
-export type ProviderId = 'claude' | 'openai';
+export type ProviderId = 'claude' | 'openai' | 'google';
 
 /** 型号的用途：text 能当工人 / 聊天；image 只能画图；other 嵌入、语音、审核等（列出来但选不了） */
 export type ModelKind = 'text' | 'image' | 'other';
@@ -28,13 +29,14 @@ export interface ModelEntry {
 }
 
 /** 型号列表从哪来的 */
-export type ModelSource = 'anthropic_api' | 'anthropic_oauth' | 'openai_api' | 'codex_cache';
+export type ModelSource = 'anthropic_api' | 'anthropic_oauth' | 'openai_api' | 'codex_cache' | 'gemini_cli';
 
 export const MODEL_SOURCE_LABEL: Record<ModelSource, string> = {
   anthropic_api: 'Anthropic API Key：GET /v1/models',
   anthropic_oauth: 'Claude 账号登录：GET /v1/models',
   openai_api: 'OpenAI API Key：GET /v1/models',
   codex_cache: 'Codex（ChatGPT 订阅）：~/.codex/models_cache.json',
+  gemini_cli: 'Antigravity CLI（Google 账号登录）：agy models',
 };
 
 export interface ModelList {
@@ -64,19 +66,23 @@ export interface ProviderInfo {
   models?: ModelList[];
   /** 能画图（OpenAI：ChatGPT 订阅登录用 Codex 自带的画图工具，或有 API Key） */
   canImage?: boolean;
+  /** 按型号的额度（Gemini：每个型号剩多少、几点重置；见 agent/src/geminiquota.ts） */
+  quota?: GeminiQuota;
+  /** 订阅额度窗口（OpenAI：Codex 的 5 小时 / 每周窗口，已用 % 和重置时间；见 agent/src/codexquota.ts） */
+  usage?: import('./protocol').PlanUsage;
 }
 
-export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: 'Claude', openai: 'ChatGPT / OpenAI' };
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: 'Claude', openai: 'ChatGPT / OpenAI', google: 'Gemini（Google）' };
 
 export type RoutingRole = 'code' | 'ui' | 'art' | 'vision' | 'lead' | 'secretary' | 'light';
 
 export const ROUTING_ROLES: { id: RoutingRole; label: string; desc: string }[] = [
-  { id: 'code', label: '写代码 / 修 bug', desc: '工人干的主要活' },
+  { id: 'code', label: '写代码 / 修 bug', desc: '事项里最主要的活' },
   { id: 'ui', label: '前端界面', desc: '网页、App 界面' },
   { id: 'art', label: '美术 / 画图', desc: '角色、图标、插图' },
   { id: 'vision', label: '看截图检查', desc: '看图找问题' },
-  { id: 'lead', label: '负责 AI（派活、把关）', desc: '管事项' },
-  { id: 'secretary', label: '秘书（和你聊天）', desc: '' },
+  { id: 'lead', label: '负责 AI（分活、把关）', desc: '管事项' },
+  { id: 'secretary', label: 'Awen（和你聊天）', desc: '' },
   { id: 'light', label: '轻活（整理记忆、摘要）', desc: '' },
 ];
 
@@ -95,8 +101,12 @@ export const CODEX_IMAGE = 'codex-image-gen';
 /** 型号属于哪家：按原始 ID 认（Anthropic 的都以 claude 开头；Claude Code 的别名 opus / sonnet / haiku 也算） */
 export function providerOf(id: string): ProviderId | 'none' {
   if (!id || id === NO_MODEL) return 'none';
+  if (/^(gemini|gemma)-/i.test(id)) return 'google';
   return /^(claude|opus|sonnet|haiku|default$)/i.test(id) ? 'claude' : 'openai';
 }
+
+/** Gemini 型号能跑的行：事项（Antigravity CLI，agent/src/geminirun.ts）和 Awen 聊天 / 轻活（agent/src/leadgemini.ts）；不出图 */
+export const GEMINI_ROLES: RoutingRole[] = ['code', 'ui', 'vision', 'lead', 'secretary', 'light'];
 
 /** OpenAI /v1/models 的型号按用途分（接口不给用途，只能按 ID 认） */
 export function classifyOpenAi(id: string): ModelKind {
@@ -237,6 +247,7 @@ export function usable(av: Avail, role: RoutingRole, id: string): boolean {
   if (id === NO_MODEL) return role === 'art';
   const p = providerOf(id);
   if (p === 'none' || !av.providers.includes(p)) return false;
+  if (p === 'google' && !GEMINI_ROLES.includes(role)) return false;
   if (!kindFits(role, kindOf(av, id))) return false;
   const ms = providerModels(av, p);
   return ms ? ms.some((m) => m.id === id) : true;
@@ -245,7 +256,7 @@ export function usable(av: Avail, role: RoutingRole, id: string): boolean {
 /** 这一行能选的全部型号（原始 ID，按家、按提供方的顺序） */
 export function modelChoices(role: RoutingRole, av: Avail): string[] {
   const ids: string[] = [];
-  for (const l of av.lists) if (av.providers.includes(l.provider)) for (const m of l.models) if (kindFits(role, m.kind) && !ids.includes(m.id)) ids.push(m.id);
+  for (const l of av.lists) if (av.providers.includes(l.provider) && (l.provider !== 'google' || GEMINI_ROLES.includes(role))) for (const m of l.models) if (kindFits(role, m.kind) && !ids.includes(m.id)) ids.push(m.id);
   if (role === 'art') ids.push(NO_MODEL);
   return ids;
 }
@@ -304,7 +315,7 @@ function cleanExtras(m: { name?: unknown; efforts?: unknown }): Pick<ModelEntry,
 export function cleanModelLists(x: unknown): ModelList[] {
   const out: ModelList[] = [];
   for (const l of Array.isArray(x) ? x : []) {
-    if (!l || (l.provider !== 'claude' && l.provider !== 'openai') || !(l.source in MODEL_SOURCE_LABEL)) continue;
+    if (!l || !['claude', 'openai', 'google'].includes(l.provider) || !(l.source in MODEL_SOURCE_LABEL)) continue;
     const models: ModelEntry[] = [];
     for (const m of Array.isArray(l.models) ? l.models : []) {
       const id = cleanModelId(m?.id);

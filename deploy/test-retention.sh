@@ -1,9 +1,9 @@
 #!/bin/sh
 # deploy.sh 保留期限部分的本地测试（不连服务器）：DEPLOY_LOCAL=1 把临时目录当服务器。
 #   sh deploy/test-retention.sh
-# 测：部署备份只留最近 3 份（code / data / data-failed 各算各的）；数据备份不打包 relay 存的图片 / 附件副本（交互稿照样备份）；
+# 测：部署备份默认只留最近 2 份（code / data / data-failed 各算各的）；数据备份不打包 relay 存的图片 / 附件副本（交互稿照样备份）；
 #     回滚时数据换回备份、副本目录不丢；系统日志上限写进 journald 的 drop-in、重启 journald（内容没变不重复重启）；
-#     电脑端安装包按版本只留最近 3 个（latest.json 指着的留着）
+#     电脑端安装包按版本默认只留最新 1 个（latest.json 指着的留着）
 set -u
 TOP=$(git rev-parse --show-toplevel)
 T=$(mktemp -d "${TMPDIR:-/tmp}/errand-ret-test.XXXXXX")
@@ -85,17 +85,19 @@ check 'journald 上限写进 drop-in' grep -q '^SystemMaxUse=200M$' "$T/journald
 check '重启了 journald' grep -q 'restart systemd-journald' "$T/systemctl.log"
 check '日志里说了' has '系统日志上限设为 200M'
 N=$(ls "$A" | grep -c '^Awen-')
-check "电脑端只留 3 个版本 + latest 指着的（$N 个文件）" [ "$N" = 11 ]
-check '电脑端：最新的 3 个版本在' [ -f "$A/Awen-2026.101.5-arm64.dmg" ] && [ -f "$A/Awen-2026.101.3-arm64-mac.zip" ]
+check "电脑端只留最新 1 个版本 + latest 指着的（$N 个文件）" [ "$N" = 5 ]
+check '电脑端：最新的版本在' [ -f "$A/Awen-2026.101.5-arm64.dmg" ] && [ -f "$A/Awen-2026.101.5-arm64-mac.zip" ]
+check '电脑端：v4、v3 删了' [ ! -f "$A/Awen-2026.101.4-arm64-mac.zip" ] && [ ! -f "$A/Awen-2026.101.3-arm64-mac.zip" ]
+check '电脑端：latest 没指着的 v1 dmg 删了' [ ! -f "$A/Awen-2026.101.1-arm64.dmg" ]
 check '电脑端：latest 指着的 v1 在' [ -f "$A/Awen-2026.101.1-arm64-mac.zip" ] && [ -f "$A/Awen-Setup-2026.101.1-x64.exe" ]
 check '电脑端：v2 删了' [ ! -f "$A/Awen-2026.101.2-arm64.dmg" ]
 
-# 2. 再部署 4 次：备份只留 3 份；journald 内容没变不再重启
+# 2. 再部署 4 次：备份只留 2 份；journald 内容没变不再重启
 : >"$T/systemctl.log"
 for i in 1 2 3 4; do commit_push "r$i"; sleep 1; deploy; done
 check '多次部署都成功' [ "$RC" = 0 ]
-check "code 备份留 3 份（$(ls "$T/backups" | grep -c '^code-')）" [ "$(ls "$T/backups" | grep -c '^code-')" = 3 ]
-check "data 备份留 3 份（$(ls "$T/backups" | grep -c '^data-2')）" [ "$(ls "$T/backups" | grep -c '^data-2')" = 3 ]
+check "code 备份留 2 份（$(ls "$T/backups" | grep -c '^code-')）" [ "$(ls "$T/backups" | grep -c '^code-')" = 2 ]
+check "data 备份留 2 份（$(ls "$T/backups" | grep -c '^data-2')）" [ "$(ls "$T/backups" | grep -c '^data-2')" = 2 ]
 check '日志里说了删旧备份' has '删掉旧备份'
 check 'journald 没变就不重启' sh -c "! grep -q journald '$T/systemctl.log'"
 JM=150M deploy
@@ -112,7 +114,7 @@ check '数据换回了部署前的备份' [ -f "$D/sessions.json" ] && [ -f "$D/
 check '附件副本目录还在（备份里没有它，从现在的数据挪回来）' [ -f "$D/uploads/files/u1" ] && [ -f "$D/uploads/files/u2" ]
 check '成品副本目录还在' [ -f "$D/deliverables/files/d1-file" ]
 check '没留下临时目录' [ ! -e "$ROOT/relay/.data-restore" ]
-check 'data-failed 备份另算，不挤掉 data 备份' [ "$(ls "$T/backups" | grep -c '^data-2')" = 3 ] && [ "$(ls "$T/backups" | grep -c '^data-failed-')" = 1 ]
+check 'data-failed 备份另算，不挤掉 data 备份' [ "$(ls "$T/backups" | grep -c '^data-2')" = 2 ] && [ "$(ls "$T/backups" | grep -c '^data-failed-')" = 1 ]
 
 echo "通过 ${OK}，失败 $BAD"
 [ "$BAD" = 0 ]

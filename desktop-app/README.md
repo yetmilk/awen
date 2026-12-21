@@ -171,6 +171,34 @@ window.errandDesktop = {
 - Electron 也实现了 `navigator.setAppBadge`（macOS 上会设置 Dock 角标），但 Windows 上不会显示，也不会更新托盘数字，所以请统一用 `errandDesktop.setBadge`。
 - 网页原生的 `new Notification(...)` 在桌面端也能弹，但点击后不会跳转到会话，建议统一用 `errandDesktop.notify`。
 
+## App 外壳自动更新（`src/appupdater.js` + `src/appupdate-core.js`）
+
+不用 electron-updater / Squirrel，走自己服务器上已有的发布目录：
+
+- **发布**：不用人记。`deploy/deploy.sh` 发现 `desktop-app/` 有改动，就在 Mac 上跑 `scripts/release.mjs --app`，打出
+  `Awen-<版本>-arm64-mac.zip`、`.dmg`、`Awen-Setup-<版本>-x64.exe`，连同 `app/latest.json`（每个文件的 sha256 和 size）放到服务器
+  `$DEPLOY_ROOT/desktop/app/`；relay 的 `desktoprelease.ts` 公开提供 `/releases/app/latest.json`、`/releases/app/<文件>`、`/download/win`。
+  版本号是部署号 `YYYY.MM.DD.N` 换成的 `YYYY.MMDD.N`，每次部署自动递增，不用改 `package.json`。
+  这次不想发 App 就 `deploy.sh --skip-desktop`。（只能在 Mac 上部署：dmg 要 macOS 工具。）
+- **检查**：启动 1 分钟后、之后每 6 小时，或本机设置 →「版本」里点「检查 App 更新」。版本按数字逐段比较。
+  网络不通、服务器 404、latest.json 不对，都只显示“暂时没查到更新”，不弹窗、不影响使用。
+- **下载**：存到 `<userData>/updates/`，先写 `.part`，边下边算 sha256，核对大小和哈希，对了才改名；设置页显示进度，可以取消
+  （取消后自动检查不再下这个版本，手动检查才重新下）。
+- **安装**：接活程序空闲（没有在跑的工人）且窗口不在前台时自动装；点「安装新版本」时如果还有工人在跑，不打断，改成“等做完自动装”，
+  另有「现在就装（打断在跑的工人）」。装之前先让接活程序收尾（和退出 App 一样，被打断的工人重启后自动接着做）。
+  - macOS：换掉整个 Errand.app 再打开，新版本 90 秒内没起来就换回旧版本（见文件头注释）。
+  - Windows：App 退出后，一个隐藏的 PowerShell 脚本运行 `Awen-Setup-<版本>-x64.exe --updated /S /D=<原安装目录>` 静默覆盖安装，
+    核对 `Errand.exe` 的产品版本，再打开 App。结果写进 `updates/win-result.json`，日志在 `updates/update.log`。
+    没装上：打开原来的版本，记下这个版本不再自动装（设置页显示原因）。
+    不是安装包装的（`win-unpacked` 免安装目录、开发运行，目录里没有 `Uninstall Errand.exe`）：退回“打开下载页”。
+- **没有代码签名时 Windows 会怎样**：安装包按当前用户安装、不提权（`perMachine: false`、`allowElevation: false`），**不弹 UAC**；
+  App 自己用 fetch 下载的文件没有“来自网络”（Mark-of-the-Web）标记，运行时**不弹 SmartScreen**。
+  剩下的风险是杀毒软件（含 Defender）对未签名安装包的启发式拦截——拦了安装器就退出码不为 0，按“没装上”处理。
+  用户从浏览器下载的安装包仍然会弹 SmartScreen（「更多信息」→「仍要运行」），这和自动更新无关。
+  要彻底消除：买 OV/EV 代码签名证书，打包前设 `CSC_LINK` / `CSC_KEY_PASSWORD`。
+- **老用户第一次拿到自动更新**：旧版 App 的 Windows 分支只会提示“去下载页”，所以每台 Windows 电脑要**手动覆盖安装一次**带自动更新的版本
+  （设置 →「版本」里点「打开下载页」，或网页“添加电脑”的 Windows 下载按钮，运行安装包，设置和配对都保留）；之后就自己更新了。
+
 ## 文件说明
 
 ```
@@ -179,6 +207,8 @@ desktop-app/
   src/main.js             主进程：窗口、菜单、托盘、快捷键、权限、角标、通知
   src/preload.js          预加载：暴露 window.errandDesktop
   src/offline.html        连不上服务器时显示的页面（每 5 秒自动重试）
+  src/appupdater.js       App 外壳自动更新（检查 / 下载 / 安装，见上一节）
+  src/appupdate-core.js   更新里不依赖 Electron 的部分：版本比较、下载校验、Windows 安装脚本（test/appupdate-core.test.mjs）
   scripts/make-icons.mjs  从 relay/public/icon.svg 生成全部图标
   build/                  打包用图标（icon.icns / icon.ico / icon.png）
   assets/                 运行时图标（托盘、Windows 角标）
@@ -193,5 +223,16 @@ desktop-app/
 打开开关时会迁移以前 git 方式的开机自启，免得开机起两个接活程序（只认引用了 Awen `start.ps1` 的项）：
 - Windows 启动文件夹里的快捷方式（`Errand Agent.lnk` → `start-hidden.vbs`）挪到 `<数据目录>/autostart-backup`，计划任务改成禁用；
 - 接活模式：只留 App；Mac 的 `com.errand.*.plist` 卸载并挪到备份目录；
-- 只看网页模式（git 方式的接活程序在干活）：Windows 上改由 App 开机时替它启动 `start-hidden.vbs`（`start.ps1` 有互斥锁，不会重复）；Mac 的 launchd 不动（它还负责崩溃后拉起）。
+- 只看网页模式（设了 `gitHost: false`、不让 App 接管 git 方式的接活程序时）：Windows 上改由 App 开机时替它启动 `start-hidden.vbs`（`start.ps1` 有互斥锁，不会重复）；Mac 的 launchd 不动。找得到 git 接活程序、没设 `gitHost: false` 时 App 直接接管（见下一节），不走这条。
 停不掉的（要管理员权限的计划任务）会弹通知让你手动停用。要恢复旧方式：关掉开关，把备份目录里的快捷方式放回启动文件夹。
+
+## 源码版（git）接活程序也由 App 管（`src/gitagent.js`）
+
+以前 git 方式接入的电脑，接活程序单独开机自启、隐藏运行（Windows：启动文件夹快捷方式 → `start-hidden.vbs` → `start.ps1` 循环；Mac：launchd），用户看不到。现在：
+
+- **接管**：App 启动时（只看网页 / 还没设置的电脑）发现这台电脑的源码版接活程序（正在跑的 `start.ps1` 循环、启动项 / 计划任务、`com.errand.*.plist`），就切到 `git` 模式：
+  停用旧的隐藏自启（同上，挪到备份目录；不管 App 开关开没开）→ 单独跑着的先收尾退出（Windows：结束 `start.ps1` 循环，再在 `agent/.local` 放 `handover-request`，接活程序把在跑的工人报成被打断后退出，App 起的新进程连上后 relay 自动接着做；旧版不认这个文件 30 秒后整棵树强制结束。Mac：`launchctl bootout`，SIGTERM 同样收尾）→ App 用系统 node + tsx 跑 `src/index.ts`。
+- **只跑一份**：Windows 上 App 一直拿着 `start.ps1` 的互斥锁 `Local\RemoteClaudeAgent`，手动双击 `start-hidden.vbs` 也起不来第二个；Mac 的 plist 已经挪走。
+- **和 start.ps1 循环一样**：退出就拉起、崩溃退避、依赖变了（`npm-ci-pending`）先 `npm ci`、装不上按 `update-from` 退回；日志照旧在 `agent/.local/agent.log`、`agent-exits.log`。数据目录不动（`agent/config.json` 的 `dataDir`）。
+- **看得见**：托盘 / 菜单栏图标常驻，显示在线 / 在干几件事；关窗口只缩到托盘；托盘“退出（停止接活）”会先确认“退出后将停止接活”。第一次接管弹一个说明，开机自启默认打开（以后以你的开关为准）。
+- **不想让 App 接管**：`local.json` 里写 `"gitHost": false`（或环境变量 `ERRAND_NO_GIT_HOST=1`），App 回到只看网页。

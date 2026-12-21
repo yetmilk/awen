@@ -67,11 +67,11 @@ export const FRICTION_LABEL: Record<FrictionKind, string> = {
   user_interrupt: '用户打断',
   accept_skipped: '关闭时没验收',
   help_rejected: '求助被退回',
-  secretary_miss: '秘书转话遗漏',
+  secretary_miss: 'Awen 转话遗漏',
   user_repeat: '用户重复交代',
   tool_fail: '负责 AI 调不动工具',
 };
-export const SOURCE_LABEL: Record<FrictionSource, string> = { lead: '负责 AI', secretary: '秘书', worker: '工人', system: '系统' };
+export const SOURCE_LABEL: Record<FrictionSource, string> = { lead: '负责 AI', secretary: 'Awen', worker: '工人', system: '系统' };
 
 export interface FrictionEntry {
   id: string;

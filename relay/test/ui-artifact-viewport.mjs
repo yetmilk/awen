@@ -47,7 +47,7 @@ const connectAgent = async () => {
     if (m.reqId && m.t !== 'sup_run') send({ t: 'reply', reqId: m.reqId, ok: true, data: {} });
   };
   await new Promise((r) => (agent.onopen = r));
-  send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
+  send({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'p1', name: 'app', path: '/tmp/app', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'deliver'] });
 };
 await connectAgent();
 let rq = 0;
@@ -103,14 +103,12 @@ try {
   await cmd('Runtime.enable');
   await cmd('DOM.enable');
   await cmd('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-  const c = await creply({ t: 'task_create', title: '事项页改版', lead: true, text: '出电脑端和手机端两个方案' });
+  // 事项直接绑一个执行会话，稿子由它交
+  const c = await creply({ t: 'task_create', title: '事项页改版', text: '出事项页的交互稿（电脑端 + 手机端）', projectId: 'mac/p1', machineId: 'mac' });
   const A = c.data?.task?.id ?? c.task?.id;
-  let r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  const cw = await call(r.roundId, 'create_worker', { project: 'app', text: '出事项页的交互稿（电脑端 + 手机端）' });
-  const W = cw.data?.sessionId;
-  if (!W) throw new Error('create_worker 失败 ' + JSON.stringify(cw));
-  done(r.roundId);
-  await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
+  const W = c.data?.task?.sessionIds?.[0];
+  if (!W) throw new Error('task_create 失败 ' + JSON.stringify(c));
+  await waitFor((m) => m.t === 'run' && m.sessionId === W, '执行会话开始');
   send({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } });
   send({ t: 'event', sessionId: W, event: { kind: 'text', text: '先看前端代码里电脑端的真实布局，再画稿。' } });
   await sleep(300);
@@ -145,7 +143,7 @@ try {
   // 电脑上事项在右侧分栏（panel.js，iframe）里打开：卡片在分栏那份里，预览器交给外面这页
   const PD = `(document.body.classList.contains('has-panel') ? document.querySelector('#tpanel iframe').contentDocument : document)`;
   await ev(`location.hash = '#/t/${A}'; 1`);
-  check(await until(`${PD}.querySelectorAll('.ad-card').length >= 2`, 15000), '事项聊天里有两张稿卡片（电脑上在右侧分栏里）');
+  check(await until(`${PD}.querySelectorAll('.ad-card').length >= 2`, 15000), '事项（执行会话）里有两张稿卡片（电脑上在右侧分栏里）');
   await sleep(1500);
   const cards = JSON.parse(await ev(`JSON.stringify([...${PD}.querySelectorAll('.ad-card')].map((c) => ({ t: c.dataset.artTitle, desk: c.classList.contains('ad-desk'), meta: c.querySelector('.ad-card-meta').textContent, fw: parseFloat(c.querySelector('.ad-thumb iframe').style.width) })))`));
   const cd = cards.find((x) => x.t === '事项页·电脑'), cp = cards.find((x) => x.t === '事项页·手机');

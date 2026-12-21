@@ -52,7 +52,10 @@ function keepInPanel(h) {
 }
 
 /** 可以留在主区、上面再开分栏的页面；别的（新建会话、添加电脑……）开分栏时主区换回秘书 */
-const PANEL_BASES = ['', 'sup', 'tasks', 'needs', 'w', 'p', 'settings'];
+const PANEL_BASES = ['', 'sup', 'tasks', 'needs', 'todo', 'w', 'p', 'settings'];
+
+/** 左栏的几个同级主区（Awen、全部事项、待你处理、待办 / 备忘录）：在它们之间切换时右侧分栏保持开着 */
+const PANEL_KEEP_BASES = ['', 'sup', 'tasks', 'needs', 'todo'];
 
 /** 只在电脑（宽屏，isDesk）上开分栏；手机网页照旧整页切换（见文件头） */
 function panelOn() {
@@ -93,6 +96,24 @@ function panelTarget(hash) {
   return base + '~' + String(hash).slice(1);
 }
 
+/**
+ * 分栏开着时 go() 到另一个同级主区（左栏点 Awen / 待你处理 / 待办……）：主区换过去、分栏留着。
+ * 返回历史要重排成的那串（navReset）：“首页 →（主区）→ 主区 ~ 分栏”，关分栏就退回新主区，不回原来那个主区。
+ * 不适用返回 null。
+ */
+function panelKeepChain(hash) {
+  if (!panelOn()) return null;
+  const p = hashPanel(curHash());
+  hash = String(hash ?? '');
+  if (!p || hash.includes('~')) return null;
+  const base = hashBase(hash);
+  const parts = base.slice(2).split('/');
+  if (parts.length > 1 || !PANEL_KEEP_BASES.includes(parts[0])) return null;
+  if (base === hashBase(curHash())) return null; // 点的就是现在这个主区：不动
+  const head = base === '#/' || base === '#/sup' ? [] : ['#/'];
+  return [...head, base, base + '~' + p.slice(1)];
+}
+
 /** 只是分栏变了（主区还是同一页）：不重画主区，只同步分栏和左栏。返回 true 表示已处理 */
 function panelOnlyChange() {
   if (!panelOn() || !S.shownHash) return false;
@@ -112,7 +133,7 @@ function panelAdopt() {
   if (!panelOn() || curHash().includes('~')) return;
   const h = curHash();
   if (!panelable(h)) return;
-  history.replaceState(history.state, '', '#/~' + h.slice(1));
+  history.replaceState({ ...histState(histN()), ps: histN() }, '', '#/~' + h.slice(1)); // 分栏从这一条开始开着
   onLocation('none');
 }
 
@@ -140,7 +161,14 @@ function panelBoot() {
 function panelStart(hash, n) {
   if (EMBED || !String(hash).includes('~')) return undefined;
   const cur = history.state;
-  return curHash().includes('~') && cur?.d === PAGE_DOC && typeof cur.ps === 'number' ? cur.ps : n;
+  if (!curHash().includes('~')) return n;
+  // 当前开着分栏、却不知道从哪条开始的（极少见）：当作从第一条开始，关掉时整串退掉，不会退回之前开过的事项
+  return cur?.d === PAGE_DOC && typeof cur.ps === 'number' ? cur.ps : 0;
+}
+
+/** 这次加载时第一条记录的 state：地址里开着分栏（刷新、推送直接打开）就记下分栏从第 0 条开始（ps: 0） */
+function panelInitState(st) {
+  return !EMBED && location.hash.includes('~') ? { ...st, ps: st.n } : st;
 }
 
 function panelSync() {
@@ -184,9 +212,9 @@ function panelHead(box, p) {
   const parts = p.slice(1).split('/').filter(Boolean);
   const sid = parts[0] === 's' ? parts[1] : null;
   const t = sid ? taskOfSession(sid) : S.tasks.find((x) => x.id === decodeURIComponent(parts[1] ?? ''));
-  const title = t?.title ?? (sid ? shortTitle(S.sessions.get(sid)?.title ?? '工人') : parts[0] === 'new' ? '新会话' : '事项');
+  const title = t?.title ?? (sid ? shortTitle(S.sessions.get(sid)?.title ?? '执行 AI') : parts[0] === 'new' ? '新会话' : '事项');
   let tabs = '';
-  if (t) {
+  if (t && !t.direct) {
     const ss = taskSessions(t).filter((s) => !s.archivedAt || s.id === sid);
     tabs = `<a class="tp-tab${sid ? '' : ' on'}" href="#/t/${encodeURIComponent(t.id)}"${sid ? '' : ' aria-current="page"'}>${t.leadId ? roleTag('lead') : '<span>事项</span>'}</a>` +
       ss
@@ -199,19 +227,25 @@ function panelHead(box, p) {
       <div class="tp-title" title="${esc(title)}">${esc(title)}</div>
       <button class="icon-btn wide-only" data-tp="wide" aria-label="${wide ? '变窄' : '变宽'}" title="${wide ? '变窄' : '变宽'}"><span class="tp-x" aria-hidden="true">${wide ? '⇥' : '⇤'}</span></button>
       <button class="icon-btn wide-only" data-tp="close" aria-label="关闭" title="关闭（Esc）"><span class="tp-x" aria-hidden="true">×</span></button>
-    </div>${tabs ? `<nav class="tp-tabs" aria-label="负责 AI 和工人">${tabs}</nav>` : ''}`;
+    </div>${tabs ? `<nav class="tp-tabs" aria-label="负责 AI 和执行 AI">${tabs}</nav>` : ''}`;
   if (head.__html === html) return;
   head.innerHTML = head.__html = html;
   head.querySelector('.tp-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-/** 关掉分栏：退回打开它之前的那条历史（在分栏里切过的标签一起退掉）；从推送 / 刷新直接打开的，换成主区 */
+/**
+ * 关掉分栏：退回打开它之前的那条历史（在分栏里切过的标签、事项一起退掉）。
+ * 从推送 / 刷新直接打开的（分栏从第 0 条就开着，或不知道从哪条开始）：退回第 0 条换成主区，
+ * 中间切过的事项全部丢掉——点一次 × 就关干净，不会冒出刷新前开着的那个事项。
+ */
 function panelClose() {
   if (!panelCur()) return;
   const n = histN();
   const ps = history.state?.d === PAGE_DOC ? history.state.ps : undefined;
   if (typeof ps === 'number' && ps > 0 && n >= ps) return history.go(-(n - ps + 1));
-  history.replaceState(history.state, '', hashBase(curHash()));
+  const base = hashBase(curHash());
+  if (n > 0) return navReset([base], 'none');
+  history.replaceState(histState(0), '', base);
   onLocation('none');
 }
 

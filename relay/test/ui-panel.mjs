@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头）：电脑上事项和工人在右侧分栏打开，主区不换页（public/panel.js，方案 D）。
 // - 秘书聊天里写了草稿、滚动过：点左栏事项 / 秘书聊天里的事项卡片 → 地址 #/~/t/<id>，右侧分栏打开事项，主区还是原来那个节点，草稿、滚动都在
-// - 分栏顶上标签：负责 AI + 各工人；点工人标签 / 左栏工人行 / 分栏里的工人卡片 → 分栏里换成工人会话，主区不动
+// - 新流程的事项就是它的执行会话：分栏里打开的是那个会话页；分栏里跳到别的会话外面地址跟着变
 // - 后退回到上一个标签；关闭（× / Esc）回到只有主区，草稿还在；推送地址（errandOpenUrl）也是开分栏
 // - 刷新时地址就是事项页 / 事项的工人：直接在分栏里开
 // - 分栏里那份：没有左栏、横幅，事项 / 会话页没有“返回”和“回到事项”
@@ -26,13 +26,14 @@ const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name
 for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 fs.mkdirSync('out', { recursive: true });
 
-const FEATURES = ['lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree'];
+const FEATURES = ['secretary', 'supervisor', 'files', 'report_status', 'worktree'];
 const agentMsgs = [];
 const a = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=agtok-123456`);
 a.onmessage = (e) => {
   const m = JSON.parse(e.data);
   agentMsgs.push(m);
-  if (m.reqId && m.t !== 'sup_run') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
+  if (m.t === 'git' && m.op === 'info') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: { mode: 'worktree', dirty: 0, ahead: 0, gh: false } }));
+  else if (m.reqId && m.t !== 'sup_run') a.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (a.onopen = r));
 a.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: '家里Mac' }, projects: [{ id: 'game', name: 'game', path: '/tmp/game', isGit: true }], running: [], features: FEATURES }));
@@ -73,13 +74,15 @@ const FW = `document.querySelector('#tpanel iframe').contentWindow`;
 
 try {
   await cmd('Runtime.enable');
-  const c = await creply({ t: 'task_create', title: '做登录页', lead: true, text: '做登录页' });
-  const A = c.data?.task?.id ?? c.task?.id;
-  const r = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead' && m.taskId === A, '第一轮');
-  a.send(JSON.stringify({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' }));
-  const mk = async (text) => (await creply({ t: 'create_session', projectId: 'mac/game', text, taskId: A })).data.session.id;
-  const W1 = await mk('改登录页样式');
-  const W2 = await mk('修按钮颜色');
+  // 新流程：事项绑一个执行会话（W1）；W2 是另一件事项的执行会话
+  const mkTask = async (title) => {
+    const c = await creply({ t: 'task_create', title, text: title, projectId: 'mac/game', machineId: 'mac' });
+    const t = c.data?.task ?? c.task;
+    await waitFor((m) => m.t === 'run' && m.sessionId === t.sessionIds[0], `${title} 执行会话开始`);
+    return [t.id, t.sessionIds[0]];
+  };
+  const [A, W1] = await mkTask('做登录页');
+  const [, W2] = await mkTask('修按钮颜色');
   const loose = (await creply({ t: 'create_session', projectId: 'mac/game', text: '不属于事项的会话' })).data.session.id;
   await sleep(200);
   ev(W1, { kind: 'status', state: 'running' });
@@ -92,47 +95,24 @@ try {
   await cmd('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await sleep(600);
   await js(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
-  check(await until(`!!document.querySelector('#sup-chat #msg') && !!document.querySelector('#side .side-t')`), '电脑：秘书聊天和左栏事项都在');
+  check(await until(`!!document.querySelector('#sup-chat #msg') && !!document.querySelector('#side .side-t')`), '电脑：Awen 聊天和左栏事项都在');
   // 草稿 + 给主区节点打个记号（之后看是不是同一个节点，没重画）
-  await js(`(() => { const m = document.querySelector('#sup-chat #msg'); m.value = '秘书草稿'; m.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sup-chat').__mark = 1; return 1; })()`);
-  const sameMain = `(() => { const s = document.querySelector('#view #sup-chat'); return !!s && s.__mark === 1 && s.querySelector('#msg').value === '秘书草稿'; })()`;
+  await js(`(() => { const m = document.querySelector('#sup-chat #msg'); m.value = 'Awen 草稿'; m.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sup-chat').__mark = 1; return 1; })()`);
+  const sameMain = `(() => { const s = document.querySelector('#view #sup-chat'); return !!s && s.__mark === 1 && s.querySelector('#msg').value === 'Awen 草稿'; })()`;
 
   // 左栏点事项 → 分栏
   const n0 = await js('history.length');
   await js(`document.querySelector('#side a.side-t[href="#/t/${A}"]').click(); 1`);
   check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel')`), '点左栏事项：地址 #/~/t/<id>，右侧分栏打开', await js('location.hash'));
-  check(await until(`!!${F}?.querySelector('.task-page') && !!${F}.querySelector('#msg')`, 8000), '分栏里是事项页（和负责 AI 的聊天）');
+  check(await until(`!!${F}?.querySelector('#timeline') && !!${F}.querySelector('#msg')`, 8000), '分栏里是事项的执行会话页', await js(`String(${F}?.querySelector('#view')?.innerHTML).slice(0, 200)`));
   check(await js(sameMain), '主区还是原来的秘书聊天（没重画），草稿还在');
   check((await js('history.length')) === n0 + 1, '开分栏只多一条历史');
   check(await js(`${F}.documentElement.classList.contains('embed') && getComputedStyle(${F}.querySelector('#side')).display === 'none' && ${F}.querySelector('.bar .back')?.offsetParent === null`), '分栏里那份：没有左栏，事项页没有“返回”');
-  const tabs = JSON.parse(await js(`JSON.stringify([...document.querySelectorAll('#tpanel .tp-tab')].map((t) => [t.getAttribute('href'), t.classList.contains('on'), t.textContent.trim()]))`));
-  check(tabs.length === 3 && tabs[0][0] === `#/t/${A}` && tabs[0][1] && tabs[1][0] === `#/s/${W1}` && tabs[2][0] === `#/s/${W2}`, '分栏顶上标签：负责 AI + 两个工人，负责 AI 高亮', JSON.stringify(tabs));
   check(await js(`document.querySelector('#tpanel .tp-title').textContent === '做登录页'`), '分栏标题是事项名');
   check(await js(`document.querySelector('#side a.side-t[href="#/t/${A}"]').classList.contains('active')`), '左栏高亮这个事项');
-  // 负责 AI 的草稿
-  await js(`(() => { const m = ${F}.querySelector('#msg'); m.value = '负责AI草稿'; m.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
   await shot('out/panel-desktop-task.png');
 
-  // 点工人标签
-  await js(`document.querySelector('#tpanel .tp-tab[href="#/s/${W1}"]').click(); 1`);
-  check(await until(`location.hash === '#/~/s/${W1}' && ${F}.querySelector('#timeline')?.textContent.includes('正在改登录页的输入框')`, 8000), '点工人标签：分栏里换成工人会话', await js('location.hash'));
-  check(await js(sameMain), '主区还是原来的秘书聊天');
-  check(await js(`document.querySelector('#tpanel .tp-tab.on')?.getAttribute('href') === '#/s/${W1}'`), '工人标签高亮');
-  check(await js(`${F}.querySelector('#s-task')?.offsetParent === null && ${F}.querySelector('.bar .back')?.offsetParent === null`), '分栏里的会话页：没有“回到事项”和“返回”');
-  check(await js(`document.querySelector('#side a.side-ts[href="#/s/${W1}"]')?.classList.contains('active')`), '左栏高亮这个工人');
-  await shot('out/panel-desktop-worker.png');
-
-  // 左栏工人行
-  await js(`document.querySelector('#side a.side-ts[href="#/s/${W2}"]').click(); 1`);
-  check(await until(`location.hash === '#/~/s/${W2}' && ${F}.querySelector('#timeline')?.textContent.includes('按钮颜色改好了')`, 8000), '点左栏工人行：分栏换成那个工人');
-
-  // 后退：回到上一个工人
-  await js('history.back(); 1');
-  check(await until(`location.hash === '#/~/s/${W1}' && ${F}.querySelector('#timeline')?.textContent.includes('正在改登录页的输入框')`, 8000), '后退：分栏回到上一个工人');
-  // 分栏里点“负责 AI”标签回去：草稿还在
-  await js(`document.querySelector('#tpanel .tp-tab[href="#/t/${A}"]').click(); 1`);
-  check(await until(`location.hash === '#/~/t/${A}' && ${F}.querySelector('#msg')?.value === '负责AI草稿'`, 8000), '切回负责 AI：它的草稿还在');
-  // 分栏里面点链接（工人列表里的工人）：外面地址跟着变
+  // 分栏里面点链接（别的会话）：外面地址跟着变
   await js(`${FW}.go('#/s/${W2}'); 1`);
   check(await until(`location.hash === '#/~/s/${W2}'`), '分栏里面跳到工人：外面地址跟着变', await js('location.hash'));
   check((await js(`${FW}.history.length`)) >= 1 && (await js(`${FW}.location.hash`)) === `#/s/${W2}`, '里面那份也到了那个工人');
@@ -145,14 +125,16 @@ try {
   await js(`${FW}.go('#/settings'); 1`);
   check(await until(`location.hash === '#/settings' && !document.body.classList.contains('has-panel')`), '分栏里去设置：主区打开设置，分栏关掉', await js('location.hash'));
   await js('history.back(); 1');
-  check(await until(`location.hash === '#/~/s/${W2}' && document.body.classList.contains('has-panel')`), '后退：回到秘书 + 分栏', await js('location.hash'));
-  check(await until(`!!document.querySelector('#view #sup-chat #msg') && document.querySelector('#view #sup-chat #msg').value === '秘书草稿'`), '秘书草稿还在（重画过也恢复）');
+  check(await until(`location.hash === '#/' && !document.body.classList.contains('has-panel')`), '设置后退：回 Awen 首页，不再冒出之前开着的分栏（用户 12-18）', await js('location.hash'));
+  check(await until(`!!document.querySelector('#view #sup-chat #msg') && document.querySelector('#view #sup-chat #msg').value === 'Awen 草稿'`), 'Awen 草稿还在（重画过也恢复）');
   await js(`document.querySelector('#sup-chat').__mark = 1; 1`);
 
+  await js(`go('#/s/${W2}'); 1`); // 重新开分栏，再测关闭
+  check(await until(`location.hash === '#/~/s/${W2}' && document.body.classList.contains('has-panel')`), '再从 Awen 打开分栏', await js('location.hash'));
   // 关闭（×）
   await js(`document.querySelector('#tpanel [data-tp="close"].wide-only, #tpanel .tp-top [data-tp="close"]:last-child').click(); 1`);
   check(await until(`!document.body.classList.contains('has-panel') && !location.hash.includes('~')`), '点 × 关闭分栏', await js('location.hash'));
-  check(await js(sameMain), '关掉后主区还是原来的秘书聊天，草稿还在');
+  check(await js(sameMain), '关掉后主区还是原来的 Awen 聊天，草稿还在');
 
   // 秘书聊天里的事项卡片（从推送地址开：errandOpenUrl）
   await js(`errandOpenUrl('/#/t/${A}/ask'); 1`);
@@ -168,25 +150,54 @@ try {
 
   // 刷新：地址是事项 / 事项的工人
   await js(`history.replaceState(null, '', '#/t/${A}'); location.reload(); 1`);
-  check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel') && !!document.querySelector('#view #sup-chat')`, 8000), '刷新时地址是事项页：秘书 + 分栏', await js('location.hash'));
+  check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel') && !!document.querySelector('#view #sup-chat')`, 8000), '刷新时地址是事项页：Awen + 分栏', await js('location.hash'));
   await js(`history.replaceState(null, '', '#/s/${W1}'); location.reload(); 1`);
   check(await until(`location.hash === '#/~/s/${W1}' && document.body.classList.contains('has-panel') && !!${F}?.querySelector('#timeline')`, 10000), '刷新时地址是事项的工人：数据到了换成分栏', await js('location.hash'));
   // 返回按钮（goBack）在刷新后第一页：关分栏
   await js(`goBack(); 1`);
-  check(await until(`!document.body.classList.contains('has-panel') && location.hash === '#/'`), '刷新后的第一页按返回：关掉分栏回秘书', await js('location.hash'));
+  check(await until(`!document.body.classList.contains('has-panel') && location.hash === '#/'`), '刷新后的第一页按返回：关掉分栏回 Awen', await js('location.hash'));
 
   // 窗口变窄：开着的分栏换成整页
   await js(`go('#/t/${A}'); 1`);
   await until(`document.body.classList.contains('has-panel')`);
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  check(await until(`location.hash === '#/t/${A}' && !!document.querySelector('#view .task-page')`), '窗口变窄：分栏里的事项换成整页', await js('location.hash'));
+  check(await until(`location.hash === '#/t/${A}' && !!document.querySelector('#view #timeline')`), '窗口变窄：分栏里的事项换成整页', await js('location.hash'));
   // 手机：照旧整页
   await js(`go('#/'); 1`);
   await until(`!!document.querySelector('#view #sup-chat')`);
   await js(`go('#/s/${W1}'); 1`);
   check(await until(`location.hash === '#/s/${W1}' && !document.body.classList.contains('has-panel') && !!document.querySelector('#view #timeline')`), '手机：工人会话照旧整页打开');
-  check(await until(`!!document.querySelector('#s-task') && !document.querySelector('#s-task').hidden`), '手机：会话页照旧有“回到事项”', await js(`document.querySelector('#s-task')?.outerHTML`));
   await shot('out/panel-mobile-session.png');
+  // 只丢掉这个会话的首屏请求，其他消息保持畅通。第二次仍须从头取历史。
+  await js(`window.realSend = wsSend; window.attempts = [];
+    wsSend = m => {
+      if (m.t === 'subscribe' && m.sessionId === '${W2}') {
+        attempts.push(m.afterSeq);
+        if (attempts.length === 1) return true;
+      }
+      return realSend(m);
+    };
+    go('#/s/${W2}'); 1`);
+  check(await until(`!!document.querySelector('#timeline .tl-loading')`), '手机：首屏请求丢失时保留加载提示');
+  check(await until(`document.querySelector('#timeline')?.textContent.includes('按钮颜色改好了')`, 8500), '手机：自动重试取回历史');
+  check(await js(`attempts.join() === '0,0' && !document.querySelector('#timeline .tl-loading')`), '手机：只补发一次首屏请求');
+  // 模拟重启：旧连接上历史未到就断开，重连后应直接取回首屏。
+  await js(`attempts = []; S.events.delete('${W2}'); render(); S.ws.close(); 1`);
+  check(await until(`attempts.join() === '0,0' && document.querySelector('#timeline')?.textContent.includes('按钮颜色改好了')`, 4000), '手机：断线重连后立即补回历史');
+  await js(`S.events.delete('${W2}'); attempts = [];
+    wsSend = m => {
+      if (m.t !== 'subscribe' || m.sessionId !== '${W2}') return realSend(m);
+      attempts.push(m.afterSeq);
+      return attempts.length <= 2 || realSend(m);
+    };
+    render(); document.querySelector('#msg').value = '未发的草稿'; 1`);
+  check(await until(`!!document.querySelector('#timeline .tl-loading button')`, 13500), '手机：连续超时显示手动重试');
+  await js(`document.querySelector('#timeline .tl-loading button')?.click(); 1`);
+  check(await until(`attempts.length === 3 && document.querySelector('#timeline')?.textContent.includes('按钮颜色改好了') && document.querySelector('#msg').value === '未发的草稿'`), '手机：手动重试保留草稿');
+  await js(`S.events.delete('${W2}'); attempts = []; render();
+    onMessage({t:'events',sessionId:'${W2}',events:[],more:false}); 1`);
+  check(await js(`!document.querySelector('#timeline .tl-loading') && S.events.get('${W2}').loaded`), '手机：空历史也结束加载');
+  await js(`wsSend = realSend; go('#/s/${W1}'); 1`);
   // 变宽：整页的事项工人换成分栏
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   check(await until(`location.hash === '#/~/s/${W1}' && document.body.classList.contains('has-panel')`), '窗口变宽：事项的工人换成分栏', await js('location.hash'));

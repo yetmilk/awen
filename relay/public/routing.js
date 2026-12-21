@@ -1,9 +1,9 @@
 'use strict';
 
-// ============ 设置 → 按能力分工（#/settings/routing） ============
+// ============ 设置 → AI 模型（#/settings/model，兼容 #/settings/routing） ============
 // 分工表：什么活（写代码、前端、画图……）交给哪个模型；每行标来源（AI 推荐 / 你改的 / 出厂），没连上的那家不出现在下拉里，
 // 选的那家断开了自动退回到能用的。“让 AI 重新调研并推荐”：用你自己连上的模型联网调研（进行中 → 结果带来源和可信度 → 采纳 / 逐条改 / 先不用），
-// 只有一家时提示可信度较低。恢复出厂默认会先确认。
+// 只有一家时提示可信度较低。恢复出厂推荐会先确认。
 // 数据走 WebSocket：routing_get / routing_set / routing_adopt / routing_reset / routing_remind / routing_research / routing_research_cancel / routing_research_drop（relay/src/routing.ts）。
 // 本文件在 settings.js 之后、app.js 之前加载；用到的 S、$、esc、ic、request、toast、sheet、setConfirm、route、storage 都是全局的。
 
@@ -15,8 +15,8 @@ const RT_ORIGIN = { ai: ['ai', 'AI'], user: ['me', '你改的'], factory: ['fb',
 const RT_REMIND = [[60, '每 2 个月'], [30, '每月'], [0, '不提醒']];
 
 // 只显示各家接口给的原始型号 ID（不起“旗舰”之类的名字）；svg = 不用画图模型
-const rtLabel = (id) => (!id ? '（没有能用的）' : id === RT.data?.noModel ? 'SVG / 网页（不用画图模型）' : mpName(id)); // 友好名（modelpick.js），原始 ID 在选型号面板的“更多型号”里
-const rtProv = (id) => (!id || id === RT.data?.noModel ? 'none' : /^(claude|opus|sonnet|haiku)/i.test(id) ? 'claude' : 'openai');
+const rtLabel = (id) => (!id ? '（没有能用的）' : id === RT.data?.noModel ? 'SVG / 网页（不用画图模型）' : mpName(id));
+const rtProv = (id) => (!id || id === RT.data?.noModel ? 'none' : /^(claude|opus|sonnet|haiku)/i.test(id) ? 'claude' : /^(gemini|gemma)-/i.test(id) ? 'google' : 'openai');
 const rtDot = (id) => `<i class="rt-dot rt-${esc(rtProv(id))}"></i>`;
 const rtDate = (ts) => {
   const d = new Date(ts);
@@ -36,7 +36,7 @@ function rtLoad(quiet) {
       RT.loading = false;
       if (!quiet || RT.data) rtPaint();
       const r = route();
-      if (RT.data && r.name === 'settings' && !r.sub) renderSettings();
+      if (RT.data && r.name === 'settings' && (!r.sub || r.sub === 'model')) renderSettings();
     });
 }
 
@@ -67,8 +67,8 @@ function rtPollOn() {
       .then((d) => {
         rtSet(d);
         const r = route();
-        if (r.name === 'settings' && r.sub === 'routing') rtPaint();
-        else if (r.name === 'settings' && !r.sub) renderSettings();
+        if (r.name === 'settings' && ['routing', 'ai'].includes(r.sub)) rtPaint();
+        else if (r.name === 'settings' && (!r.sub || r.sub === 'model')) renderSettings();
       })
       .catch(() => {});
   }, 2000);
@@ -87,27 +87,9 @@ function rtInitPicks() {
   }
 }
 
-/** 设置首页那一行 */
-function routingSettingsRow() {
-  if (!RT.data && !RT.loading && !RT.err && S.connected) setTimeout(() => rtLoad(true), 0);
-  const d = RT.data;
-  const isNew = !storage.get(RT_HINT_KEY);
-  let sub = '写代码、画图、聊天各交给擅长的模型';
-  let right = '';
-  if (d) {
-    sub = d.table.meta.kind === 'ai' ? `AI 推荐 · ${rtDate(d.table.meta.at)}${d.table.meta.low ? ' · 可信度较低' : ''}` : `出厂默认（调研于 ${d.factory.date}）`;
-    sub += ` · ${d.providers.ready.map((p) => (p === 'claude' ? 'Claude' : 'ChatGPT')).join(' + ')}`;
-    if (d.research) right = '<span class="ok-text">调研中</span>';
-    else if (d.pending?.recs.length) right = warnTxt('有新推荐');
-    else if (d.stale) right = warnTxt('建议重新调研');
-  }
-  return setRow(`按能力分工${isNew ? ' <span class="tag new">新</span>' : ''}`, esc(sub), right, '#/settings/routing');
-}
-
-function settingsRouting() {
-  if (!RT.data && !RT.loading) setTimeout(() => rtLoad(), 0);
-  else if (RT.data) setTimeout(() => rtLoad(true), 0); // 进来时刷新一次（电脑可能刚连上另一家）
-  return `<div id="rt-body">${rtBody()}</div>`;
+function settingsRouting(refresh) {
+  if (refresh && !RT.loading) setTimeout(() => rtLoad(!!RT.data), 0);
+  return `<div id="rt-body" data-mode="${RT.view}">${rtBody()}</div>`;
 }
 
 function rtPaint() {
@@ -115,25 +97,29 @@ function rtPaint() {
   if (!b) return;
   const keep = $('#settings-page')?.scrollTop;
   b.innerHTML = rtBody();
-  if (keep != null) $('#settings-page').scrollTop = keep;
+  if (b.dataset.mode !== RT.view) {
+    b.dataset.mode = RT.view;
+    b.scrollIntoView({ block: 'start' });
+  } else if (keep != null) $('#settings-page').scrollTop = keep;
 }
 
 function rtBody() {
   const d = RT.data;
-  if (!d) return RT.err ? `<p class="err-text small sg-empty">读不到分工设置：${esc(RT.err)} <button class="small-btn ghost" data-action="rt-reload">重试</button></p>` : '<p class="muted small sg-empty">正在读取…</p>';
+  if (!d) return settingsModelLinks() + settingsEfforts() + (RT.err ? `<p class="err-text small sg-empty">读不到分工设置：${esc(RT.err)} <button class="small-btn ghost" data-action="rt-reload">重试</button></p>` : '<p class="muted small sg-empty">正在读取…</p>');
   if (RT.view === 'run' && d.research) return rtRun(d);
   if (RT.view === 'out' && d.pending?.recs.length) return rtOut(d);
   return rtMain(d);
 }
 
 const rtSingle = (d) => d.providers.ready.length === 1;
-const rtProvName = (p) => (p === 'claude' ? 'Claude' : 'ChatGPT');
+const rtProvName = (p) => (p === 'claude' ? 'Claude' : p === 'google' ? 'Gemini' : 'ChatGPT');
 
 // ---------- 分工设置 ----------
 
 function rtMain(d) {
   const t = d.table;
-  const edited = Object.values(t.rows).filter((r) => r.origin === 'user').length;
+  const workers = d.roles.filter(r => !['secretary', 'lead', 'light'].includes(r.id));
+  const edited = workers.filter(r => t.rows[r.id].origin === 'user').length;
   const src =
     t.meta.kind === 'ai'
       ? `<b>当前来源：AI 推荐${edited ? ` + 你改了 ${edited} 项` : ''}</b><div class="sg-sub">${rtDate(t.meta.at)} 由 ${esc(t.meta.by.join(' + ') || 'AI')} 联网调研 · 可信度 ${t.meta.low ? '<span class="rt-tag y">较低</span>' : '<span class="rt-tag g">中</span>'}</div>`
@@ -150,7 +136,7 @@ function rtMain(d) {
     : d.pending?.errors?.length
       ? `<p class="rt-warn">上次调研没有成功：${esc(d.pending.errors.join('；'))} <button class="small-btn ghost" data-action="rt-drop">知道了</button></p>`
       : '';
-  const rows = d.roles
+  const rows = workers
     .map((r) => {
       const row = t.rows[r.id];
       const eff = d.effective[r.id];
@@ -164,16 +150,18 @@ function rtMain(d) {
     .join('');
   const running = !!d.research;
   const provs = rtProviders(d);
-  return `${hint}<div class="card rt-src">${src}</div>${pending}${single}${stale}
-    <h2>什么活交给谁 <span class="rt-legend"><span class="rt-badge ai">AI</span><span class="rt-badge me">你改的</span><span class="rt-badge fb">出厂</span></span></h2>
+  return `${setHeading('各类活默认模型')}
     <div class="list sg-list">${rows}</div>
+    ${settingsModelLinks()}${settingsEfforts()}
+    ${setHeading('分工建议')}
+    ${hint}<div class="card rt-src">${src}</div>${pending}${single}${stale}
     <div class="rt-acts">
       <button type="button" class="small-btn rt-go" data-action="${running ? 'rt-view' : 'rt-research'}" data-v="run">${running ? '⏳ 调研进行中，点击查看' : '🔍 让 AI 重新调研并推荐'}</button>
-      <button type="button" class="small-btn ghost" data-action="rt-factory">恢复出厂默认</button>
+      <button type="button" class="small-btn ghost" data-action="rt-factory">恢复出厂推荐</button>
     </div>
-    <p class="hint">调研用你自己连上的模型（${esc(d.researchers.map((r) => r.by).join('、') || '暂时没有能调研的电脑')}），预计 3–5 分钟，花费约等于一次普通对话的几倍。负责 AI 开工人时按这张表定型号（同一台电脑上用得了的才派）。</p>
-    <h2>已连接的模型账号</h2><div class="list sg-list">${provs}</div>
-    <h2>多久提醒重新调研</h2>
+    <p class="hint">调研用你自己连上的模型（${esc(d.researchers.map((r) => r.by).join('、') || '暂时没有能调研的电脑')}），预计 3–5 分钟，花费约等于一次普通对话的几倍。开事项时按这张表定型号（只用那台电脑上用得了的）。</p>
+    ${setHeading('已连接的模型账号', 'machine')}<div class="list sg-list">${provs}</div>
+    ${setHeading('多久提醒重新调研')}
     <div class="list sg-list"><div class="row sg-row"><div class="row-main"><div class="sg-title">提醒</div><div class="sg-sub">模型更新很快；到期只提醒，不会自己改</div></div>
       <select class="rt-sel" data-rt-remind aria-label="多久提醒重新调研">${RT_REMIND.map(([v, l]) => `<option value="${v}"${v === t.remindDays ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
     ${rtFactory(d)}`;
@@ -195,7 +183,7 @@ function rtProviders(d) {
 
 function rtFactory(d) {
   const open = RT.open.has('factory');
-  const rows = d.roles
+  const rows = d.roles.filter(r => !['secretary', 'lead', 'light'].includes(r.id))
     .map((r) => {
       const f = d.factory.rows[r.id];
       return `<div class="rt-res"><div class="rt-res-top"><b>${esc(r.label)}</b><span class="rt-tag ${RT_CONF_CLS[f.confidence]}">可信度 ${RT_CONF[f.confidence]}</span></div>
@@ -240,6 +228,13 @@ function rtRun(d) {
 
 function rtOut(d) {
   const p = d.pending;
+  // 其他设备改了默认值时，推荐对照也使用最新广播。
+  const st = S.supervisor?.settings;
+  if (st) {
+    d.effective.secretary.model = mpResolve(st.model || SEC_DEFAULT_MODEL);
+    d.effective.lead.model = lmDefault();
+    d.effective.light.model = mpResolve(st.models?.light || S.supervisor.lightDefault || 'haiku');
+  }
   const changed = p.recs.filter((r) => r.options || r.model !== d.effective[r.role]?.model).length;
   const head = `<div class="card rt-src"><b>由 ${esc(p.by.join(' + '))} 调研 · ${changed} 项和现在不同</b>
     <div class="sg-sub">${esc(rtDate(p.at))} · 整体可信度 ${p.low ? '<span class="rt-tag y">较低</span>（只有一家自己查）' : '<span class="rt-tag g">中</span>（几家交叉核对）'}</div>
@@ -316,7 +311,6 @@ Object.assign(SETTINGS_UI_ACTIONS, {
     if (RT.view === 'set' && RT.data?.research) toast('调研在后台继续，做完会通知你');
     if (RT.view === 'out') rtInitPicks();
     rtPaint();
-    $('#settings-page') && ($('#settings-page').scrollTop = 0);
   },
   'rt-research': () => {
     storage.set(RT_HINT_KEY, '1');
@@ -342,13 +336,13 @@ Object.assign(SETTINGS_UI_ACTIONS, {
     rtDo({ t: 'routing_adopt', all: true }, (d) => `已采纳 ${d.changed ?? 0} 项改动；还可以在表里逐行改`);
   },
   'rt-factory': () =>
-    setConfirm('恢复出厂默认？', '恢复出厂默认', `分工表回到 ${RT.data?.factory.date ?? ''} 的出厂推荐；之前的 AI 推荐留在历史里。`, () => rtDo({ t: 'routing_reset' }, '已恢复出厂默认')),
+    setConfirm('恢复出厂推荐？', '恢复出厂推荐', `只恢复各类活的出厂推荐。Awen、负责 AI 和整理记忆的默认模型不变。`, () => rtDo({ t: 'routing_reset' }, '已恢复出厂推荐')),
   'rt-connect': () => (location.hash = '#/settings/models'),
   'rt-pick': (el) => rtPicker(el.dataset.role),
 });
 
 // ---------- 选型号面板 ----------
-// 用全产品共用的选型号面板（modelpick.js）：按 Claude / OpenAI 分页点选；不适合这项活的（比如画图选了文字模型）不列在卡片里，在“更多型号”里灰掉。
+// 用全产品共用的选型号面板（modelpick.js）：按 Claude / OpenAI 分页点选；不适合这项活的型号灰掉。
 function rtPicker(role) {
   const d = RT.data;
   if (!d) return;
@@ -362,6 +356,6 @@ function rtPicker(role) {
     def: { label: `出厂推荐（现在是 ${rtLabel(fac)}）`, sub: '跟着各电脑的型号列表自动挑', dot: fac },
     extras: role === 'art' ? [{ id: d.noModel, label: rtLabel(d.noModel), sub: '不画位图，用 SVG / 网页画' }] : [],
     fit: (m) => ok.has(m.id) || '不适合这项活',
-    onPick: (id) => rtDo({ t: 'routing_set', role, model: id }, id ? `已改为 ${rtLabel(id)}，新派的活生效` : '已改回出厂推荐'),
+    onPick: (id) => rtDo({ t: 'routing_set', role, model: id }, id ? `分工表已保存为 ${rtLabel(id)}` : '已改回出厂推荐'),
   });
 }

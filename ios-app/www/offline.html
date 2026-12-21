@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Awen</title>
+  <style>
+    :root { --bg: #f4efe4; --text: #1c2722; --muted: #6e7972; --accent: #2f5d4d; color-scheme: light; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f1714; --text: #eef0e7; --muted: #96a39a; --accent: #2f6b57; color-scheme: dark; }
+    }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.5 system-ui, -apple-system, "Noto Sans SC", sans-serif; }
+    main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; box-sizing: border-box; text-align: center; gap: 12px; }
+    p { margin: 0; color: var(--muted); }
+    button { margin-top: 12px; border: 0; border-radius: 10px; padding: 10px 28px; font: inherit;
+      background: var(--accent); color: #fff; }
+  </style>
+</head>
+<body>
+  <main>
+    <h2 style="margin:0">连不上 Awen</h2>
+    <p>检查一下网络，或者服务器是否在运行。</p>
+    <button id="retry">重试</button>
+  </main>
+  <script>
+    // 这一页由 App 在服务器地址下本地提供（同源），回到 "/" 就是重新加载 Awen
+    document.getElementById('retry').onclick = function () { location.replace('/'); };
+  </script>
+</body>
+</html>

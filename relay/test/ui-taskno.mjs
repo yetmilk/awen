@@ -63,7 +63,7 @@ const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { f
 try {
   // 秘书开两个事项
   csend({ t: 'sup_send', text: '开两个事项' });
-  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书用户轮');
+  const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const a = await call(sec.roundId, 'create_task', { title: '短信登录', text: '做短信登录' });
   const b = await call(sec.roundId, 'create_task', { title: '排行榜改版', text: '改排行榜' });
   const A = a.data.taskId, B = b.data.taskId;
@@ -86,8 +86,8 @@ try {
   done(lr.roundId);
   // 秘书下一轮的输入里事项带编号
   csend({ t: 'sup_send', text: '2号怎么样了' });
-  const sec2 = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', '秘书第二轮');
-  check(/（编号 2） /.test(sec2.prompt ?? '') && /“编号 N”是事项编号/.test(sec2.prompt ?? ''), '秘书输入里事项带编号、写了编号的用法');
+  const sec2 = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 第二轮');
+  check(/（编号 2） /.test(sec2.prompt ?? '') && /“编号 N”是事项编号/.test(sec2.prompt ?? ''), 'Awen 输入里事项带编号、写了编号的用法');
   const rl = await call(sec2.roundId, 'relay_to_task', { taskId: '#2', text: '用户问进展' });
   check(rl.ok, 'relay_to_task 的 taskId 写编号也能转', JSON.stringify(rl).slice(0, 300));
   await call(sec2.roundId, 'post_message', { title: '排行榜改版在办', tasks: [B] });
@@ -99,7 +99,7 @@ try {
   await ev(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/'; location.reload(); 1`);
   await sleep(2500);
   const cards = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('#timeline [data-tcard]')].map((c) => ({ id: c.dataset.tcard, no: c.querySelector('.tno')?.textContent, text: c.textContent })))`));
-  check(cards.some((c) => c.id === A && c.no === '#1') && cards.some((c) => c.id === B && c.no === '#2'), '秘书聊天里的事项卡片标题前有编号', JSON.stringify(cards));
+  check(cards.some((c) => c.id === A && c.no === '#1') && cards.some((c) => c.id === B && c.no === '#2'), 'Awen 聊天里的事项卡片标题前有编号', JSON.stringify(cards));
   await shot('out/taskno-secretary.png');
   await ev(`location.hash = '#/tasks'; 1`);
   await sleep(1200);

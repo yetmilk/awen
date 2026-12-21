@@ -43,18 +43,26 @@ function lnk(file, target, args) {
   execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true });
 }
 
-test('scriptRef / pickLegacy：只认引用了 Awen 接活脚本的启动项', () => {
+test('scriptRef / pickLegacy：只认引用了 Awen 接活脚本的启动项', (t) => {
   const env = setup();
-  const vbs = path.join(env.agent, 'start-hidden.vbs');
+  // 启动项里始终是 Windows 命令行。非 Windows 上把解析出的目录映射到真实的临时文件夹。
+  const agent = IS_WIN ? env.agent : 'C:\\Awen Test\\agent';
+  const other = IS_WIN ? env.other : 'C:\\other-app';
+  if (!IS_WIN) {
+    const dirs = new Map([[agent, env.agent], [other, env.other]]);
+    const dirname = path.dirname;
+    t.mock.method(path, 'dirname', file => dirs.get(path.win32.dirname(file)) ?? dirname(file));
+  }
+  const vbs = path.win32.join(agent, 'start-hidden.vbs');
   assert.equal(scriptRef(`"${vbs}"`), vbs);
   const picked = pickLegacy([
     { kind: 'startup', path: 'a.lnk', target: 'C:\\Windows\\System32\\wscript.exe', args: `"${vbs}"` },
-    { kind: 'task', path: '\\Errand', target: 'powershell.exe', args: `-File "${path.join(env.agent, 'start.ps1')}"` },
-    { kind: 'startup', path: 'b.lnk', target: 'powershell.exe', args: `-File "${path.join(env.other, 'start.ps1')}"` },
+    { kind: 'task', path: '\\Errand', target: 'powershell.exe', args: `-File "${path.win32.join(agent, 'start.ps1')}"` },
+    { kind: 'startup', path: 'b.lnk', target: 'powershell.exe', args: `-File "${path.win32.join(other, 'start.ps1')}"` },
     { kind: 'startup', path: 'c.lnk', target: 'C:\\Program Files\\Foo\\foo.exe', args: '' },
   ]);
   assert.deepEqual(picked.map((p) => p.path), ['a.lnk', '\\Errand']);
-  assert.equal(picked[1].starter, vbs, '有 start-hidden.vbs 时用它');
+  assert.equal(picked[1].starter, path.join(env.agent, 'start-hidden.vbs'), '有 start-hidden.vbs 时用它');
 });
 
 test('开关：关着时不迁移；打开后记住状态', async () => {

@@ -1,5 +1,5 @@
 // 电脑在线、但网络调不通它用的模型引擎（没开 VPN 时的 HTTP 403 地区拦截、连不上……，relay 的 MachineInfo.net，见 relay/src/netstate.ts）：
-// - 用到的引擎全不通：按离线处理（不派新活），界面上显示“网络不可用：…”而不是普通的“在线”；
+// - 用到的引擎全不通：按离线处理（先不开新事项），界面上显示“网络不可用：…”而不是普通的“在线”；
 // - 部分引擎不通（net.engines 里 ok 为 false 的）：照常在线，标出哪个引擎不可用、什么原因（不往它派这个引擎的活）。
 // app.js / settings.js 在显示在线状态的地方调用这里的函数。
 
@@ -26,12 +26,12 @@ function netPartial(m) {
   return m.net.engines.filter((e) => e && e.ok === false).map((e) => ({ label: e.label || e.engine, text: `网络不可用：${e.reason || `连不上 ${e.label || e.engine}`}${netWhere(e, m.net)}` }));
 }
 
-/** 状态一行：全不通 → “网络不可用：…”；部分不通 → “在线 · 网络不可用：<引擎>…（不派这个引擎的活）”；其他返回 '' */
+/** 状态一行：全不通 → “网络不可用：…”；部分不通 → “在线 · 网络不可用：<引擎>…（先不用这个引擎）”；其他返回 '' */
 function netLine(m) {
   const all = netBadText(m);
   if (all) return all;
   const part = netPartial(m);
-  return part.length ? `在线 · ${part.map((p) => p.text).join('；')}（不派这个引擎的活）` : '';
+  return part.length ? `在线 · ${part.map((p) => p.text).join('；')}（先不用这个引擎）` : '';
 }
 
 /** 在线状态的短标签：在线 / 网络不可用 / 离线 */
@@ -44,6 +44,6 @@ function netBadTag(m) {
   const t = netBadText(m);
   if (t) return `<span class="net-bad" title="${esc(t)}">网络不可用</span>`;
   return netPartial(m)
-    .map((p) => `<span class="net-bad net-part" title="${esc(p.text + '（不派这个引擎的活）')}">${esc(p.label)} 不可用</span>`)
+    .map((p) => `<span class="net-bad net-part" title="${esc(p.text + '（先不用这个引擎）')}">${esc(p.label)} 不可用</span>`)
     .join('');
 }

@@ -27,8 +27,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: ${{ matrix.pkg }}/package-lock.json
+          cache-dependency-path: |
+            agent/package-lock.json
+            relay/package-lock.json
       - run: npm ci --no-audit --no-fund
+      # relay 的类型检查会读到 ../agent 的源码（共用的 shared/ 和 agent 模块），要先装好 agent 的依赖
+      - if: matrix.pkg == 'relay'
+        run: npm ci --no-audit --no-fund
+        working-directory: agent
       - name: Type check
         run: npx tsc --noEmit
       - name: Unit tests

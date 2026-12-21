@@ -52,7 +52,7 @@ export function injectRefusal(o: {
   sameModel: boolean;
 }): string | undefined {
   if (!o.live || o.ended || o.parked) return '工人这一轮刚好结束了';
-  if (!o.canResume) return '系统授权的消息要等这一轮做完再发';
+  if (!o.canResume) return '系统的执行消息要等这一轮做完再发';
   if (!o.sameModel) return '换了模型，要等这一轮做完再发';
   return undefined;
 }

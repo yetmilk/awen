@@ -1,7 +1,7 @@
 'use strict';
 
-// ============ 设置 → 模型账号（#/settings/models） ============
-// 每台电脑一张卡：Claude 一行、ChatGPT / OpenAI 一行；点“接入”展开，选「订阅登录」（Codex 设备码，手机上就能做完）或「API Key」。
+// ============ 设置 → AI 模型 → 模型账号和额度（#/settings/models） ============
+// 先选电脑，Claude 账号与 ChatGPT / OpenAI 分组显示；点“接入”展开，选「订阅登录」（Codex 设备码，手机上就能做完）或「API Key」。
 // 凭据只存在那台电脑上：
 // - API Key：用那台电脑上报的公钥在手机上加密（WebCrypto RSA-OAEP / SHA-256）后再发，relay 只转发密文；输入框的内容不存 storage、不回显；
 // - 订阅登录：电脑上跑 codex login --device-auth，这里显示登录页地址和一次性验证码，用户在手机浏览器里登录。
@@ -30,13 +30,6 @@ function cnLoad(quiet) {
     });
 }
 
-/** 设置首页那一行 */
-function connectSettingsRow() {
-  const ms = S.machines ?? [];
-  const tip = ms.length ? '每台电脑接入 ChatGPT 订阅或 OpenAI API Key' : '先添加电脑';
-  return setRow('模型账号', esc(tip), '', '#/settings/models');
-}
-
 function settingsModels() {
   setTimeout(() => cnLoad(!!CN.data), 0);
   cnPollOn();
@@ -49,7 +42,7 @@ function cnPollOn() {
   CN.poll = setInterval(() => {
     const r = route();
     if (r.name !== 'settings' || r.sub !== 'models') return cnPollOff();
-    const active = (CN.data?.machines ?? []).some((m) => m.state && (m.state.codex.installing || m.state.busy || ['starting', 'code'].includes(m.state.login?.phase)));
+    const active = (CN.data?.machines ?? []).some((m) => m.state && (m.state.codex.installing || m.state.busy || ['starting', 'code'].includes(m.state.login?.phase) || (typeof gmActive === 'function' && gmActive(m))));
     if (active || Date.now() % 10_000 < 2_000) cnLoad(true);
   }, 2000);
 }
@@ -66,7 +59,11 @@ function cnPaint() {
   for (const el of b.querySelectorAll('[data-cn-key]')) drafts[el.dataset.cnKey] = el.value;
   const focus = document.activeElement?.dataset?.cnKey;
   const keep = $('#settings-page')?.scrollTop;
-  b.innerHTML = cnBody();
+  const html = cnBody();
+  if (b.__html === html) return; // 轮询拿到的内容没变：不重画，免得闪一下、滚动跳
+  b.__html = html;
+  b.innerHTML = html;
+  fillLocalSettings();
   for (const el of b.querySelectorAll('[data-cn-key]')) {
     el.value = drafts[el.dataset.cnKey] ?? '';
     if (focus === el.dataset.cnKey) el.focus();
@@ -77,10 +74,25 @@ function cnPaint() {
 function cnBody() {
   const d = CN.data;
   if (!d) return CN.err ? `<p class="err-text small sg-empty">读不到：${esc(CN.err)} <button class="small-btn ghost" data-action="cn-reload">重试</button></p>` : '<p class="muted small sg-empty">正在读取…</p>';
-  if (!d.machines.length) return '<p class="muted small sg-empty">还没有电脑。先在 设置 → 添加电脑 里连上一台。</p>';
-  return `<p class="hint cn-top">账号接在哪台电脑上，就只在那台电脑上生效；Key 和登录凭据只存在那台电脑上，不经过聊天记录。</p>
-    ${d.machines.map(cnCard).join('')}
-    <p class="hint">接好后到 <a href="#/settings/routing">按能力分工</a> 里决定什么活交给哪个型号（只列这些电脑实际拿到的原始型号 ID）。</p>`;
+  const id = route().id;
+  const ms = setMachines();
+  if (!id) {
+    if (setFlat()) return cnAllBody(d); // 手机：所有电脑的账号放一页（setmobile.js）
+    const links = ms.map(x => {
+      const state = d.machines.find(m => m.id === x.id)?.state;
+      const count = x.m?.claudeAccounts?.profiles.length;
+      const info = [count != null && `Claude ${count} 个账号`, state && (state.chatgpt ? 'ChatGPT 已登录' : 'ChatGPT 没登录'), state?.apiKey && '已接入 API Key', state?.gemini?.loggedIn && 'Gemini 已登录'];
+      return settingsLink('models/' + encodeURIComponent(x.id), esc(x.name), 'monitor', x.online ? info.filter(Boolean).join(' · ') || '在线' : '离线');
+    });
+    return setHeading('选一台电脑', 'machine') + setGroup('', links.join('') || setRow('添加电脑', '先连上一台电脑', '', '#/settings/add')) +
+      '<p class="hint">账号接在哪台电脑上，就只在那台电脑上用。Key 和登录凭据只存在那台电脑上。</p>';
+  }
+  const x = ms.find(x => x.id === id);
+  const m = d.machines.find(m => m.id === id);
+  if (!x && !m) return '<p class="sg-empty">没有这台电脑</p>';
+  const claude = x?.m?.online ? settingsClaude(x.m, m?.providers.find(p => p.id === 'claude')) : setGroup('', setRow('电脑离线', '连上以后可以管理模型账号'));
+  return claude + (m ? setHeading('ChatGPT（OpenAI）', 'machine') + cnCard(m) : '') + (m && typeof gmSection === 'function' ? gmSection(m) : '') +
+    setRelated([['model', 'AI 模型'], ['m/' + encodeURIComponent(id), '电脑状态']]);
 }
 
 const cnTag = (cls, txt) => `<span class="rt-tag ${cls}">${txt}</span>`;
@@ -89,14 +101,12 @@ function cnCard(m) {
   const head = `<div class="cn-h"><span class="online-dot${m.online ? ' on' : ''}"></span><b>${esc(m.name)}</b><small>${netStateLabel(m)}</small></div>`;
   if (!m.supported) return `<div class="card cn-card">${head}<p class="rt-warn">这台电脑的电脑端是旧版，不能在手机上接入：先在 <a href="#/settings/m/${encodeURIComponent(m.id)}">设置 → 电脑 → ${esc(m.name)}</a> 里更新。</p></div>`;
   const st = m.state ?? { codex: { installed: false }, chatgpt: false };
-  const claude = m.providers.find((p) => p.id === 'claude');
   const oa = m.providers.find((p) => p.id === 'openai');
-  const cRow = `<div class="cn-row"><i class="rt-dot rt-claude"></i><div class="row-main"><div class="sg-title">Claude</div><div class="sg-sub">${esc(claude?.note || (claude?.ready ? '已登录' : '没登录：在 设置 → 电脑 里登录 Claude 账号'))}</div>${cnLists(claude)}</div>${claude?.ready ? cnTag('g', '可用') : cnTag('y', '没连')}</div>`;
   const have = [st.chatgpt ? 'ChatGPT 订阅已登录' : '', st.apiKey ? `API Key …${esc(st.apiKey.tail)}` : ''].filter(Boolean).join(' · ');
   const open = !!CN.open[m.id];
   const oRow = `<div class="cn-row"><i class="rt-dot rt-openai"></i><div class="row-main"><div class="sg-title">ChatGPT / OpenAI${oa?.canImage ? ' <span class="rt-tag p">能画图</span>' : ''}</div><div class="sg-sub">${have || '还没接入：接入后能把画图、看图等活交给 OpenAI 的模型'}</div>${cnLists(oa)}</div>
     <button type="button" class="small-btn${have ? ' ghost' : ''}" data-action="cn-open" data-m="${esc(m.id)}" aria-expanded="${open}"${m.online ? '' : ' disabled'}>${open ? '收起' : have ? '管理' : '接入'}</button></div>`;
-  return `<div class="card cn-card" data-cn-m="${esc(m.id)}">${head}${cRow}${oRow}${open ? cnPanel(m, st) : ''}${m.online ? '' : '<p class="hint">电脑离线：开机、电脑端连上后才能接入。</p>'}</div>`;
+  return `<div class="card cn-card" data-cn-m="${esc(m.id)}">${head}${oRow}${open ? cnPanel(m, st) : ''}${m.online ? '' : '<p class="hint">电脑离线：开机、电脑端连上后才能接入。</p>'}</div>`;
 }
 
 /** 这家在这台电脑上拿到的型号列表：来源 + 个数 */
@@ -110,8 +120,8 @@ function cnLists(p) {
 function cnPanel(m, st) {
   const tab = CN.tab[m.id] ?? (st.apiKey && !st.chatgpt ? 'key' : 'sub');
   const seg = `<div class="cn-seg" role="tablist">
-      <button type="button" role="tab" class="${tab === 'sub' ? 'on' : ''}" aria-selected="${tab === 'sub'}" data-action="cn-tab" data-m="${esc(m.id)}" data-v="sub"><b>订阅登录</b><small>ChatGPT Plus / Pro，不另外花钱，能画图</small></button>
-      <button type="button" role="tab" class="${tab === 'key' ? 'on' : ''}" aria-selected="${tab === 'key'}" data-action="cn-tab" data-m="${esc(m.id)}" data-v="key"><b>API Key</b><small>按用量付费，能画图、联网调研</small></button></div>`;
+      <button type="button" role="tab" class="${tab === 'sub' ? 'on' : ''}" aria-selected="${tab === 'sub'}" data-action="cn-tab" data-m="${esc(m.id)}" data-v="sub"><b>ChatGPT 订阅登录</b><small>ChatGPT Plus / Pro，不另外花钱，能画图</small></button>
+      <button type="button" role="tab" class="${tab === 'key' ? 'on' : ''}" aria-selected="${tab === 'key'}" data-action="cn-tab" data-m="${esc(m.id)}" data-v="key"><b>OpenAI API Key</b><small>按用量付费，能画图、联网调研</small></button></div>`;
   const busy = CN.busy[m.id] || st.busy;
   const test = st.test && st.test.which === (tab === 'sub' ? 'subscription' : 'key') ? `<p class="cn-test ${st.test.ok ? 'ok' : 'bad'}">${st.test.ok ? '✓' : '✗'} ${esc(st.test.message)}</p>` : '';
   return `<div class="cn-panel">${seg}${tab === 'sub' ? cnSub(m, st, busy) : cnKey(m, st, busy)}${test}${busy ? `<p class="hint">${esc(busy)}…</p>` : ''}</div>`;
@@ -128,7 +138,7 @@ function cnSub(m, st, busy) {
       <div class="rt-acts"><button type="button" class="small-btn" data-action="cn-do" data-m="${mid}" data-a="install_codex"${st.codex.installing ? ' disabled' : dis}>${st.codex.installing ? '⏳ 正在电脑上安装 Codex…' : '在电脑上安装 Codex'}</button></div>`;
   const ver = `<p class="hint">Codex ${esc(st.codex.version ?? '')} 已装在这台电脑上</p>`;
   if (st.chatgpt)
-    return `<p class="cn-ok">✓ 已用 ChatGPT 账号登录。交给 OpenAI 型号的工人在这台电脑上用 Codex 干活，走你的订阅额度。</p>${ver}
+    return `<p class="cn-ok">✓ 已用 ChatGPT 账号登录。交给 OpenAI 型号的活在这台电脑上用 Codex 跑，走你的订阅额度。</p>${ver}
       <div class="rt-acts"><button type="button" class="small-btn ghost" data-action="cn-do" data-m="${mid}" data-a="test_subscription"${dis}>测试连接</button><button type="button" class="small-btn ghost" data-action="cn-do" data-m="${mid}" data-a="refresh_models"${dis}>刷新型号列表</button><button type="button" class="small-btn rt-danger" data-action="cn-logout" data-m="${mid}"${dis}>退出登录</button></div>`;
   const lg = st.login;
   if (lg?.phase === 'starting') return `<p class="cn-ok">⏳ 正在电脑上启动登录，几秒后出现验证码…</p><div class="rt-acts"><button type="button" class="small-btn ghost" data-action="cn-do" data-m="${mid}" data-a="login_cancel">取消</button></div>`;
@@ -199,6 +209,7 @@ Object.assign(SETTINGS_UI_ACTIONS, {
   'cn-open': (el) => {
     CN.open[el.dataset.m] = !CN.open[el.dataset.m];
     cnPaint();
+    if (CN.open[el.dataset.m]) navGrow(document.querySelector(`[data-cn-m="${CSS.escape(el.dataset.m)}"] .cn-panel`)); // 展开有过渡（navanim.js）
   },
   'cn-tab': (el) => {
     CN.tab[el.dataset.m] = el.dataset.v;

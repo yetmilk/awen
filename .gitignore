@@ -31,3 +31,7 @@ relay/out/
 .omc/
 .claude/
 android-app/android/keystore.properties
+
+# 本机的内部记录：聊天记录导出、换机接手笔记（不进 git；scripts/oss-lib.mjs 导出公开仓时也排除）
+/chats/
+/takeover-notes.md

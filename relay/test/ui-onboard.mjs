@@ -1,7 +1,8 @@
-// 真浏览器检查（本机 Chrome，无头，390 宽，触摸）：新账号第一次使用的配置（relay/public/onboard.js）。
-// - 凭邀请注册 → 弹“先定两件事”：默认选“聪明”“先问我”；点“省额度”→【开始使用】→ 保存进秘书设置（model sonnet、shipAsk true），标记清掉
-// - 刷新不再弹；设置 → AI 助手 → 模型和工作方式 里能看到并改“合并和部署”
-// - 老账号（管理员）登录不弹
+// 真浏览器检查（本机 Chrome，无头，390 宽，触摸）：新用户第一次用 Awen 的聊天式报到（relay/src/firstrun.ts + relay/public/onboard.js，方案 A）。
+// - 凭邀请注册 → 不弹配置页；Awen 聊天里出报到消息，问怎么称呼（按钮 + 自己打字都行）
+// - 打字回称呼 → 出“记下了（通用）”、写进规矩；点“先问我” → shipAsk 开、规矩里多一条、出“把电脑接进来”卡片
+// - 模拟电脑申请配对（/api/pair/start）→ 在卡片里填 6 位数 → 确认 → 电脑拿令牌连上、报项目 → 卡片变“接上了”，Awen 说“接上了”并给只看不改的小事按钮；needsSetup 清掉
+// - 刷新不重复报到；老账号（管理员）不走这一遍
 // 截图写到 out/onboard-*.png。用法（在仓库根目录）：node relay/test/ui-onboard.mjs relay（CHROME=Chrome 路径）
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ const RELAY = process.argv[2] || 'relay';
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const port = await freePort();
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-ob-'));
-const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456' };
+const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', AWEN_VOICE_MS: '1500' };
 const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
@@ -23,7 +24,7 @@ const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 const base = `http://127.0.0.1:${port}`;
 const post = async (p, body, token) => (await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) })).json();
-const supOf = (accId) => JSON.parse(fs.readFileSync(path.join(data, 'sessions.json'), 'utf8')).find((m) => m.accountId === accId && m.type === 'supervisor')?.supervisor;
+const supOf = (accId) => { try { return JSON.parse(fs.readFileSync(path.join(data, 'sessions.json'), 'utf8')).find((m) => m.accountId === accId && m.type === 'supervisor')?.supervisor; } catch { return undefined; } };
 const accOf = (name) => JSON.parse(fs.readFileSync(path.join(data, 'accounts.json'), 'utf8')).accounts.find((a) => a.username === name);
 
 const C = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
@@ -61,8 +62,9 @@ async function tap(sel, text) {
   return r;
 }
 const typeInto = async (sel, value) => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.focus(); e.select?.(); return 1; })()`); await cmd('Input.insertText', { text: value }); await sleep(150); };
-const shown = () => ev(`!!document.querySelector('.ob-mask')`);
-const onOpt = (k) => ev(`document.querySelector('.ob-opt.on[data-ob-k="${k}"]')?.dataset.obV ?? null`);
+const supTexts = () => ev(`[...document.querySelectorAll('.sup-msg')].map((e) => e.innerText)`);
+const lastSup = async () => (await supTexts())?.at(-1) ?? '';
+const memOf = (accId) => { try { return JSON.stringify(JSON.parse(fs.readFileSync(path.join(data, 'memory', accId + '.json'), 'utf8'))); } catch { return ''; } };
 
 try {
   const admin = await post('/api/login', { username: 'admin', password: 'pw123456' });
@@ -74,52 +76,70 @@ try {
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await cmd('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 
-  // 1. 凭邀请注册：注册完马上弹配置页，默认“聪明”“先问我”
+  // 1. 凭邀请注册：不弹配置页，Awen 聊天里出报到消息
   await cmd('Page.navigate', { url: `${base}/#/invite/${inv.token}` });
-  check(await until(`!document.querySelector('#invite-form')?.hidden`), '邀请注册页出来了');
+  check(await until(`document.querySelector('#invite-form')?.hidden === false`), '邀请注册页出来了');
   await typeInto('#username', 'newbie');
   await typeInto('#password', 'pw-newbie-1');
   await typeInto('#password2', 'pw-newbie-1');
   await tap('#invite-form button[type=submit]');
-  check(await until(`!!document.querySelector('.ob-mask')`), '注册完弹出第一次使用的配置');
-  check((await ev(`document.querySelector('.ob-top h1')?.textContent`)) === '先定两件事' && (await ev(`document.querySelectorAll('.ob-card').length`)) === 2, '一页两项');
-  check((await onOpt('model')) === 'smart' && (await onOpt('ship')) === 'ask', '默认选“聪明”“先问我”');
-  check(accOf('newbie')?.needsSetup === true, '新账号带 needsSetup');
-  await shot('out/onboard-first.png');
-  // 没点【开始使用】就刷新：还会弹（服务器的标记还在）
-  await cmd('Page.reload');
-  check(await until(`!!document.querySelector('.ob-mask')`), '没做完就刷新：配置页还在');
+  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('我怎么称呼你'))`, 15000), 'Awen 聊天里出了报到消息');
+  check(!(await ev(`!!document.querySelector('.ob-mask')`)), '不再弹“先定两件事”');
+  check(/待你处理/.test(await lastSup()) && /执行 AI/.test(await lastSup()), '报到消息讲清两层：执行 AI、待你处理');
+  check(await ev(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('叫我newbie'))`), '有“叫我newbie”按钮');
+  const acc0 = accOf('newbie');
+  check(acc0?.needsSetup === true, '新账号带 needsSetup');
+  check(!supOf(acc0.id)?.model, 'Awen 模型用默认（不再让选）');
+  check(await ev(`!document.querySelector('.ask-seg .ask-n') && !document.querySelector('.sup-flag.act:not([hidden])')`), '报到的问题不算“待你处理”');
+  await shot('out/onboard-hello.png');
 
-  // 2. 点“省额度”，再点回“先问我”以外的再点回来（确认选项能来回切），【开始使用】
-  await tap('.ob-opt[data-ob-v="save"]');
-  check((await onOpt('model')) === 'save', '点“省额度”选上了');
-  await tap('.ob-opt[data-ob-v="auto"]');
-  check((await onOpt('ship')) === 'auto', '点“做完直接上”选上了');
-  await tap('.ob-opt[data-ob-v="ask"]');
-  check((await onOpt('ship')) === 'ask', '再点“先问我”切回来');
-  await shot('out/onboard-picked.png');
-  await tap('#ob-go');
-  check(await until(`!document.querySelector('.ob-mask')`), '点【开始使用】后配置页关掉');
-  const acc = accOf('newbie');
-  check(!acc.needsSetup, '服务器清掉了 needsSetup');
-  const sup = supOf(acc.id);
-  check(sup?.model === 'sonnet' && sup?.shipAsk === true, '保存进秘书设置：model sonnet、shipAsk true', JSON.stringify(sup));
+  // 2. 自己打字回称呼
+  await typeInto('#msg', '叫我在成');
+  await tap('#send-btn');
+  check(await until(`!!document.querySelector('.fr-rule') && document.querySelector('.fr-rule').innerText.includes('叫我在成就行')`), '出“记下了（通用）：叫我在成就行。”');
+  check(/叫我在成就行/.test(memOf(acc0.id)), '规矩里写进了称呼', memOf(acc0.id).slice(0, 300));
+  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('要不要先问你一声'))`), '接着问合并上线前要不要先问');
+  await shot('out/onboard-rule.png');
 
-  // 3. 刷新：不再弹
+  // 3. 点“先问我”
+  await tap('.sup-msg button', '先问我');
+  check(await until(`!!document.querySelector('[data-fr-pair] .fr-pin')`), '出“把电脑接进来”卡片');
+  check(await until(`document.querySelector('#sup-off')?.hidden === true`), '有接电脑卡片时不再重复提示没接电脑');
+  await sleep(300);
+  check(supOf(acc0.id)?.shipAsk === true, 'shipAsk 打开了', JSON.stringify(supOf(acc0.id)));
+  check(/合并、推送、部署前先问我/.test(memOf(acc0.id)), '规矩里多了“合并、推送、部署前先问我”');
+  check(await ev(`document.querySelectorAll('.fr-rule').length`) === 2, '两条“记下了”');
+  await ev(`document.querySelector('[data-fr-pair]').scrollIntoView()`);
+  await shot('out/onboard-pair.png');
+
+  // 4. 电脑申请配对，卡片里填 6 位数，确认
+  const start = await post('/api/pair/start', { hostname: 'mbp', machineName: 'MacBook Pro', os: 'darwin' });
+  check(/^\d{6}$/.test(start.code ?? ''), '电脑拿到 6 位数', JSON.stringify(start));
+  await typeInto('[data-fr-pair] .fr-pin', start.code);
+  await tap('[data-fr-pair] button[type=submit]');
+  check(await until(`(document.querySelector('[data-fr-pair]')?.innerText ?? '').includes('MacBook Pro')`), '卡片里找到了这台电脑');
+  await tap('[data-fr-pair] [data-fr=confirm]');
+  const poll = await until(`true`, 500) && await post('/api/pair/poll', { secret: start.secret });
+  check(poll.status === 'approved' && !!poll.agentToken, '电脑拿到令牌', JSON.stringify(poll));
+  // 电脑用令牌连上、报项目
+  const agent = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=${poll.agentToken}`);
+  await new Promise((r) => (agent.onopen = r));
+  agent.onmessage = (e) => { const m = JSON.parse(e.data); if (m.reqId && m.t !== 'sup_reply') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} })); };
+  agent.send(JSON.stringify({ t: 'hello', machine: { id: poll.machineId, name: 'MacBook Pro' }, running: [], bootAt: Date.now(),
+    projects: [{ id: 'p', name: 'errand', path: data, isGit: true, errand: true }], features: ['secretary', 'supervisor', 'lead', 'manager'] }));
+  check(await until(`(document.querySelector('[data-fr-pair]')?.innerText ?? '').includes('接上了')`, 10000), '卡片变成“接上了”');
+  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('接上了') && e.innerText.includes('errand'))`, 20000), 'Awen 说“接上了”，列出项目');
+  check(await ev(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('看看 errand 这周都改了啥'))`), '给了只看不改的小事按钮');
+  check(!accOf('newbie').needsSetup, 'needsSetup 清掉了');
+  await shot('out/onboard-ready.png');
+  agent.close();
+
+  // 5. 刷新：不重复报到
   await cmd('Page.reload');
   await sleep(3000);
-  check(!(await shown()), '刷新后不再弹');
+  check((await supTexts()).filter((t) => t.includes('我怎么称呼你')).length === 1, '刷新后报到消息只有一条');
 
-  // 4. 设置 → AI 助手 → 模型和工作方式：看得到“合并和部署”，改成“做完直接上”能保存
-  await cmd('Page.navigate', { url: `${base}/#/settings/ai` });
-  check(await until(`!!document.querySelector('#ship-ask-set')`), '设置页有“合并和部署”');
-  check((await ev(`document.querySelector('#ship-ask-set').value`)) === 'ask' && /sonnet/.test(await ev(`document.querySelector('[data-action=sup-model] code')?.textContent ?? ''`)), '设置页显示配置页选的：先问我、sonnet（有型号列表时显示成原始型号 ID）');
-  await shot('out/onboard-settings.png');
-  await ev(`(() => { const s = document.querySelector('#ship-ask-set'); s.value = 'auto'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
-  await sleep(600);
-  check(supOf(acc.id)?.shipAsk === false, '设置页改成“做完直接上”保存了');
-
-  // 5. 老账号（管理员）登录：不弹
+  // 6. 老账号（管理员）：不走这一遍
   await ev(`localStorage.clear()`);
   await cmd('Page.navigate', { url: `${base}/` });
   await sleep(1500);
@@ -130,12 +150,8 @@ try {
   await tap('#login-form button[type=submit]');
   await sleep(3000);
   check(!(await ev(`!!document.querySelector('#login-form')`)), '管理员登录成功');
-  check(!(await shown()), '老账号登录不弹配置页');
+  check(!(await supTexts()).some((t) => t.includes('我怎么称呼你')), '老账号没有报到消息');
   check(supOf(accOf('admin').id)?.shipAsk === undefined, '老账号的设置没被改');
-
-  // 6. 接口：不认识的值退回、不会存
-  const bad1 = await fetch(`${base}/api/me/setup`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${admin.token}` }, body: JSON.stringify({ model: 'opus', ship: 'ask' }) });
-  check(bad1.status >= 400, '不认识的模型被退回', bad1.status);
   check(pageErrors.length === 0, '页面没有脚本错误', pageErrors.join('\n'));
 } catch (err) {
   bad++;

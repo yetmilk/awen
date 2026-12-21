@@ -239,7 +239,7 @@ final class AppUpdater {
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo got = pm.getPackageArchiveInfo(apk.getPath(), flags);
         if (got == null) throw new Exception("下载的不是有效的安装包");
-        if (!activity.getPackageName().equals(got.packageName)) throw new Exception("安装包不是阿稳");
+        if (!activity.getPackageName().equals(got.packageName)) throw new Exception("安装包不是 Awen");
         long v = PackageInfoCompat.getLongVersionCode(got);
         if (v != versionCode) throw new Exception("安装包版本和说明不一致");
         if (v <= currentVersionCode(activity)) throw new Exception("已经是最新版本");

@@ -99,7 +99,7 @@ function applyPaintAdmin() {
         <div class="set-actions"><button type="button" class="small-btn" data-apply-act="copy" data-text="${esc(res.url)}">复制链接</button><button type="button" class="small-btn ghost" data-apply-act="close-res">收起</button></div></div>`
     : `<div class="apply-ok"><b>已为「${esc(res.name)}」开通账号</b>（只显示这一次）：
         <pre class="cfg">用户名：${esc(res.username)}\n初始密码：${esc(res.password)}</pre>
-        <p class="muted small">发到对方留的联系方式：<b>${esc(res.contact)}</b>。对方登录后可在“设置 → 我的账号”改密码。</p>
+        <p class="muted small">发到对方留的联系方式：<b>${esc(res.contact)}</b>。对方登录后可在“设置 → 登录与安全”改密码。</p>
         <div class="set-actions"><button type="button" class="small-btn" data-apply-act="copy" data-text="${esc(`Awen 账号已开通：${location.origin}\n用户名：${res.username}\n初始密码：${res.password}`)}">复制账号和密码</button><button type="button" class="small-btn ghost" data-apply-act="close-res">收起</button></div></div>`;
   const item = (a) => {
     const direct = APPLY.direct === a.id;

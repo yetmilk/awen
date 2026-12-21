@@ -67,7 +67,7 @@ try {
   await cmd('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await sleep(800);
   await js(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); location.hash = '#/~/t/${A}'; location.reload(); 1`);
-  check(await until(`document.body.classList.contains('has-panel') && !!${F}?.querySelector('.task-page') && S.relay?.commit === '${'a'.repeat(40)}'`), '电脑：主区秘书聊天，右侧分栏开着事项');
+  check(await until(`document.body.classList.contains('has-panel') && !!${F}?.querySelector('.task-page') && S.relay?.commit === '${'a'.repeat(40)}'`), '电脑：主区 Awen 聊天，右侧分栏开着事项');
 
   // 1. 部署新版本：只出一条（外面），分栏里不挂
   await stop();

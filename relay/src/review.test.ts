@@ -10,7 +10,7 @@ let n = 0;
 const fe = (kind: FrictionKind, source: FrictionSource, extra: Partial<FrictionEntry> = {}): FrictionEntry => ({ id: `f${++n}`, at: NOW - 3600_000 * (n % 50), kind, source, text: `${kind} 第 ${n} 条`, ...extra });
 const many = (k: number, f: () => FrictionEntry) => Array.from({ length: k }, f);
 
-test('signalOf：秘书那边的归秘书，有项目的按项目（大小写不敏感），其余归系统', () => {
+test('signalOf：Awen 那边的归 Awen，有项目的按项目（大小写不敏感），其余归系统', () => {
   assert.equal(signalOf({ kind: 'user_correct', source: 'secretary' }).sig, 'user_correct|secretary');
   assert.equal(signalOf({ kind: 'secretary_miss', source: 'secretary' }).scope, 'secretary');
   assert.equal(signalOf({ kind: 'user_repeat', source: 'secretary' }).scope, 'secretary');
@@ -20,15 +20,15 @@ test('signalOf：秘书那边的归秘书，有项目的按项目（大小写不
   assert.equal(signalOf({ kind: 'stall', source: 'lead' }).sig, 'stall|system');
 });
 
-test('proposalTitle：项目、系统、秘书的标题都通顺', () => {
+test('proposalTitle：项目、系统、Awen 的标题都通顺', () => {
   assert.equal(proposalTitle({ sig: '', kind: 'stall', scope: 'project', project: 'web' }), '「web」的事项 / 工人经常很久没动静');
   assert.equal(proposalTitle({ sig: '', kind: 'stall', scope: 'system' }), '事项 / 工人经常很久没动静');
   assert.equal(proposalTitle({ sig: '', kind: 'user_correct', scope: 'project', project: 'web' }), '你经常要纠正「web」的 AI');
   assert.equal(proposalTitle({ sig: '', kind: 'user_correct', scope: 'system' }), '你经常要纠正 AI');
-  assert.equal(proposalTitle({ sig: '', kind: 'user_correct', scope: 'secretary' }), '你经常要纠正秘书');
+  assert.equal(proposalTitle({ sig: '', kind: 'user_correct', scope: 'secretary' }), '你经常要纠正 Awen');
   assert.equal(proposalTitle({ sig: '', kind: 'user_interrupt', scope: 'system' }), '你经常打断工人');
-  assert.equal(proposalTitle({ sig: '', kind: 'secretary_miss', scope: 'secretary' }), '秘书转话有遗漏');
-  assert.equal(proposalTitle({ sig: '', kind: 'stall', scope: 'secretary' }), '秘书：事项 / 工人经常很久没动静');
+  assert.equal(proposalTitle({ sig: '', kind: 'secretary_miss', scope: 'secretary' }), 'Awen 转话有遗漏');
+  assert.equal(proposalTitle({ sig: '', kind: 'stall', scope: 'secretary' }), 'Awen：事项 / 工人经常很久没动静');
 });
 
 test('buildCandidates：数据不够（太少 / 没有反复出现的）不出提案', () => {
@@ -40,7 +40,7 @@ test('buildCandidates：数据不够（太少 / 没有反复出现的）不出�
   assert.deepEqual(buildCandidates(old, { now: NOW }), [], '窗口外的不算');
 });
 
-test('buildCandidates：按次数排、最多 5 条、不够 3 条用只出现一次的补，秘书类和项目类都有', () => {
+test('buildCandidates：按次数排、最多 5 条、不够 3 条用只出现一次的补，Awen 类和项目类都有', () => {
   const list = [
     ...many(6, () => fe('ship_fail', 'system', { project: 'web', taskId: 'T1' })),
     ...many(4, () => fe('secretary_miss', 'secretary')),
@@ -55,7 +55,7 @@ test('buildCandidates：按次数排、最多 5 条、不够 3 条用只出现�
   assert.ok(c[0].title.includes('「web」') && /合并/.test(c[0].title));
   assert.ok(c[0].perDay > 0);
   assert.equal(c[1].scope, 'secretary');
-  assert.ok(/relay_to_task/.test(c[1].fix), '秘书该怎么改');
+  assert.ok(/relay_to_task/.test(c[1].fix), 'Awen 该怎么改');
   assert.ok(c[0].examples.length <= 3 && c[0].examples.length > 0);
   // 多了只取 5 条
   const lots = (['ship_fail', 'stall', 'user_correct', 'user_interrupt', 'accept_skipped', 'repeat_ask', 'help_rejected'] as FrictionKind[]).flatMap((k, i) => many(2 + i, () => fe(k, 'lead', { project: 'p' })));
@@ -95,7 +95,7 @@ test('ReviewState：到点才复盘、关掉不复盘；提过的信号 quietMs 
 });
 
 test('reviewEveryMs：天 → 毫秒，0 关掉，不设用默认', () => {
-  assert.equal(reviewEveryMs(undefined), REVIEW.everyMs);
+  assert.equal(reviewEveryMs(undefined), 0, '默认不发每日复盘提案');
   assert.equal(reviewEveryMs(0), 0);
   assert.equal(reviewEveryMs(2), 2 * DAY);
 });
@@ -127,12 +127,12 @@ test('消息写法：开头一条有概况和追踪，提案正文有次数、�
   assert.ok(/变化/.test(onlyTrend.title) && !/开事项去改/.test(onlyTrend.detail));
   const d = proposalDetail(c[0]);
   assert.ok(/4 次/.test(d) && /涉及 1 个事项/.test(d) && /\*\*建议\*\*/.test(d) && d.includes('> ship_fail'), d);
-  assert.ok(/秘书规则/.test(proposalDetail(c[1])), '秘书类说明会记进秘书规则');
+  assert.ok(/Awen 规则/.test(proposalDetail(c[1])), 'Awen 类说明会记进 Awen 规则');
   const s = new ReviewState();
   const p = s.add('acc', c[0], NOW);
   const b = proposalBrief(p, ['合并冲突：src/a.ts']);
   assert.ok(b.includes('每日复盘提案') && b.includes('项目「web」') && b.includes('合并冲突：src/a.ts') && /变少/.test(b), b);
-  assert.ok(/秘书/.test(proposalBrief(s.add('acc', c[1], NOW), [])));
+  assert.ok(/Awen/.test(proposalBrief(s.add('acc', c[1], NOW), [])));
 });
 
 test('isReviewCommand：整句是“现在复盘”的意思才算', () => {

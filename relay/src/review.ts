@@ -51,7 +51,8 @@ export function isReviewCommand(text: unknown): boolean {
 
 /** 设置里的间隔（天）→ 毫秒；0 = 关掉；不设用默认 */
 export function reviewEveryMs(days: number | undefined): number {
-  if (days == null || !Number.isFinite(days)) return REVIEW.everyMs;
+  // 默认不发每日复盘提案（不进聊天）；设置里选了间隔才发
+  if (days == null || !Number.isFinite(days)) return 0;
   return Math.max(0, Math.round(days)) * DAY;
 }
 
@@ -82,9 +83,9 @@ export function signalOf(e: Pick<FrictionEntry, 'kind' | 'source' | 'project'>):
 const RULES: Record<FrictionKind, { title: string; fix: string; secretaryTitle?: string; secretaryFix?: string }> = {
   repeat_ask: {
     title: '{P}短时间重复问你同一个问题',
-    secretaryTitle: '秘书短时间重复问你同一个问题',
+    secretaryTitle: 'Awen 短时间重复问你同一个问题',
     fix: '问用户之前先翻事项聊天和现状，答过的不再问；把用户已经拍板的决定写进项目规则，后来的工人直接照做',
-    secretaryFix: '问用户之前先翻秘书聊天，答过的不再问；用户拍板的事记进记忆',
+    secretaryFix: '问用户之前先翻 Awen 聊天，答过的不再问；用户拍板的事记进记忆',
   },
   stall: {
     title: '{P}的事项 / 工人经常很久没动静',
@@ -96,9 +97,9 @@ const RULES: Record<FrictionKind, { title: string; fix: string; secretaryTitle?:
   },
   user_correct: {
     title: '你经常要纠正{P}的 AI',
-    secretaryTitle: '你经常要纠正秘书',
+    secretaryTitle: '你经常要纠正 Awen',
     fix: '把被纠正的点整理成项目规则；动手前先用一两句复述理解，没把握的先问清楚',
-    secretaryFix: '用户交代的事先复述要点再执行；被纠正过的理解记进秘书规则，下次照做',
+    secretaryFix: '用户交代的事先复述要点再执行；被纠正过的理解记进 Awen 规则，下次照做',
   },
   user_interrupt: {
     title: '你经常打断{P}的工人',
@@ -106,18 +107,18 @@ const RULES: Record<FrictionKind, { title: string; fix: string; secretaryTitle?:
   },
   accept_skipped: {
     title: '{P}的事项经常没验收就关',
-    fix: '负责 AI 关事项前先 mark_done 写清做完了什么、怎么验证的，由系统自动关闭；有没合并的改动先处理掉',
+    fix: '负责 AI 关事项前先 mark_done 写清做完了什么、怎么验证的，系统核对后收尾关闭（核对不了的请用户看一眼）；有没合并的改动先处理掉',
   },
   help_rejected: {
     title: '{P}的求助经常被退回 / 没人接',
-    fix: '求助时写清要什么、给谁、做完怎么回报；秘书及时把求助分派给能办的事项或开新事项',
+    fix: '求助时写清要什么、给谁、做完怎么回报；Awen 及时把求助分派给能办的事项或开新事项',
   },
   secretary_miss: {
-    title: '秘书转话有遗漏',
+    title: 'Awen 转话有遗漏',
     fix: '用户说“告诉 / 转给某个事项”时当场 relay_to_task，回复里说清转到了哪个事项；转不了的如实说',
   },
   user_repeat: {
-    title: '你在秘书聊天里重复交代同一件事',
+    title: '你在 Awen 聊天里重复交代同一件事',
     fix: '收到交代当场执行（开事项 / 转给事项 / 记进记忆）并回一句办到了哪；用户又说一遍时先查上次为什么没办成',
   },
   tool_fail: {
@@ -132,7 +133,7 @@ export function proposalTitle(s: Signal): string {
   const t = r.title.replace(/\{P\}的?/, '');
   if (s.scope === 'system') return t;
   // 秘书那边的：标题点明是秘书
-  return r.secretaryTitle ?? (t.includes('秘书') ? t : `秘书：${t}`);
+  return r.secretaryTitle ?? (t.includes('Awen') ? t : `Awen：${t}`);
 }
 
 export function proposalFix(s: Signal): string {
@@ -354,14 +355,14 @@ export function proposalDetail(c: Candidate, windowMs = REVIEW.windowMs): string
   const d = Math.max(1, Math.round(windowMs / DAY));
   const who = c.sources.map((s) => SOURCE_LABEL[s]).join(' / ');
   const ex = c.examples.map((x) => `> ${clip(x, 80)}`).join('\n');
-  return `${FRICTION_LABEL[c.kind]}：过去 ${d} 天 ${c.count} 次（${who}${c.tasks ? `，涉及 ${c.tasks} 个事项` : ''}）\n${ex}\n\n**建议**：${c.fix}${c.scope === 'secretary' ? '\n（开事项时会顺手把这条建议记进秘书规则）' : ''}`;
+  return `${FRICTION_LABEL[c.kind]}：过去 ${d} 天 ${c.count} 次（${who}${c.tasks ? `，涉及 ${c.tasks} 个事项` : ''}）\n${ex}\n\n**建议**：${c.fix}${c.scope === 'secretary' ? '\n（开事项时会顺手把这条建议记进 Awen 规则）' : ''}`;
 }
 
 /** 点【开事项去改】时交给负责 AI 的说明 */
 export function proposalBrief(p: Proposal, examples: string[]): string {
   const where =
     p.scope === 'secretary'
-      ? '改的是秘书：Awen 里秘书的提示词 / 工具（relay 的 secretary.ts、server.ts 里秘书相关的部分），以及秘书规则'
+      ? '改的是 Awen：Awen 的提示词 / 工具（relay 的 secretary.ts、server.ts 里 Awen 相关的部分），以及 Awen 规则'
       : p.scope === 'project'
         ? `改的是项目「${p.project}」：它的代码、流程或项目规则`
         : '改的是 Awen 本身（负责 AI / 工人的流程）';

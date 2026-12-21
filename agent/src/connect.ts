@@ -10,6 +10,14 @@ import { chatgptLoggedIn, codexEnv, codexVersion, findCodex, installCodex, runCo
 import { MODELS_REFRESH_MS, anthropicModels, claudeOauthToken, codexModels, openAiModels, subscriptionModels } from './models';
 import { codexHome, openAiAuth } from './providers';
 import { connectKeys, decryptFromPhone, deleteOpenAiKey, keyTail, writeOpenAiKey } from './secrets';
+import { GEMINI_CODE_RE, type GeminiConnectState, type GeminiQuota } from '../../shared/gemini';
+import { checkGeminiLogin, findGemini, geminiAccount, geminiLoggedIn, geminiLogout, geminiModels, geminiVersion, installGemini, startGeminiLogin, type GeminiLoginHandle } from './gemini';
+import { fetchGeminiQuota } from './geminiquota';
+import { fetchCodexUsage } from './codexquota';
+import type { PlanUsage } from '../../shared/protocol';
+
+/** Gemini 额度多久查一次 */
+export const GEMINI_QUOTA_MS = 10 * 60_000;
 
 type Send = (msg: AgentToRelay) => void;
 
@@ -29,6 +37,12 @@ export class OpenAiConnect {
   private lists: Partial<Record<ProviderId, ModelList[]>> = {};
   private timer?: NodeJS.Timeout;
   private refreshing?: Promise<void>;
+  private gemLogin?: GeminiLoginHandle;
+  private gemQuota?: GeminiQuota;
+  private quotaTimer?: NodeJS.Timeout;
+  private quotaBusy?: Promise<void>;
+  private oaUsage?: PlanUsage;
+  private oaBusy?: Promise<void>;
 
   constructor(
     private cfg: AgentConfig,
@@ -44,6 +58,50 @@ export class OpenAiConnect {
     return this.lists;
   }
 
+  /** Gemini 的额度（providers 上报用） */
+  geminiQuota() {
+    return this.gemQuota;
+  }
+
+  /** 重新查 Gemini 额度（Gemini 跑完一轮后也调） */
+  refreshGeminiQuota(): Promise<void> {
+    this.quotaBusy ??= (async () => {
+      const c = findGemini(this.cfg);
+      if (!c || !geminiLoggedIn()) {
+        if (this.gemQuota) (this.gemQuota = undefined), this.onProviders();
+        return;
+      }
+      this.gemQuota = await fetchGeminiQuota(c);
+      this.onProviders();
+    })().finally(() => (this.quotaBusy = undefined));
+    return this.quotaBusy;
+  }
+
+  /** OpenAI（Codex，ChatGPT 订阅）的额度窗口（providers 上报用） */
+  codexUsage() {
+    return this.oaUsage;
+  }
+
+  /** 重新查 Codex 额度（只在 ChatGPT 账号登录时有；Codex 跑完一轮后也调） */
+  refreshCodexUsage(): Promise<void> {
+    this.oaBusy ??= (async () => {
+      const c = findCodex(this.cfg);
+      const u = c && !this.cfg.openai?.disabled && chatgptLoggedIn(codexHome(this.cfg)) ? await fetchCodexUsage(c, codexEnv(this.cfg)).catch(() => undefined) : undefined;
+      if (!u && !this.oaUsage) return;
+      this.oaUsage = u;
+      this.onProviders();
+    })().finally(() => (this.oaBusy = undefined));
+    return this.oaBusy;
+  }
+
+  private gem(): GeminiConnectState {
+    return this.state.gemini ?? { installed: false, loggedIn: false };
+  }
+
+  private setGem(patch: Partial<GeminiConnectState>) {
+    this.set({ gemini: { ...this.gem(), ...patch } });
+  }
+
   /** 连上 relay 后：报一次状态，刷新型号列表，之后每 6 小时刷新 */
   start() {
     void this.refreshState().then(() => this.publish());
@@ -51,10 +109,15 @@ export class OpenAiConnect {
     clearInterval(this.timer);
     this.timer = setInterval(() => void this.refreshModels(), MODELS_REFRESH_MS);
     this.timer.unref?.();
+    clearInterval(this.quotaTimer);
+    void this.refreshCodexUsage();
+    this.quotaTimer = setInterval(() => void (this.refreshGeminiQuota(), this.refreshCodexUsage()), GEMINI_QUOTA_MS);
+    this.quotaTimer.unref?.();
   }
 
   stop() {
     clearInterval(this.timer);
+    clearInterval(this.quotaTimer);
   }
 
   publish() {
@@ -74,8 +137,13 @@ export class OpenAiConnect {
     const c = findCodex(this.cfg);
     const version = c ? await codexVersion(c, codexEnv(this.cfg)) : undefined;
     const o = openAiAuth(this.cfg);
+    const g = this.cfg.gemini?.disabled ? undefined : findGemini(this.cfg);
+    const gVersion = g ? await geminiVersion(g) : undefined;
+    if (g) await checkGeminiLogin(g).catch(() => false);
+    const account = g ? geminiAccount() : undefined;
     this.state = {
       ...this.state,
+      gemini: this.cfg.gemini?.disabled ? undefined : { ...this.gem(), installed: !!g, ...(gVersion ? { version: gVersion } : {}), loggedIn: !!g && geminiLoggedIn(), account },
       ...(pubKey ? { pubKey } : {}),
       codex: { ...this.state.codex, installed: !!c, ...(version ? { version } : {}) },
       chatgpt: chatgptLoggedIn(codexHome(this.cfg)),
@@ -101,6 +169,11 @@ export class OpenAiConnect {
         oa.push(await subscriptionModels(codexHome(this.cfg), c ? await codexVersion(c, codexEnv(this.cfg)) : undefined, this.fetchImpl));
       }
       if (oa.length) lists.openai = oa;
+      const g = this.cfg.gemini?.disabled ? undefined : findGemini(this.cfg);
+      if (g && (await checkGeminiLogin(g).catch(() => false))) {
+        lists.google = [await geminiModels(g)];
+        this.gemQuota = await fetchGeminiQuota(g);
+      } else this.gemQuota = undefined;
       this.lists = lists;
       this.onProviders();
     })().finally(() => (this.refreshing = undefined));
@@ -208,6 +281,59 @@ export class OpenAiConnect {
         return { ok };
       }
       case 'refresh_models':
+        await this.refreshState();
+        this.publish();
+        await this.refreshModels();
+        return {};
+      case 'gemini_install': {
+        if (this.gem().installing) return { started: false, note: '正在装' };
+        this.setGem({ installing: true, error: undefined });
+        void installGemini()
+          .then(async () => {
+            await this.refreshState();
+            this.setGem({ installing: false });
+          })
+          .catch((err) => this.setGem({ installing: false, error: (err as Error).message }));
+        return { started: true };
+      }
+      case 'gemini_login_start': {
+        const c = findGemini(this.cfg);
+        if (!c) throw new Error('这台电脑还没装 Antigravity CLI：先点“在电脑上安装 Antigravity CLI”');
+        const cur = this.gem().login;
+        if (this.gemLogin && cur && ['starting', 'url', 'checking'].includes(cur.phase)) return { login: cur };
+        this.setGem({ login: { phase: 'starting' } });
+        this.gemLogin = startGeminiLogin(
+          c,
+          (url) => this.setGem({ login: { phase: 'url', url, expiresAt: Date.now() + 5 * 60_000 } }),
+          (err) => {
+            this.gemLogin = undefined;
+            if (err) return this.setGem({ login: err === '已取消' ? undefined : { phase: 'failed', error: err } });
+            console.log('[connect] Gemini 已登录');
+            this.setGem({ login: { phase: 'done' }, loggedIn: true, account: geminiAccount() });
+            void this.refreshModels();
+          },
+        );
+        return { started: true };
+      }
+      case 'gemini_login_code': {
+        const code = String(enc ?? '').trim();
+        if (!GEMINI_CODE_RE.test(code)) throw new Error('这不像 Google 给的授权码：把登录完页面上显示的那串完整复制过来');
+        if (!this.gemLogin || this.gem().login?.phase !== 'url') throw new Error('登录已经结束了：重新点“用 Google 账号登录”');
+        this.setGem({ login: { ...this.gem().login!, phase: 'checking' } });
+        this.gemLogin.submit(code);
+        return {};
+      }
+      case 'gemini_login_cancel':
+        this.gemLogin?.cancel();
+        this.gemLogin = undefined;
+        this.setGem({ login: undefined });
+        return {};
+      case 'gemini_logout':
+        await geminiLogout(findGemini(this.cfg));
+        this.setGem({ loggedIn: false, account: undefined, login: undefined });
+        await this.refreshModels();
+        return {};
+      case 'gemini_refresh':
         await this.refreshState();
         this.publish();
         await this.refreshModels();

@@ -10,6 +10,13 @@ contextBridge.exposeInMainWorld('errandLocal', {
   pairStop: call('local:pairStop'),
   redeem: call('local:redeem'),
   login: call('local:login'),
+  // 第 1 步分流（local-account.js）
+  inviteCheck: call('local:inviteCheck'),
+  signup: call('local:signup'),
+  applyOpen: call('local:applyOpen'),
+  apply: call('local:apply'),
+  applyReset: call('local:applyReset'),
+  clipInvite: call('local:clipInvite'),
   setMode: call('local:setMode'),
   checkEnv: call('local:checkEnv'),
   install: call('local:install'),
@@ -18,11 +25,22 @@ contextBridge.exposeInMainWorld('errandLocal', {
   autostart: call('local:autostart'),
   openLogs: call('local:openLogs'),
   openWeb: call('local:openWeb'),
+  openUrl: call('local:openUrl'),
   checkUpdate: call('local:checkUpdate'),
   applyUpdate: call('local:applyUpdate'),
+  cancelUpdate: call('local:cancelUpdate'),
+  updateNow: call('local:updateNow'),
   unpair: call('local:unpair'),
+  dataDirInfo: call('local:dataDirInfo'),
+  checkDataDir: call('local:checkDataDir'),
+  setDataDir: call('local:setDataDir'),
+  pickDataDir: call('local:pickDataDir'),
+  // 迁移数据目录 / 清理半成品 worktree（进度：on('local:dataDirProgress')）
+  dataDirStatus: call('local:dataDirStatus'),
+  dataDirMigrate: call('local:dataDirMigrate'),
+  worktreeCleanup: call('local:worktreeCleanup'),
   on(ch, fn) {
-    const ok = ['local:state', 'local:paired', 'local:pairFailed', 'local:install', 'local:goto'];
+    const ok = ['local:state', 'local:paired', 'local:pairFailed', 'local:install', 'local:goto', 'local:dataDirProgress'];
     if (!ok.includes(ch)) return;
     ipcRenderer.on(ch, (_e, v) => fn(v));
   },

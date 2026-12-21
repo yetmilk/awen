@@ -270,7 +270,7 @@ try {
   await shot('12-workers');
 
   // ---------- B：设置页「项目」组最后一行 ----------
-  await ev(`location.hash = '#/settings'; 1`); await sleep(1200);
+  await ev(`location.hash = '#/settings/projects'; 1`); await sleep(1200);
   check(await waitFor(`!!document.querySelector('[data-action="addp-start"]')`), '设置页：项目组有「添加项目」');
   await tap('[data-action="addp-start"]');
   items = await sheetItems();
@@ -285,7 +285,7 @@ try {
   const add2 = await waitAgent((m) => m.t === 'add_project' && m._machine === 'mac');
   check(add2 && add2.path === '/Users/me/code/site' && !add2.name, '不填项目名：只发路径（电脑用文件夹名）', JSON.stringify(add2));
   check(await waitFor(`/已添加项目「site」/.test(document.querySelector('dialog.sheet[open]')?.innerText ?? '')`), '加好了：用文件夹名「site」');
-  check(/#\/settings$/.test(await ev('location.hash')), '从设置页来的：回到设置页', await ev('location.hash'));
+  check(/#\/settings\/projects$/.test(await ev('location.hash')), '从设置页来的：回到设置页', await ev('location.hash'));
   await closeSheets(); await sleep(400);
   check(/site/.test(await text('.sg-list')), '设置页项目列表里出现 site');
   await shot('13-settings');

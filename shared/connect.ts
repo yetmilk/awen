@@ -4,6 +4,8 @@
 //   电脑解密后存进 ~/.errand/secrets/openai.json（只有本机用户能读），之后只上报末 4 位。
 // - ChatGPT 订阅：电脑上运行 codex login --device-auth，把登录页地址和一次性验证码报给手机，用户在手机浏览器里登录、输入验证码；
 //   登录凭据由 Codex 自己存在这台电脑的 ~/.codex/auth.json，Awen 不读、不传。
+import type { GeminiConnectState } from './gemini';
+
 // agent：agent/src/connect.ts；relay：relay/src/connect.ts；网页：relay/public/connect.js。
 
 /** 设备码登录的进度 */
@@ -39,11 +41,15 @@ export interface ConnectState {
   test?: ConnectTest;
   /** 正在做的事（测试中…） */
   busy?: string;
+  /** Gemini（Google 账号登录的 Antigravity CLI，见 shared/gemini.ts）；老电脑端不报 */
+  gemini?: GeminiConnectState;
 }
 
-export type ConnectAction = 'install_codex' | 'login_start' | 'login_cancel' | 'logout' | 'set_key' | 'remove_key' | 'test_key' | 'test_subscription' | 'refresh_models';
+export type ConnectAction = 'install_codex' | 'login_start' | 'login_cancel' | 'logout' | 'set_key' | 'remove_key' | 'test_key' | 'test_subscription' | 'refresh_models'
+  | 'gemini_install' | 'gemini_login_start' | 'gemini_login_code' | 'gemini_login_cancel' | 'gemini_logout' | 'gemini_refresh';
 
-export const CONNECT_ACTIONS: ConnectAction[] = ['install_codex', 'login_start', 'login_cancel', 'logout', 'set_key', 'remove_key', 'test_key', 'test_subscription', 'refresh_models'];
+export const CONNECT_ACTIONS: ConnectAction[] = ['install_codex', 'login_start', 'login_cancel', 'logout', 'set_key', 'remove_key', 'test_key', 'test_subscription', 'refresh_models',
+  'gemini_install', 'gemini_login_start', 'gemini_login_code', 'gemini_login_cancel', 'gemini_logout', 'gemini_refresh'];
 
 /** API Key 的样子（sk- 开头，加密前在手机上先查一遍，电脑上再查一遍） */
 export const OPENAI_KEY_RE = /^sk-[A-Za-z0-9_\-]{20,300}$/;

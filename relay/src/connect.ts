@@ -6,6 +6,7 @@
 import type { ConnectAction, ConnectState, DeviceLogin } from '../../shared/connect';
 import { CONNECT_ACTIONS } from '../../shared/connect';
 import { MODEL_SOURCE_LABEL, type ProviderInfo } from '../../shared/routing';
+import { GEMINI_CODE_RE, cleanGeminiState } from '../../shared/gemini';
 
 export const CONNECT_FEATURE = 'connect';
 
@@ -42,6 +43,7 @@ export function cleanState(x: unknown): ConnectState {
     ...(o.apiKey && /^[\w-]{1,4}$/.test(o.apiKey.tail ?? '') ? { apiKey: { tail: o.apiKey.tail, from: ['secrets', 'config', 'env'].includes(o.apiKey.from) ? o.apiKey.from : 'secrets' } } : {}),
     ...(o.test && typeof o.test === 'object' ? { test: { which: o.test.which === 'subscription' ? 'subscription' : 'key', ok: !!o.test.ok, at: Number(o.test.at) || 0, message: s(o.test.message, 300) ?? '' } } : {}),
     ...(s(o.busy, 60) ? { busy: s(o.busy, 60) } : {}),
+    ...(cleanGeminiState(o.gemini) ? { gemini: cleanGeminiState(o.gemini) } : {}),
   };
 }
 
@@ -54,6 +56,10 @@ export class ConnectHub {
     private providers: (machineKey: string) => ProviderInfo[] | undefined,
   ) {}
 
+  codexInstalled(machineKey: string) {
+    return this.states.get(machineKey)?.codex.installed;
+  }
+
   noteState(machineKey: string, state: unknown) {
     this.states.set(machineKey, cleanState(state));
   }
@@ -62,6 +68,8 @@ export class ConnectHub {
   machineGone(machineKey: string) {
     const st = this.states.get(machineKey);
     if (st?.login && ['starting', 'code'].includes(st.login.phase)) this.states.set(machineKey, { ...st, login: undefined });
+    const g = this.states.get(machineKey);
+    if (g?.gemini?.login && ['starting', 'url', 'checking'].includes(g.gemini.login.phase)) this.states.set(machineKey, { ...g, gemini: { ...g.gemini, login: undefined } });
   }
 
   view(acc: string) {
@@ -84,6 +92,7 @@ export class ConnectHub {
             canImage: !!p.canImage,
             canResearch: !!p.canResearch,
             lists: (p.models ?? []).map((l) => ({ source: l.source, label: MODEL_SOURCE_LABEL[l.source], count: l.models.length, usable: l.models.filter((x) => x.kind !== 'other').length, ...(l.error ? { error: l.error } : {}) })),
+            ...(p.quota ? { quota: p.quota } : {}),
           })),
         };
       }),
@@ -103,6 +112,12 @@ export class ConnectHub {
       enc = typeof msg.enc === 'string' ? msg.enc : '';
       // 只接受加密后的内容（base64、RSA-2048 的长度）；明文 Key 发过来直接拒绝，不转发
       if (!/^[A-Za-z0-9+/]{300,400}={0,2}$/.test(enc)) throw new Error('Key 要先在手机上加密再发：刷新页面后重试');
+    }
+    if (action.startsWith('gemini_') && !m.features.includes('gemini_worker')) throw new Error(`「${m.name}」的电脑端是旧版，还不能接 Gemini：先在 设置 → 电脑 → ${m.name} 里更新`);
+    if (action === 'gemini_login_code') {
+      // Google 登录页给的授权码（一次性，配合电脑上的校验串才有用）：只转发、不记
+      enc = typeof msg.enc === 'string' ? msg.enc.trim() : '';
+      if (!GEMINI_CODE_RE.test(enc)) throw new Error('这不像 Google 给的授权码：把登录完页面上显示的那串完整复制过来');
     }
     return { machine: m, forward: { t: 'openai_connect', reqId: '', action, ...(enc ? { enc } : {}) } };
   }

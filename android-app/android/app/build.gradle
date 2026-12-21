@@ -17,8 +17,8 @@ android {
         applicationId "app.errand"
         minSdkVersion rootProject.ext.minSdkVersion
         // 发新版（改了这个 android-app 目录里会打进安装包的东西）时 versionCode 加 1：部署脚本会检查，见 android-app/README.md“发布新版”
-        versionCode 6
-        versionName "1.2"
+        versionCode 13
+        versionName "1.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeFallback, isNetFail, leadWant, pickLead, rawModelId, resolveLeadModel, switchNotice } from './leadmodel';
+import { claudeFallback, isNetFail, leadWant, rawModelId, resolveLeadModel } from './leadmodel';
 
 test('leadWant：事项自己选的优先，其次设置里的默认', () => {
   assert.deepEqual(leadWant(undefined, undefined, 'sonnet'), { model: 'sonnet' });
@@ -14,29 +14,7 @@ test('claudeFallback：默认是 Codex 时退回 def', () => {
   assert.equal(claudeFallback({ models: { lead: 'claude-opus-5-5' } }, 'sonnet'), 'claude-opus-5-5');
 });
 
-test('pickLead：Claude 型号直接跑', () => {
-  assert.deepEqual(pickLead({ want: 'claude-sonnet-5-5', fallback: 'sonnet', cands: [] }), { kind: 'run', model: 'claude-sonnet-5-5', codex: false });
-});
-
-test('pickLead：Codex 有能连上的电脑就用它（跳过连不上的）', () => {
-  const r = pickLead({ want: 'gpt-6.2-codex', fallback: 'sonnet', cands: [{ key: 'a:mac', name: 'MacBook Pro', why: '连不上 OpenAI（ECONNRESET）' }, { key: 'a:pc', name: '台式机' }] });
-  assert.deepEqual(r, { kind: 'run', model: 'gpt-6.2-codex', codex: true, machineKey: 'a:pc' });
-});
-
-test('pickLead：都连不上——默认自动用 Claude 顶上；ask 停下来问；等连上时只等', () => {
-  const cands = [{ key: 'a:mac', name: 'MacBook Pro', why: '连不上 OpenAI（ECONNRESET）' }];
-  const r = pickLead({ want: 'gpt-6.2-codex', fallback: 'sonnet', cands });
-  assert.equal(r.kind, 'run');
-  assert.equal(r.kind === 'run' && r.model, 'sonnet');
-  assert.match(r.kind === 'run' ? r.fallback!.reason : '', /MacBook Pro：连不上 OpenAI/);
-  const a = pickLead({ want: 'gpt-6.2-codex', fallback: 'sonnet', mode: 'ask', cands });
-  assert.equal(a.kind, 'ask');
-  assert.equal(pickLead({ want: 'gpt-6.2-codex', fallback: 'sonnet', mode: 'ask', waiting: true, cands }).kind, 'wait');
-  const once = pickLead({ want: 'gpt-6.2-codex', fallback: 'sonnet', mode: 'ask', once: true, cands });
-  assert.equal(once.kind === 'run' && once.model, 'sonnet');
-});
-
-test('resolveLeadModel：秘书说 codex → 最新的 Codex 型号；具体编号原样；claude → 默认', () => {
+test('resolveLeadModel：Awen 说 codex → 最新的 Codex 型号；具体编号原样；claude → 默认', () => {
   const ids = ['gpt-6.2', 'gpt-6.2-codex', 'gpt-6.2-codex-mini', 'gpt-5.2-codex', 'gpt-6.3-astra', 'o4-mini'];
   assert.equal(resolveLeadModel('codex', ids), 'gpt-6.2-codex');
   assert.equal(resolveLeadModel('OpenAI', ['gpt-6.2', 'gpt-6.3-astra']), 'gpt-6.3-astra');
@@ -48,11 +26,9 @@ test('resolveLeadModel：秘书说 codex → 最新的 Codex 型号；具体编�
   assert.equal(resolveLeadModel('codex', []), undefined);
 });
 
-test('isNetFail / switchNotice', () => {
+test('isNetFail', () => {
   assert.ok(isNetFail('stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses): ECONNRESET'));
   assert.ok(!isNetFail('model is not supported when using Codex with a ChatGPT account'));
-  assert.match(switchNotice('claude-sonnet-5-5', 'gpt-6.2-codex'), /Claude → Codex/);
-  assert.doesNotMatch(switchNotice('claude-sonnet-5-5', 'claude-opus-5-5'), /换了引擎/);
 });
 
 test('rawModelId：别名换成最新的原始编号', () => {

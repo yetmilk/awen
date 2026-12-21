@@ -33,12 +33,8 @@ function writeJson(file, v) {
   fs.writeFileSync(file + '.tmp', JSON.stringify(v, null, 2));
   fs.renameSync(file + '.tmp', file);
 }
-function cmpVer(a, b) {
-  const p = (v) => String(v || '').split(/[.+-]/).slice(0, 3).map((x) => Number(x) || 0);
-  const [x, y] = [p(a), p(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
-  return 0;
-}
+// 版本比较和 App 外壳更新共用一份（不足三段补 0，见 appupdate-core.js）
+const { cmpVer } = require('./appupdate-core');
 function buildOf(dir) {
   const b = readJson(path.join(dir, 'build.json'), null);
   return b && typeof b.version === 'string' && fs.existsSync(path.join(dir, 'agent.mjs')) ? b : null;
@@ -111,7 +107,7 @@ class AgentHost {
       dir = this.o.bundledDir;
       version = bundled.version;
     }
-    if (!dir) throw new Error('找不到可用的接活程序（App 自带的也坏了），重新安装 Awen');
+    if (!dir) throw new Error('找不到可用的 Awen 电脑端（App 自带的也坏了），重新安装 Awen');
     return { dir, version };
   }
 
@@ -149,7 +145,7 @@ class AgentHost {
       // 终端组件 node-pty 在 <版本目录>/vendor（见 agent/scripts/build-package.mjs）
       NODE_PATH: [path.join(dir, 'vendor'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter),
     };
-    this.log(`\n===== ${new Date().toISOString()} 启动接活程序 ${version}（${dir}）=====\n`);
+    this.log(`\n===== ${new Date().toISOString()} 启动 Awen 电脑端 ${version}（${dir}）=====\n`);
     const child = fork(path.join(dir, 'agent.mjs'), [this.configFile], {
       execPath: this.o.execPath || process.execPath,
       cwd: this.home,
@@ -181,6 +177,24 @@ class AgentHost {
       if (w) { this.waiting.delete(m.id); m.ok ? w.resolve(m.data) : w.reject(new Error(m.error || '失败')); }
       return;
     }
+    // 迁移数据目录（agent/src/datamove.ts）：进度转给设置页；迁移完 agent 让 App 记下新目录（回 app_reply，agent 等到才删旧目录）
+    if (m.t === 'datadir_progress') {
+      try { this.o.onDataDirProgress && this.o.onDataDirProgress(m); } catch {}
+      return;
+    }
+    if (m.t === 'datadir_switched') {
+      let ok = true;
+      let error;
+      try {
+        const patch = this.o.onDataDirSwitched ? this.o.onDataDirSwitched(String(m.dir || '')) : null;
+        if (!patch) throw new Error('这个 App 不管数据目录');
+        // 之后接活程序崩溃 / 更新重启也按新目录起
+        this.o.env = { ...(this.o.env || {}) };
+        for (const [k, v] of Object.entries(patch)) { if (v == null) delete this.o.env[k]; else this.o.env[k] = v; }
+      } catch (err) { ok = false; error = err.message; }
+      try { this.child && this.child.send({ t: 'app_reply', id: m.id, ok, ...(error ? { error } : {}) }); } catch {}
+      return;
+    }
     if (m.t === 'status') {
       this.status = m;
       try { this.o.onStatus && this.o.onStatus(m); } catch {}
@@ -209,7 +223,7 @@ class AgentHost {
   onExit(child, code, sig) {
     if (this.child !== child) return;
     this.child = null;
-    for (const w of this.waiting.values()) w.reject(new Error('接活程序退出了'));
+    for (const w of this.waiting.values()) w.reject(new Error('Awen 电脑端退出了'));
     this.waiting.clear();
     clearTimeout(this.timers.healthy); this.timers.healthy = null;
     clearTimeout(this.timers.connect);
@@ -251,10 +265,10 @@ class AgentHost {
   }
 
   request(msg, timeoutMs = 15_000) {
-    if (!this.child || !this.child.connected) return Promise.reject(new Error('接活程序没在运行'));
+    if (!this.child || !this.child.connected) return Promise.reject(new Error('Awen 电脑端没在运行'));
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('接活程序没回应')); }, timeoutMs);
+      const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('Awen 电脑端没回应')); }, timeoutMs);
       this.waiting.set(id, { resolve: (d) => { clearTimeout(timer); resolve(d); }, reject: (e) => { clearTimeout(timer); reject(e); } });
       this.child.send({ ...msg, id });
     });
@@ -274,7 +288,7 @@ class AgentHost {
       const force = () => {
         if (forced || !live()) return;
         forced = true;
-        this.log(`\n===== ${new Date().toISOString()} 接活程序没自己退出，整棵进程树强制结束（${why}）=====\n`);
+        this.log(`\n===== ${new Date().toISOString()} Awen 电脑端没自己退出，整棵进程树强制结束（${why}）=====\n`);
         killTree(child.pid).catch(() => {}).finally(() => { if (live()) { try { child.kill('SIGKILL'); } catch {} } });
       };
       const timer = setTimeout(force, this.t.quit);
@@ -300,7 +314,7 @@ class AgentHost {
   }
 
   restart() {
-    if (this.child) void this.terminate(this.child, '桌面 App 重启接活程序');
+    if (this.child) void this.terminate(this.child, '桌面 App 重启 Awen 电脑端');
     else if (!this.stopped) this.spawn();
   }
 }

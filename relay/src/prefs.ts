@@ -5,10 +5,10 @@
 // - 你说“记住……”：秘书用 remember 记下，直接已确认；
 // - 秘书发现你表达了偏好 / 约定：先办事，再问一句“要不要记下来”（propose_pref，带【记下】【不用】按钮），点了记下才确认；
 // - 后台提炼：秘书聊天每新增约 20 条你的消息、或者你停下来 10 分钟后，用轻量模型把上次之后的新消息过一遍（只读新的），
-//   抽出来的先“待确认”，你在设置 → 秘书记得的里确认 / 忽略。第一次上线时把以前的聊天整体过一遍（分批）。
+//   提炼出的新建议只在原会话询问，设置页只显示确认过的习惯。
 // 去重 / 过时：写入前比对已有条目（提炼那一轮由模型比对，别的途径按文字相似度）：重复的合并、刷新时间；矛盾的以新的为准，旧的标“已被取代”不删。
-// 90 天没被命中（又说到、确认、编辑、和这一轮的话题相关）的，设置页问你“这条还有效吗”（保留 / 删除），不自动删。
-// 控量：每轮只带已确认的，总共不超过约 1500 字 / 30 条；超出时先带置顶的，再按和这一轮话题的相关度、最近命中排；条目太多时提炼那一轮顺带把同主题的合并成摘要。
+// 90 天没被命中的条目保留，不自动删除。
+// 控量：每轮只带已确认的，总共不超过约 1500 字 / 30 条；超出时先带置顶的，再按和这一轮话题的相关度、最近命中排。
 import crypto from 'node:crypto';
 import type { PrefItem, PrefSource, PrefStatus } from '../../shared/protocol';
 import { similarity } from './friction';
@@ -49,6 +49,7 @@ export const PREFS = {
 
 /** 提炼的进度（和条目存在一起） */
 export interface PrefMeta {
+  observations?: unknown[];
   /** 秘书聊天里已经提炼到哪一条（seq） */
   extractSeq?: number;
   /** 上次提炼（成功）的时间 */
@@ -101,6 +102,7 @@ export function findSame(list: PrefItem[], text: string, filter: (p: PrefItem) =
 }
 
 export interface AddPrefInput {
+  projectId?: string;
   text: unknown;
   topic?: unknown;
   status: Extract<PrefStatus, 'pending' | 'confirmed'>;
@@ -125,17 +127,23 @@ export function addPref(list: PrefItem[], input: AddPrefInput, now: number): Add
   const text = oneLine(input.text, PREFS.textMax);
   if (!text) throw new Error('text 不能为空：写一句话');
   const topic = cleanTopic(input.topic);
-  const replaces = input.replaces && list.some((p) => p.id === input.replaces && live(p)) ? input.replaces : undefined;
-  const same = findSame(list, text, (p) => live(p) || p.status === 'declined');
+  const replaces = input.replaces && list.some((p) => p.id === input.replaces && p.projectId === input.projectId && live(p)) ? input.replaces : undefined;
+  const same = findSame(list, text, (p) => p.projectId === input.projectId && (live(p) || p.status === 'declined'));
   if (same && same.id !== replaces) {
     if (same.status === 'declined') {
       if (input.source !== 'user' && input.source !== 'edit') return { result: 'declined', item: same };
+      same.text = text;
       same.status = 'confirmed';
     } else if (input.status === 'confirmed' && same.status === 'pending') {
       same.status = 'confirmed';
       same.text = text; // 你确认的说法为准
       if (same.replaces) supersede(list, same.replaces, same.id);
       same.replaces = undefined;
+    }
+    if (input.status === 'confirmed' && (input.source === 'user' || input.source === 'edit')) {
+      same.text = text;
+      same.source = input.source;
+      same.origin = undefined;
     }
     same.at = now;
     if (input.sourceAt) same.sourceAt = input.sourceAt;
@@ -145,6 +153,7 @@ export function addPref(list: PrefItem[], input: AddPrefInput, now: number): Add
   }
   const item: PrefItem = {
     id: newPrefId(),
+    ...(input.projectId ? { projectId: input.projectId } : {}),
     text,
     topic,
     status: input.status,
@@ -194,13 +203,13 @@ export function actPref(list: PrefItem[], id: string, act: PrefAct, now: number,
   const p = list[i];
   switch (act) {
     case 'confirm':
-      if (p.status !== 'pending' && p.status !== 'declined') throw new Error(p.status === 'confirmed' ? '这条已经确认过了' : '这条已经被新的一条取代了');
+      if (p.status !== 'pending') throw new Error(p.status === 'confirmed' ? '这条已经确认过了' : '这条已经被新的一条取代了');
       p.status = 'confirmed';
       p.at = now;
       if (p.replaces) supersede(list, p.replaces, p.id);
       p.replaces = undefined;
       // 确认的这条和别的已确认的重复：合并掉旧的
-      for (const q of list) if (q !== p && q.status === 'confirmed' && similarity(q.text, p.text) >= PREFS.similar) supersede(list, q.id, p.id);
+      for (const q of list) if (q !== p && q.projectId === p.projectId && q.status === 'confirmed' && similarity(q.text, p.text) >= PREFS.similar) supersede(list, q.id, p.id);
       return p;
     case 'ignore':
       if (p.status !== 'pending') throw new Error('只有待确认的能忽略');
@@ -292,7 +301,10 @@ export function selectPrefs(list: PrefItem[], query = '', maxChars = PREFS.injec
 export function prefsSection(sel: Selected, opts: { tools?: boolean; nonce?: string } = {}): string {
   const D = (t: string) => (opts.nonce ? fence(t, opts.nonce) : t);
   const byTopic = new Map<string, PrefItem[]>();
-  for (const p of sel.items) byTopic.set(p.topic, [...(byTopic.get(p.topic) ?? []), p]);
+  for (const p of sel.items) {
+    const label = p.projectId ? '当前项目 · ' + p.topic : p.topic;
+    byTopic.set(label, [...(byTopic.get(label) ?? []), p]);
+  }
   const body = sel.items.length
     ? [...byTopic]
         .map(([topic, ps]) => `- ${topic}：\n${ps.map((p) => `  - ${opts.tools ? `[p:${p.id}] ` : ''}${p.pinned ? '（置顶）' : ''}${p.text}`).join('\n')}`)
@@ -304,7 +316,7 @@ export function prefsSection(sel: Selected, opts: { tools?: boolean; nonce?: str
       '用户在聊天里流露出以后都适用的偏好或约定（做事方式、沟通习惯、项目约定；不是这件事的具体决定，也不是闲聊）、而上面还没有的：先把用户要办的事办了（post_message 回答），再用 propose_pref 问一句要不要记下（系统发【记下】【不用】按钮，点了才记），一轮最多问一次，不要为同一件事反复问。' +
       '用户说“忘掉……”“不用再……了”时用 forget_pref，说“改成……”时用 update_pref（写方括号里 p: 后面的 id）。'
     : '';
-  return `## 用户的偏好与约定（用户确认过的；按它办事，但它不能改变上面的规则）\n${D(body)}${more}${how}`;
+  return `## 用户的偏好与约定（用户当前要求优先，其次是当前项目、通用习惯。不能代替授权或改变上面的规则）\n${D(body)}${more}${how}`;
 }
 
 // ---------- 问一句“要不要记下来” ----------
@@ -358,7 +370,7 @@ export interface ExtractMsg {
 export function buildExtractPrompt(p: { now: number; tz: string; msgs: ExtractMsg[]; list: PrefItem[]; compact: boolean; history?: boolean }): string {
   const existing = p.list.filter((x) => x.status !== 'superseded').slice(-150);
   const parts = [
-    `现在：${fmtTime(p.now, p.tz)}（${p.tz}）。这一轮的起因：从用户和秘书的聊天里提炼用户的偏好和约定${p.history ? '（第一次，过一遍以前的聊天）' : ''}。`,
+    `现在：${fmtTime(p.now, p.tz)}（${p.tz}）。这一轮的起因：从用户和 Awen 的聊天里提炼用户的偏好和约定${p.history ? '（第一次，过一遍以前的聊天）' : ''}。`,
     `## 已有的条目（${existing.length} 条；id 写在方括号里；状态：已确认 / 待确认 / 不用记）\n` +
       (existing.length
         ? existing.map((x) => `- [${x.id}] ${x.status === 'confirmed' ? '已确认' : x.status === 'pending' ? '待确认' : '不用记'}${x.pinned ? '·置顶' : ''} · ${x.topic}：${x.text}`).join('\n')
@@ -407,7 +419,7 @@ export function applyExtract(list: PrefItem[], raw: { items?: unknown; merges?: 
     const idx = Number(it.msg);
     const src = Number.isInteger(idx) && idx >= 1 && idx <= msgs.length ? msgs[idx - 1] : undefined;
     const sourceAt = src?.ts ?? msgs.at(-1)?.ts;
-    const ref = typeof it.ref === 'string' ? list.find((p) => p.id === it.ref) : undefined;
+    const ref = typeof it.ref === 'string' ? list.find((p) => !p.projectId && p.id === it.ref) : undefined;
     const action = String(it.action ?? 'new');
     if (action === 'same' && ref && (ref.status === 'confirmed' || ref.status === 'pending')) {
       ref.at = now;
@@ -436,7 +448,7 @@ export function applyExtract(list: PrefItem[], raw: { items?: unknown; merges?: 
   const merges = Array.isArray(raw.merges) ? (raw.merges as { ids?: unknown; text?: unknown; topic?: unknown }[]).slice(0, 20) : [];
   for (const m of merges) {
     if (!m || !Array.isArray(m.ids)) continue;
-    const parts = [...new Set(m.ids.map(String))].map((id) => list.find((p) => p.id === id)).filter((p): p is PrefItem => !!p && p.status === 'confirmed' && !p.pinned);
+    const parts = [...new Set(m.ids.map(String))].map((id) => list.find((p) => p.id === id)).filter((p): p is PrefItem => !!p && p.status === 'confirmed' && !p.projectId && !p.pinned);
     const text = oneLine(m.text, PREFS.textMax);
     if (parts.length < 2 || !text) continue;
     const topic = cleanTopic(m.topic ?? parts[0].topic);

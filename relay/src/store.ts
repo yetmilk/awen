@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { noteProgress } from './workprogress';
 import type { AutoResume, MessageSource, PendingInfo, QueuedMessage, SessionEvent, SessionEventBody, SessionMeta, SupervisorSettings, WorkspaceInfo } from '../../shared/protocol';
+import { AUTO_RESUME_TEXT } from '../../shared/protocol';
 import type { EffortLevel } from '../../shared/effort';
 
 /** 回复的第一段有内容的文字，去掉 Markdown 符号，最多 120 字 */
@@ -98,9 +99,9 @@ export class Store {
   supervisor(accountId: string, create = false): SessionMeta | undefined {
     for (const s of this.sessions.values()) if (s.accountId === accountId && s.type === 'supervisor') return s;
     if (!create) return undefined;
-    const meta = this.create(accountId, '_supervisor', '总管');
+    const meta = this.create(accountId, '_supervisor', 'Awen');
     meta.type = 'supervisor';
-    meta.supervisor = {};
+    meta.supervisor = { switching: { claude: 'ask', codex: 'ask' } };
     return meta;
   }
 
@@ -139,12 +140,15 @@ export class Store {
     if (body.kind === 'status') {
       if (meta.state === 'running' && body.state !== 'running') meta.finishedAt = ev.ts;
       meta.state = body.state;
+      if (body.state !== 'running') meta.steerTurnId = undefined;
     }
     if (body.kind === 'init') {
+      meta.steerTurnId = body.steerTurnId;
       meta.claudeSessionId = body.claudeSessionId;
       meta.claudeAccountId = body.claudeAccountId;
       if (body.model) meta.actualModel = body.model;
     }
+
     if (body.kind === 'text') meta.preview = previewOf(body.text);
     noteProgress(meta, body, ev.ts);
     if (body.kind === 'context') meta.context = { tokens: body.tokens, max: body.max, percent: body.percent };
@@ -173,6 +177,11 @@ export class Store {
     meta.workspace = ws;
     this.scheduleSave();
     return meta;
+  }
+
+  setSwitch(meta: SessionMeta, patch: import('../../shared/protocol').SwitchState) {
+    Object.assign(meta, patch);
+    this.scheduleSave();
   }
 
   setModel(sessionId: string, model: string | undefined): SessionMeta | null {
@@ -311,6 +320,14 @@ export class Store {
   }
 
   /** 在等资源（内存快耗尽）才开始；undefined 清掉 */
+  /** 共用目录的项目里不排队（负责 AI 确认不冲突，见 dirqueue.ts） */
+  setDirShare(sessionId: string, on: boolean): void {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || !!meta.dirShare === on) return;
+    meta.dirShare = on || undefined;
+    this.scheduleSave();
+  }
+
   setResWait(sessionId: string, resWait: SessionMeta['resWait']): boolean {
     const meta = this.sessions.get(sessionId);
     if (!meta || (!resWait && !meta.resWait)) return false;
@@ -320,6 +337,36 @@ export class Store {
   }
 
   /** 工人在等外部的事（CI、部署、评审）；undefined 清掉 */
+  /** 停靠标记（见 relay/src/waitwake.ts）：只在变了时存 */
+  setParked(sessionId: string, parked: SessionMeta['parked']): boolean {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || (!parked && !meta.parked)) return false;
+    if (parked) meta.parked = parked;
+    else delete meta.parked;
+    this.scheduleSave();
+    return true;
+  }
+
+  /** 留在后台的任务没人接（见 relay/src/waitwake.ts） */
+  setBgLost(sessionId: string, lost: SessionMeta['bgLost']): boolean {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || (!lost && !meta.bgLost)) return false;
+    if (lost) meta.bgLost = lost;
+    else delete meta.bgLost;
+    this.scheduleSave();
+    return true;
+  }
+
+  /** 系统叫醒在等的工人的记录（见 relay/src/waitwake.ts） */
+  setWaitWake(sessionId: string, w: SessionMeta['waitWake']): boolean {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || (!w && !meta.waitWake)) return false;
+    if (w) meta.waitWake = w;
+    else delete meta.waitWake;
+    this.scheduleSave();
+    return true;
+  }
+
   setWaiting(sessionId: string, waiting: SessionMeta['waiting'], waitCarry?: number): boolean {
     const meta = this.sessions.get(sessionId);
     if (!meta || (!waiting && !meta.waiting && waitCarry == null && meta.waitCarry == null)) return false;
@@ -342,28 +389,91 @@ export class Store {
 
   /** 最近一条不是“自动继续”的用户消息的来源（自动继续接着做被打断的那件事，授权跟着它走） */
   lastUserSource(sessionId: string): MessageSource | undefined {
+    const e = this.lastInstruction(sessionId);
+    return e && (e.source ?? 'user');
+  }
+
+  /** 最近 n 条满足条件的用户消息（从旧到新，不含“自动继续”） */
+  recentInstructions(sessionId: string, n: number, keep: (e: Extract<SessionEvent, { kind: 'user' }>) => boolean): Extract<SessionEvent, { kind: 'user' }>[] {
+    const list = this.load(sessionId);
+    const out: Extract<SessionEvent, { kind: 'user' }>[] = [];
+    for (let i = list.length - 1; i >= 0 && out.length < n; i--) {
+      const e = list[i];
+      if (e.kind === 'user' && e.source !== 'auto-resume' && keep(e)) out.unshift(e);
+    }
+    return out;
+  }
+
+  lastInstruction(sessionId: string): Extract<SessionEvent, { kind: 'user' }> | undefined {
     const list = this.load(sessionId);
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i];
-      if (e.kind === 'user' && e.source !== 'auto-resume') return e.source ?? 'user';
+      if (e.kind === 'user' && e.source !== 'auto-resume') return e;
     }
     return undefined;
   }
 
+  /** 原生线程可能停在更早的一轮，且续用时 agent 不读 history。把恢复所需信息直接放进 run.text，
+   * 不回写时间线，连续重试也只从原始事件构造一次。 */
+  recoveryInput(sessionId: string, text: string, source?: MessageSource) {
+    const automatic = source === 'auto-resume' && text === AUTO_RESUME_TEXT;
+    const manualRetry = (!source || source === 'user') && text.trim() === '继续';
+    if (!automatic && !manualRetry) return;
+    const list = this.load(sessionId);
+    let i = list.length - 1;
+    while (i >= 0 && list[i].kind !== 'user') i--;
+    const current = list[i];
+    if (current?.kind !== 'user' || current.text !== text ||
+        !(automatic ? current.source === 'auto-resume' : current.retryAfterError)) return;
+
+    // 手点继续不能继承旧的系统授权。后台任务重启等其他自动消息也不是中断重试。
+    let manual = false;
+    for (; i >= 0; i--) {
+      const e = list[i];
+      if (e.kind !== 'user') continue;
+      if (e.retryAfterError) { manual = true; continue; }
+      if (e.source === 'auto-resume' && e.text === AUTO_RESUME_TEXT) continue;
+      const originalSource = e.source === 'user-confirmed' && manual ? undefined : e.source;
+      const context = this.resumeHistory(sessionId, e.seq);
+      const progress = this.resumeHistory(sessionId, current.seq, e.seq);
+      return {
+        source: originalSource,
+        text: [
+          '继续刚才被打断的任务。以下记录仅作背景，旧会话可能没有收到最后的要求。先核对实际执行结果，已完成的步骤不要重复，结果不明的先查证。只继续未完成的部分。',
+          context && '此前的会话记录：\n' + context,
+          progress && '收到本次要求后的进度（工具调用不代表成功）：\n' + progress,
+          '被打断的最后一条要求（原文）：\n' + e.text,
+        ].filter(Boolean).join('\n\n'),
+      };
+    }
+  }
+
   /** 换用 Claude 账号时，用最近的 Awen 记录接上上下文，当前消息由 agent 单独追加。 */
-  resumeHistory(sessionId: string, beforeSeq: number): string | undefined {
-    const { events } = this.page(sessionId, 200, beforeSeq);
+  resumeHistory(sessionId: string, beforeSeq: number, afterSeq?: number): string | undefined {
+    const events = afterSeq === undefined ? this.page(sessionId, 200, beforeSeq).events : this.load(sessionId);
+    // 工具密集的长轮次也要留下用户要求和文字进度。不把工具输出（可能含密钥）带入提示。
+    const outcomes = new Map<string, boolean>();
+    let tools = 0;
     const records: string[] = [];
     let remaining = 12_000;
-    for (const e of events.reverse()) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e.seq >= beforeSeq) continue;
+      if (afterSeq !== undefined && e.seq <= afterSeq) break;
+      if (e.kind === 'user' && ((e.source === 'auto-resume' && e.text === AUTO_RESUME_TEXT) || e.retryAfterError)) continue;
       let text: string;
       switch (e.kind) {
         case 'user':
         case 'text':
         case 'report':
+        case 'git':
           text = e.text;
           break;
+        case 'tool_result':
+          if (tools < 20) outcomes.set(e.id, e.ok);
+          continue;
         case 'tool':
+          if (++tools > 20) continue;
           text = e.stats?.path ? `${e.name} ${e.stats.path}` : e.name;
           break;
         case 'result':
@@ -373,7 +483,10 @@ export class Store {
           continue;
       }
       if (typeof text !== 'string') continue;
-      const record = JSON.stringify({ kind: e.kind, text: text.slice(0, 2000) });
+      const record = JSON.stringify({ kind: e.kind === 'user' && e.coordination ? 'secretary' : e.kind, text: text.slice(0, 2000),
+        ...(e.kind === 'report' ? { status: e.status, commit: e.commit, tests: e.tests?.slice(0, 500) } : {}),
+        ...(e.kind === 'tool' ? { ok: outcomes.get(e.id) } : {}),
+        ...(e.kind === 'result' ? { ok: e.ok } : {}) });
       if (record.length + 1 > remaining) break;
       records.push(record);
       remaining -= record.length + 1;
@@ -559,6 +672,25 @@ export class Store {
     fs.rmSync(file, { force: true });
     this.events.delete(sessionId); // 不常驻内存
     return { before: st.size, after: packed.length };
+  }
+
+  /**
+   * 删掉会话历史（events/<id>.jsonl 和 .jsonl.gz；sessions.json 里的会话本身留着，以后打开就是空历史）。
+   * 返回删掉的字节数；没有历史返回 null。dryRun 只算不删
+   */
+  purgeEvents(sessionId: string, dryRun = false): number | null {
+    const files = [this.eventFile(sessionId), this.gzFile(sessionId)];
+    let bytes = 0;
+    let found = false;
+    for (const f of files) {
+      const st = fs.statSync(f, { throwIfNoEntry: false });
+      if (st) (found = true), (bytes += st.size);
+    }
+    if (!found) return null;
+    if (dryRun) return bytes;
+    for (const f of files) fs.rmSync(f, { force: true });
+    this.events.delete(sessionId);
+    return bytes;
   }
 
   /** 要往历史文件里写之前：归档过的先解压回 .jsonl */

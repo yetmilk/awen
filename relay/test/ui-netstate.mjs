@@ -120,7 +120,7 @@ try {
   await js(`location.hash = '#/settings'; 1`);
   await sleep(900);
   const rows3 = await js(`document.body.innerText`);
-  check(/在线 · 网络不可用：OpenAI \/ Codex 被拦截.*（不派这个引擎的活）/.test(rows3), '只有 Codex 不通：设置里写明哪个引擎、什么原因', rows3.slice(0, 300));
+  check(/在线 · 网络不可用：OpenAI \/ Codex 被拦截.*（先不用这个引擎）/.test(rows3), '只有 Codex 不通：设置里写明哪个引擎、什么原因', rows3.slice(0, 300));
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(500);
   await shot('out/netstate-partial-settings-mobile.png');

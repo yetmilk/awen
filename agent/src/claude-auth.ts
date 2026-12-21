@@ -32,13 +32,14 @@ export class ClaudeAuth {
     this.cli = executable(configured);
   }
 
-  status(account: ClaudeAccount): Promise<AuthStatus | undefined> {
+  status(account: ClaudeAccount, subscriptionOnly = false): Promise<AuthStatus | undefined> {
     return new Promise((resolve) => {
       execFile(this.cli, ['auth', 'status', '--json'], {
         cwd: os.homedir(), env: account.env, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024,
       }, (_err, stdout) => {
         try {
           const status = JSON.parse(stdout);
+          if (subscriptionOnly && (status?.authMethod !== 'claude.ai' || status?.apiProvider !== 'firstParty')) return resolve(undefined);
           if (typeof status?.loggedIn === 'boolean') {
             return resolve({ auth: status.loggedIn ? 'signed_in' : 'signed_out', identity: status.loggedIn ? maskedEmail(status.email) : undefined });
           }

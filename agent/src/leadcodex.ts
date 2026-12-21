@@ -1,4 +1,5 @@
-// 事项负责 AI 用 OpenAI 型号时：用这台电脑的 Codex 命令行跑一轮（relay 选了 OpenAI 型号、这台电脑报了 lead_codex 才会发过来）。
+import { tokenUsage } from './workguard';
+// 秘书（含 Awen 的判断轮、整理记忆）或项目协作用 OpenAI 型号时：用这台电脑的 Codex 命令行跑一轮（relay 选了 OpenAI 型号、这台电脑报了 secretary_codex 才会发过来）。
 // - 上下文：和 Claude 一样，每一轮都是新会话，relay 拼好的输入（事项聊天、现状、工作笔记、项目规则……）原样交给它，所以换模型 / 换引擎后记录照常延续。
 // - 工具：Codex 接不了进程内的 MCP 服务器，所以起一个只听 127.0.0.1、带一次性口令的小 HTTP 服务（本轮结束就关），
 //   由 LEAD_MCP_SRC（stdio MCP，Codex 用 -c mcp_servers.errand.* 启动）转过来，再走 supervisor 的 sup_call 交给 relay 执行，和 Claude 那条路完全一样。
@@ -7,6 +8,7 @@
 // - 网络连不上（ECONNRESET 之类）：sup_done 带 engineDown: 'openai'，relay 记下这台电脑暂时不用 Codex 跑负责 AI，换电脑或按设置用 Claude 顶上 / 问你。
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import { peerEnv } from './peer-env';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -15,8 +17,8 @@ import { z } from 'zod';
 import type { SupImage } from '../../shared/protocol';
 import { codexEffort, type EffortLevel } from '../../shared/effort';
 import type { AgentConfig } from './config';
-import { codexEnv, findCodex, type CodexCmd } from './codex';
-import { openAiAuth } from './providers';
+import { chatgptLoggedIn, findCodex, type CodexCmd } from './codex';
+import { codexHome, codexRunEnv, openAiAuth } from './providers';
 
 /**
  * 负责 AI 的 errand 工具（stdio MCP），Codex 用 -c mcp_servers.errand.* 启动：自己不做事，只把 tools/list、tools/call 转给本轮的工具桥。
@@ -131,8 +133,15 @@ export async function startBridge(tools: BridgeTool[], call: (name: string, args
 const tomlStr = (s: string) => JSON.stringify(s);
 
 /** codex exec 的参数（只读沙箱、挂上 errand 工具桥） */
-export function leadCodexArgs(o: { cwd: string; model: string; effort?: EffortLevel; images?: string[]; mcp: string; bridge: { url: string; token: string } }): string[] {
+export function leadCodexArgs(o: { projectPeer?: boolean; cwd: string; model: string; effort?: EffortLevel; images?: string[]; mcp: string; bridge: { url: string; token: string }; tools: BridgeTool[] }): string[] {
   const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '-c', 'approval_policy="never"', '-C', o.cwd, '-m', o.model];
+  args.push('--ephemeral', '--ignore-user-config', '-c', 'features.apps=false', '-c', 'features.hooks=false', '-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false');
+  if (o.projectPeer) {
+    args.push('-c', 'web_search="disabled"', '-c', 'features.skip_host_skill_discovery=true');
+    args.push('-c', 'forced_login_method="chatgpt"', '-c', 'project_doc_max_bytes=0');
+    for (const feature of ['computer_use', 'memories', 'view_image', 'plugins', 'multi_agent', 'multi_agent_v2', 'image_generation', 'js_repl', 'skill_search'])
+      args.push('-c', 'features.' + feature + '=false');
+  }
   for (const f of o.images ?? []) args.push(`--image=${f}`);
   if (o.effort) args.push('-c', `model_reasoning_effort="${codexEffort(o.effort)}"`);
   args.push(
@@ -144,6 +153,12 @@ export function leadCodexArgs(o: { cwd: string; model: string; effort?: EffortLe
     '-c', 'mcp_servers.errand.tool_timeout_sec=120',
     '-c', 'mcp_servers.errand.startup_timeout_sec=20',
   );
+  // never 禁止弹出审批，未预先许可的 MCP 调用会被 Codex 拒绝。
+  // 只许可本轮已按角色和触发方式筛过的 errand 工具，业务确认仍由 relay 执行。
+  for (const { name } of o.tools) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error(`无效的 Awen 工具名：${name}`);
+    args.push('-c', `mcp_servers.errand.tools.${name}.approval_mode="approve"`);
+  }
   args.push('-');
   return args;
 }
@@ -153,10 +168,14 @@ export function codexNetFail(error: unknown): boolean {
   return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|socket hang up|stream disconnected|error sending request|Could not resolve host|fetch failed|network error|connection (reset|refused|closed)|tls handshake|timed out/i.test(String(error ?? ''));
 }
 
-export const CODEX_LEAD_NOTE = `\n\n## 在 Codex 里跑（重要）\n你现在由 Codex 跑：只能用 errand 这个 MCP 服务器的工具（list_workers、say、create_worker……，就是上面说的那些）。不要运行任何命令、不要读写文件（沙箱是只读的，也没有意义）；该做的事都通过工具做，做完这一轮的事就结束，最后一段话简短写这一轮做了什么。`;
+export const CODEX_TOOLS_NOTE = `\n\n## 在 Codex 里跑（重要）\n你现在由 Codex 跑：只能用 errand 这个 MCP 服务器的工具（按本轮提供的工具列表和上面的规则操作）。不要运行任何命令、不要读写文件（沙箱是只读的，也没有意义）；该做的事都通过工具做。`;
 
 export interface LeadCodexRun {
   cfg: AgentConfig;
+  subscriptionOnly?: boolean;
+  projectPeer?: boolean;
+  /** projectPeer 时接在系统提示后面的那句（默认“仅使用提供的对方项目工具。”；借给别人的 Awen 换成 Awen 的说法） */
+  peerNote?: string;
   cwd: string;
   model: string;
   effort?: EffortLevel;
@@ -171,6 +190,7 @@ export interface LeadCodexRun {
 }
 
 export interface LeadCodexResult {
+  usage?: ReturnType<typeof tokenUsage>;
   ok: boolean;
   text?: string;
   error?: string;
@@ -181,9 +201,12 @@ export interface LeadCodexResult {
 /** 跑一轮 */
 export async function runLeadCodex(o: LeadCodexRun): Promise<LeadCodexResult> {
   const cmd = o.cmd ?? findCodex(o.cfg);
-  if (!cmd) return { ok: false, error: '这台电脑没装 Codex（设置 → 模型账号 → 这台电脑 → 在电脑上安装 Codex），负责 AI 用不了 OpenAI 型号' };
-  const auth = openAiAuth(o.cfg);
-  if (!o.cmd && !auth.chatgpt && !auth.apiKey) return { ok: false, error: '这台电脑的 Codex 没登录 ChatGPT，也没有 OpenAI API Key（设置 → 模型账号 里接入）' };
+  if (!cmd) return { ok: false, error: '这台电脑没装 Codex（设置 → AI 模型 → 模型账号和额度 → 这台电脑 → 在电脑上安装 Codex），这轮用不了 OpenAI 型号' };
+  const auth = o.projectPeer
+    ? { chatgpt: !o.cfg.openai?.disabled && chatgptLoggedIn(codexHome(o.cfg), true), apiKey: undefined }
+    : openAiAuth(o.cfg);
+  if (o.projectPeer && !auth.chatgpt) throw Error('Codex 没登录 ChatGPT 或登录方式不明确');
+  if (!o.cmd && !auth.chatgpt && !auth.apiKey) return { ok: false, error: '这台电脑的 Codex 没登录 ChatGPT，也没有 OpenAI API Key（设置 → AI 模型 → 模型账号和额度 里接入）' };
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'errand-lead-codex-'));
   const bridge = await startBridge(o.tools, o.call);
   try {
@@ -199,14 +222,20 @@ export async function runLeadCodex(o: LeadCodexRun): Promise<LeadCodexResult> {
     const mcp = path.join(tmp, 'lead-mcp.mjs');
     fs.writeFileSync(mcp, LEAD_MCP_SRC);
     const imgNote = labels.length ? `\n\n附上的图片（按顺序）：\n${labels.join('\n')}` : '';
-    const env = codexEnv(o.cfg, !auth.chatgpt && auth.apiKey ? { CODEX_API_KEY: auth.apiKey } : {});
-    const child = spawn(cmd.cmd, [...cmd.pre, ...leadCodexArgs({ cwd: o.cwd, model: o.model, effort: o.effort, images, mcp, bridge })], { cwd: o.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let env = codexRunEnv(o.cfg, auth, o.projectPeer || o.subscriptionOnly);
+    if (o.projectPeer) {
+      env = peerEnv(env, 'CODEX_HOME');
+      env.CODEX_HOME = codexHome(o.cfg);
+      o.signal?.throwIfAborted();
+    }
+    const child = spawn(cmd.cmd, [...cmd.pre, ...leadCodexArgs({ projectPeer: o.projectPeer, cwd: o.cwd, model: o.model, effort: o.effort, images, mcp, bridge, tools: o.tools })], { cwd: o.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const kill = () => child.kill();
     o.signal.addEventListener('abort', kill);
-    child.stdin.end(`${o.system}${CODEX_LEAD_NOTE}\n\n---\n\n${o.prompt}${imgNote}`);
+    child.stdin.end(`${o.system}${o.projectPeer ? '\n' + (o.peerNote ?? '仅使用提供的对方项目工具。') : CODEX_TOOLS_NOTE}\n\n---\n\n${o.prompt}${imgNote}`);
     let buf = '';
     let errTail = '';
     let last = '';
+    let usage: LeadCodexResult['usage'];
     let error: string | undefined;
     child.stdout.on('data', (d: Buffer) => {
       buf += d.toString('utf8');
@@ -217,7 +246,8 @@ export async function runLeadCodex(o: LeadCodexRun): Promise<LeadCodexResult> {
         if (!line) continue;
         try {
           const ev = JSON.parse(line);
-          if (ev?.type === 'item.completed' && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string' && ev.item.text.trim()) last = ev.item.text.trim();
+          if (ev?.type === 'turn.completed') usage = tokenUsage(ev.usage);
+          else if (ev?.type === 'item.completed' && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string' && ev.item.text.trim()) last = ev.item.text.trim();
           else if (ev?.type === 'turn.failed') error = String(ev.error?.message ?? 'Codex 这一轮失败了');
           else if (ev?.type === 'error') error = String(ev.message ?? 'Codex 出错了');
         } catch {}
@@ -230,13 +260,13 @@ export async function runLeadCodex(o: LeadCodexRun): Promise<LeadCodexResult> {
     });
     o.signal.removeEventListener('abort', kill);
     if (o.signal.aborted) return { ok: false, error: '已停止', model: o.model };
-    if (code === 0 && !error) return { ok: true, text: last.slice(0, 4000), model: o.model };
+    if (code === 0 && !error) return { ok: true, usage, text: last.slice(0, o.projectPeer ? 32000 : 4000), model: o.model };
     const why = error ?? (errTail.trim().split('\n').slice(-3).join(' ').slice(0, 300) || `Codex 退出（${code}）`);
     const net = codexNetFail(why) || codexNetFail(errTail);
     return {
       ok: false,
       model: o.model,
-      error: net ? `连不上 OpenAI：${why}` : /not logged in|401|unauthorized|sign in again|refresh token/i.test(why) ? `Codex 登录失效：${why}（设置 → 模型账号 里重新登录）` : `Codex：${why}`,
+      error: net ? `连不上 OpenAI：${why}` : /not logged in|401|unauthorized|sign in again|refresh token/i.test(why) ? `Codex 登录失效：${why}（设置 → AI 模型 → 模型账号和额度 里重新登录）` : `Codex：${why}`,
       ...(net ? { engineDown: 'openai' } : {}),
     };
   } finally {
