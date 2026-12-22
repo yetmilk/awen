@@ -191,7 +191,7 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   <details><summary>它会记住我说过的话吗？</summary><p>会。你说“以后都这样”的做法，它记进你的规矩，按项目分开；规矩是一段你随时能看、能改、能删的短文。</p></details>
   <details><summary>有几台电脑要装几次吗？</summary><p>是的，每台想让 Awen 用的电脑都装一次桌面版、登录同一个账号。手机只需要装一次。</p></details>
   <details><summary>需要另外装后台程序吗？</summary><p>不用。桌面版已经自带：装好、登录，这台电脑就能用；关掉窗口它在托盘（菜单栏）里继续待着。</p></details>
-  <details><summary>电脑上要提前装好 Claude Code 吗？</summary><p>不用。第一次打开的向导会检查，没有就一键安装 Claude Code 和 Git，然后让你登录自己的 Claude 订阅或填 API Key。</p></details>
+  <details><summary>电脑上要提前装好 Claude Code 吗？</summary><p>不用。先装好 Awen、登录、接上电脑。要用 Claude 时，在电脑上 Awen 的本机设置里可以一键安装 Claude Code 和 Git，再登录自己的 Claude 订阅或填 API Key。</p></details>
   <details><summary>会不会被系统拦？</summary><p>Mac 第一次打开可能提示“无法验证开发者”，Windows 可能提示“Windows 已保护你的电脑”，按上面安装步骤里的说明放行一次即可。</p></details>
   <details><summary>Awen 是开源的吗？</summary><p>是。全部源码在 <a id="gh-faq" href="#" style="color:#2f5d4d">GitHub</a>，Apache-2.0 协议，欢迎提 Issue 和 PR，也可以自己部署服务器。</p></details>
   <details><summary>Intel 芯片的 Mac 能用吗？</summary><p>暂时只提供 Apple 芯片（M1 及更新）的 Mac 版。</p></details>
@@ -215,13 +215,13 @@ footer{padding:30px 0 50px;color:#6e7972;font-size:13px;border-top:1px solid #e3
   var STEPS = {
     win: [['下载并安装', '运行下载的安装程序，按提示点“下一步”。装在你自己的用户目录，不需要管理员权限。'],
       ['第一次运行', '如果出现“Windows 已保护你的电脑”：点“更多信息” → “仍要运行”。只需要这一次。'],
-      ['登录 / 接入', '打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
-      ['按向导准备好', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选让 Awen 办事的项目文件夹。'],
+      ['登录 / 接入', '打开后登录账号（有邀请链接就点“我有邀请链接”注册），再点“接上这台电脑”。不想在电脑上输密码，就点“用 6 位数接这台电脑”，在手机上已登录的 Awen 里填数或扫码。'],
+      ['接一家模型', '接上后，Awen 会在聊天里带你接模型：Claude、ChatGPT、Gemini 接任一家就行。以后在“设置 › AI 模型”里也能接。'],
       ['别的电脑也照做', '还有别的电脑想让 Awen 用？在那台电脑上重复上面几步，登录同一个账号。']],
     mac: [['下载并安装', '打开下载的 .dmg，把 Awen 拖进“应用程序”文件夹。'],
       ['第一次打开', '如果提示“无法验证开发者”：打开“系统设置 → 隐私与安全性”，在下面点“仍要打开”，再输一次开机密码。只需要这一次。'],
-      ['登录 / 接入', '打开后会显示 6 位配对码和二维码：用手机上已登录的 Awen 扫码或输入配对码，确认“添加这台电脑”；也可以直接在电脑上用账号密码登录。'],
-      ['按向导准备好', '向导会检查并一键安装 Claude Code 和 Git，登录你自己的 Claude 订阅（或填 API Key），再选让 Awen 办事的项目文件夹。'],
+      ['登录 / 接入', '打开后登录账号（有邀请链接就点“我有邀请链接”注册），再点“接上这台电脑”。不想在电脑上输密码，就点“用 6 位数接这台电脑”，在手机上已登录的 Awen 里填数或扫码。'],
+      ['接一家模型', '接上后，Awen 会在聊天里带你接模型：Claude、ChatGPT、Gemini 接任一家就行。以后在“设置 › AI 模型”里也能接。'],
       ['别的电脑也照做', '还有别的电脑想让 Awen 用？在那台电脑上重复上面几步，登录同一个账号。']],
     android: [['下载安装包', '用手机浏览器点下载。'],
       ['允许安装', '点开下载好的安装包；第一次会提示“允许安装未知应用”，按提示允许浏览器 / 文件管理安装。'],
