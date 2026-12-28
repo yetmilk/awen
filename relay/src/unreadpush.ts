@@ -5,6 +5,9 @@
 //   正文是最新那条，展开列最近几条；App 走“Awen 消息”渠道（不响，只进通知栏）。在哪台设备上把 Awen 聊天读完了，这条就清掉。
 // - 触发的那件事没进 Awen 聊天（这时没有未读）：照原样推，不能说“0 条未读”把事情漏掉。
 
+import type { SessionEvent } from '../../shared/protocol';
+import { unreadable } from './supread';
+
 /** 未读条数那一条推送的 tag（网页推送、App 通知栏都按它替换 / 清掉） */
 export const UNREAD_TAG = 'unread';
 
@@ -44,12 +47,12 @@ export function unreadPush(orig: PushMsg, unread: number, lines: string[] = []):
 }
 
 /** Awen 聊天里没读的那几条，各取一行（最新的在前）：有标题用标题，没有用正文第一行 */
-export function unreadLines(events: readonly { seq: number; kind: string; title?: string; text?: string }[], readSeq: number, max = UNREAD_LINES): string[] {
+export function unreadLines(events: readonly { seq: number; kind: string; title?: string; text?: string }[], readSeq: number, max = UNREAD_LINES, seen: readonly number[] = []): string[] {
   const out: string[] = [];
   for (let i = events.length - 1; i >= 0 && out.length < max; i--) {
     const e = events[i];
     if (e.seq <= readSeq) break;
-    if (e.kind !== 'sup_msg') continue;
+    if (!unreadable(e as SessionEvent) || seen.includes(e.seq)) continue; // 和未读条数同一套口径
     const line = (e.title || (e.text ?? '').split('\n').find((x) => x.trim()) || '').trim();
     if (line) out.push(line.length > 60 ? line.slice(0, 59) + '…' : line);
   }

@@ -13,7 +13,7 @@ function upBanner(u) {
   switch (u.phase) {
     case 'downloading': return { title: `发现新版本 ${v}，正在下载 ${pct}%`, text: `${u.total ? `${mb(u.received || 0)} / ${mb(u.total)}。` : ''}${u.autoInstall ? '下完自动安装并重开 Awen' : '下完就能一键更新'}`, progress: pct };
     case 'ready': return { title: `新版本 ${v} 已下载好`, text: u.waitIdle ? '等在跑的执行 AI 做完后自动安装' : '点“立即更新”装上新版本，Awen 会自动重开', btn: u.waitIdle ? null : '立即更新' };
-    case 'manual': return { title: `发现新版本 ${v}`, text: '这份 Awen 是免安装版，没法自己更新：去下载页下载安装包，装上后配对和设置都保留', btn: '去下载页' };
+    case 'manual': return { title: `发现新版本 ${v}`, text: '这份 Awen 不在能自己更新的位置：去下载页下载安装包，装上后配对和设置都保留', btn: '去下载页' };
     case 'applying': return { title: '正在安装新版本', text: 'Awen 马上重开…' };
     case 'failed': return v ? { title: `新版本 ${v} 没装上`, text: u.error || '', btn: '重试' } : null;
     case 'latest': return u.available ? { title: `发现新版本 ${u.available}`, text: '点“立即更新”下载并安装，Awen 会自动重开', btn: '立即更新' } : null;

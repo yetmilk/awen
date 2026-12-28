@@ -1,0 +1,51 @@
+/* 手机窄屏：顶栏（菜单 / 当前电脑 / 🎧 📞 / ⋯）和 Awen 输入框底下那一行（🎤 + 项目 模型 额度 发送）不重叠、不截成一两个字。
+   电脑宽度（body.desk）不受影响。测试：relay/test/ui-mobile-bars.mjs */
+.cm-pre, .op-pre { font-style: normal; }
+
+/* 顶栏里的“当前电脑”胶囊可以收窄（电脑名省略号），不再撑出容器盖住左边菜单和右边按钮 */
+.main-bar .cur-mbar { min-width: 0; }
+.main-bar .cur-mchip { min-width: 0; flex: 0 1 auto; }
+.main-bar .cur-mchip b { overflow: hidden; text-overflow: ellipsis; }
+.main-bar .cur-mbar .vc-top { margin-right: 0; }
+
+@media (max-width: 1099.98px) {
+  /* 顶栏：菜单、当前电脑、🎧 📞、⚙、⋯ 一行排下——间距收紧，🎧 📞 和 ⚙ ⋯ 一样是 36 宽的图标按钮（📞 保留绿底）；
+     “当前电脑：”前缀去掉，留电脑图标 + 名字（名字太长省略号） */
+  body:not(.desk) .main-bar { gap: 2px; padding-inline: 6px; }
+  body:not(.desk) .main-bar .cur-mbar { gap: 2px; margin: 0 2px; }
+  body:not(.desk) .main-bar .cm-pre { display: none; }
+  body:not(.desk) .main-bar .cur-mchip { padding: 5px 9px; gap: 5px; }
+  body:not(.desk) .main-bar .vc-top { gap: 2px; margin-left: auto; }
+  body:not(.desk) .main-bar .vc-tb { width: 36px; min-width: 36px; height: 36px; padding: 0; border-color: transparent; background: transparent; border-radius: 10px; }
+  body:not(.desk) .main-bar .vc-tb.on { background: var(--live-bg); }
+  body:not(.desk) .main-bar .vc-tb.vc-callbtn { background: var(--primary); color: var(--primary-text); }
+  body:not(.desk) .main-bar .vc-tb.vc-callbtn.live { background: #d24b36; color: #fff; }
+  body:not(.desk) .main-bar > .icon-btn { width: 38px; min-width: 38px; }
+
+  /* 输入框工具行：项目、模型胶囊平分剩余宽度（短的按内容宽），放不下就省略号，不再横向溢出被裁；
+     下拉小三角、“项目：”前缀去掉省地方；思考强度只留图标（点开看和改） */
+  body:not(.desk) .sup-opts-inline { gap: 5px; overflow: visible; }
+  body:not(.desk) .sup-opts-inline .opt-pill { flex: 1 1 0; min-width: 0; max-width: max-content; padding: 0 11px; gap: 4px; }
+  body:not(.desk) .sup-opts-inline .opt-pill .caret, body:not(.desk) .sup-opts-inline .op-pre { display: none; }
+  body:not(.desk) .sup-opts-inline .opt-pill.sup-eff-pill { flex: none; width: 36px; max-width: none; padding: 0; justify-content: center; }
+  body:not(.desk) .sup-opts-inline .opt-pill.sup-eff-pill .ic { display: block; }
+  body:not(.desk) .sup-opts-inline .opt-pill.sup-eff-pill .opt-pill-t { display: none; }
+  /* 输入框额度入口：手机端精简成「小圆环 + 百分比」，去掉长文案和多余胶囊底框，告警色由圆环和数字本身表达 */
+  body:not(.desk) .composer-row .aq-chip {
+    height: 34px; margin: 0 2px 0 0; padding: 0 5px; gap: 4px;
+    background: transparent; border: 0; box-shadow: none; font-size: 12px;
+  }
+  body:not(.desk) .composer-row .aq-chip.aq-mid,
+  body:not(.desk) .composer-row .aq-chip.aq-hi,
+  body:not(.desk) .composer-row .aq-chip.aq-out {
+    background: transparent; font-weight: 600;
+  }
+  body:not(.desk) .composer-row .aq-chip .aq-ring { width: 16px; height: 16px; }
+  body:not(.desk) .composer-row .aq-chip .aq-full { display: none; }
+  body:not(.desk) .composer-row .aq-chip .aq-pct-only { display: inline; }
+}
+/* 360 这类很窄的手机：收紧额度圆环间距，仍保留「小圆环 + 百分比」且不挤占项目/模型胶囊 */
+@media (max-width: 380px) {
+  body:not(.desk) .composer-row .aq-chip { padding: 0 3px; gap: 3px; font-size: 11.5px; }
+  body:not(.desk) .composer-row .aq-chip .aq-ring { width: 15px; height: 15px; }
+}

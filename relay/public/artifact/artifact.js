@@ -86,6 +86,7 @@
     const idx = Math.min(Math.max(0, opts.ver ?? art.versions.length - 1), art.versions.length - 1);
     const shown = art.versions[idx];
     const thumbFrame = sandboxFrame(shown.src, `${art.title} 缩略图`);
+    if (opts.sessionThumb) thumbFrame.name = 'awen-session-thumbnail';
     thumbFrame.tabIndex = -1;
     thumbFrame.setAttribute('scrolling', 'no'); // 缩略图不要滚动条
     thumbFrame.setAttribute('aria-hidden', 'true');
@@ -519,6 +520,11 @@
     }
 
     function hideSheet() {
+      if (state.sending) {
+        if (!state.sending.canStop) return; // 已经在发了，等结果
+        endSending();
+        toast('先不发，意见还在');
+      }
       root.classList.remove('sheet-on');
       if (state.pending) sendTo(panes[state.pending.pane], { t: 'clearPick' });
       state.pending = null;
@@ -573,7 +579,11 @@
       const overall = h('input', { class: 'ad-input', placeholder: '整体再说一句（可选）', id: 'ad-overall' });
       overall.value = state.overall[vi] || '';
       overall.addEventListener('input', () => (state.overall[vi] = overall.value));
-      const sendBtn = h('button', { class: 'ad-btn primary ad-send', disabled: !opts.onSend, onclick: () => sendNotes(sendBtn, vi, overall.value.trim()) }, '发给生成者');
+      const sendBtn = h('button', { class: 'ad-btn primary ad-send', disabled: !opts.onSend, onclick: () => sendNotes(sendBtn, vi, overall.value.trim()) }, others.length ? `发给生成者（共 ${totalNotes()} 条）` : '发给生成者');
+      // 标的是旧版：说清楚会落到最新一版上改
+      const last = art.versions[nv - 1];
+      const onOld = opts.onSend && (vi < nv - 1 || others.some(([, i]) => i < nv - 1))
+        ? h('div', { class: 'ad-foot-note ad-onto-note' }, `旧版上的意见会对应到最新的 ${last.label} 上改，${last.label} 已经改好的都保留。`) : null;
       showSheet(
         h('div', { class: 'ad-sheet-title' }, `${ver.label} 的意见（${list.length}）`),
         others.length ? h('div', { class: 'ad-others' }, ...others.map(([x, i]) =>
@@ -584,27 +594,167 @@
         h('div', { class: 'ad-row' },
           h('button', { class: 'ad-btn', onclick: () => hideSheet() }, '关闭'),
           sendBtn),
+        onOld,
         h('div', { class: 'ad-foot-note' }, opts.onSend ? (opts.sendHint || '发到聊天里，AI 按意见改稿后会交新版本。') : '示例页：意见只在这里展示，不会发出去。'));
     }
 
-    const batchItems = (vi) => state.notes[vi].map((a) => ({ note: a.note, selector: a.selector, text: a.text, kind: a.kind, ...(a.preview ? { preview: a.preview } : {}) }));
+    const batchItem = (a) => ({ note: a.note, selector: a.selector, text: a.text, kind: a.kind, ...(a.preview ? { preview: a.preview } : {}) });
+    const batchItems = (vi) => state.notes[vi].map(batchItem);
 
-    /** 把一版的意见发出去（版本号、每条意见、元素缩略图、选择器）；发成功了清掉、关掉预览器 */
+    const SEND_MAX = 60; // 一批最多几条（relay 的 NOTES_LIMITS.items）
+    const TEXT_MAX = 14000; // 一批的文字大约最长（聊天消息最长 2 万字，留出说明、链接的地方）；多了自动分几批
+    const PREVIEW_BUDGET = 2.4 * 1024 * 1024; // 缩略图合起来最大（relay 一次最多收 3MB），超了的只发文字
+    const RELOAD_MAX_MS = 4000;
+
+    /** 现在的各版（最后一个最新，链接也是新的）：预览器开着时可能又交了新版，重新取一次；取不到就按打开时的 */
+    async function freshVersions() {
+      let a = null;
+      if (opts.reload) try { a = await Promise.race([opts.reload(), new Promise((r) => setTimeout(r, RELOAD_MAX_MS))]); } catch {}
+      return a?.versions?.length ? a.versions : art.versions;
+    }
+
+    /**
+     * 发出去：各版还没发的意见合成一批，都落到最新一版上改。
+     * 标在旧版上的先在最新一版里找到同一处（rebase.js）；那一处已经改过、找不到了、或和新版上的意见说的是同一处，才停下来问一句。
+     */
     async function sendNotes(btn, vi, overall) {
-      const list = state.notes[vi];
-      if (!list.length && !overall) return toast('先标一处，或者写一句整体意见');
+      if (state.sending) return;
+      state.overall[vi] = overall;
+      const says = art.versions.map((ver, i) => ({ ver, i, text: (state.overall[i] || '').trim() })).filter((x) => x.text);
+      const rows = art.versions.flatMap((ver, i) => state.notes[i].map((a) => ({ ver, vi: i, a, to: null, keep: true })));
+      if (!rows.length && !says.length) return toast('先标一处，或者写一句整体意见');
+      const label = btn.textContent;
       btn.disabled = true;
       btn.textContent = '正在发送…';
+      // 对照要几秒：这段时间面板里不能改（要发的已经定了）；点“关闭”或面板外面 = 先不发
+      const job = (state.sending = { canStop: true });
+      root.classList.add('ad-busy');
+      document.activeElement?.blur?.();
+      const stopped = () => state.sending !== job;
+      const fresh = await freshVersions();
+      if (stopped()) return;
+      const latest = fresh.at(-1);
+      const old = rows.filter((x) => x.ver.v < latest.v);
+      if (old.length && window.AwenRebase) {
+        btn.textContent = `正在对照最新的 ${latest.label}…`;
+        const verOf = (ver) => fresh.find((y) => y.v === ver.v) || ver;
+        try {
+          const tos = await AwenRebase.locate(root, latest, old.map((x) => ({ ver: verOf(x.ver), selector: x.a.selector, tag: x.a.tag, text: x.a.text })));
+          old.forEach((x, i) => (x.to = tos[i]));
+        } catch {} // 对照不了也照发：relay 会写明没核对上、以最新一版为底稿
+      }
+      if (stopped()) return;
+      const where = (x) => (x.ver.v >= latest.v ? x.a.selector : ['same', 'changed'].includes(x.to?.state) ? x.to.selector : '') || '';
+      for (const x of old) x.twin = where(x) ? rows.find((y) => y.ver.v > x.ver.v && where(y) === where(x)) : null;
+      const clash = old.filter((x) => x.twin || x.to?.state === 'changed' || x.to?.state === 'missing');
+      const batch = { rows, says, latest };
+      if (clash.length && current === api) {
+        endSending();
+        return showClash(batch, clash, vi);
+      }
+      return deliver(btn, label, batch);
+    }
+
+    function endSending() {
+      state.sending = null;
+      root.classList.remove('ad-busy', 'ad-posting');
+    }
+
+    /** 最新一版和标的时候不一样的几处：给看前后的样子，逐条选“仍要改 / 不用了” */
+    function showClash(batch, clash, vi) {
+      const L = batch.latest.label;
+      clash.forEach((x) => (x.asked = true));
+      const why = (x) => x.to.state === 'missing' ? `${L} 里找不到这一处了，可能删了或大改过`
+        : [x.to.state === 'changed' ? `${L} 里这一处已经改过` : '', x.twin ? `和你在 ${x.twin.ver.label} 上提的是同一处：${x.twin.a.note}` : ''].filter(Boolean).join('；');
+      const pic = (name, p) => { const el = elementPreview(p, 72); return el && h('div', { class: 'ad-clash-pic' }, h('span', { text: name }), el); };
+      const items = clash.map((x) => {
+        const btns = [['仍要改', true], ['不用了', false]].map(([text, keep]) =>
+          h('button', { onclick: () => { x.keep = keep; paint(); } }, text));
+        const paint = () => btns.forEach((b, i) => { b.classList.toggle('on', x.keep === (i === 0)); b.setAttribute('aria-pressed', String(x.keep === (i === 0))); });
+        paint();
+        const now = x.to.state === 'changed' ? pic(`${L} 现在`, cleanPreview(x.to.preview)) : null;
+        return h('li', { class: 'ad-clash' },
+          h('div', { class: 'ad-note-text', text: x.a.note }),
+          h('div', { class: 'ad-clash-why', text: why(x) }),
+          h('div', { class: 'ad-clash-pics' }, pic(`${x.ver.label} 标的`, x.a.preview), now),
+          h('div', { class: 'ad-seg' }, btns));
+      });
+      const ok = h('button', { class: 'ad-btn primary ad-clash-ok', onclick: () => deliver(ok, '发出去', batch) }, '发出去');
+      showSheet(
+        h('div', { class: 'ad-sheet-title' }, `有 ${clash.length} 条和最新的 ${L} 对不上`),
+        h('div', { class: 'ad-impl-desc' }, `你标的是旧版。选“仍要改”会在 ${L} 上改，${L} 其它改好的都保留。`),
+        h('ol', { class: 'ad-notes' }, items),
+        h('div', { class: 'ad-row' }, h('button', { class: 'ad-btn', onclick: () => showList(vi) }, '返回'), ok));
+    }
+
+    /** 意见太多太长就分几批（整体意见跟第一批走） */
+    function split(kept, says) {
+      const out = [{ rows: [], says }];
+      let n = says.reduce((s, x) => s + x.text.length + 20, 0);
+      for (const x of kept) {
+        const len = Math.min(1000, x.a.note.length) + (x.a.selector || '').length + (x.to?.selector || '').length + 220;
+        const last = out.at(-1);
+        if (last.rows.length && (n + len > TEXT_MAX || last.rows.length >= SEND_MAX)) { out.push({ rows: [], says: [] }); n = 0; }
+        out.at(-1).rows.push(x);
+        n += len;
+      }
+      return out;
+    }
+
+    /** 真的发（版本号、每条意见、元素缩略图、选择器、在最新一版里的位置）；发成功了清掉、关掉预览器 */
+    async function deliver(btn, label, { rows, says, latest }) {
+      if (state.sending && !state.sending.canStop) return;
+      const kept = rows.filter((x) => x.keep);
+      const forget = (b) => {
+        for (const x of b.rows) state.notes[x.vi] = state.notes[x.vi].filter((a) => a !== x.a);
+        for (const x of b.says) state.overall[x.i] = '';
+      };
+      if (!kept.length && !says.length) { // 全都“不用了”
+        forget({ rows, says });
+        renderSegs();
+        syncMarks();
+        hideSheet();
+        return toast('都不用改了，没有发');
+      }
+      btn.disabled = true;
+      btn.textContent = '正在发送…';
+      state.sending = { canStop: false };
+      root.classList.add('ad-busy', 'ad-posting');
       try {
-        await opts.onSend({ v: art.versions[vi].v, label: art.versions[vi].label, ...(overall ? { overall } : {}), items: batchItems(vi) });
-        state.notes[vi] = [];
-        state.overall[vi] = '';
+        for (const b of split(kept, says)) {
+          await opts.onSend(payload(b, latest));
+          forget(b); // 发成一批清一批：后面的失败了，再点只发剩下的
+        }
+        forget({ rows, says }); // 选了“不用了”的
+        endSending();
         close();
       } catch (err) {
+        endSending();
         btn.disabled = false;
-        btn.textContent = '发给生成者';
-        toast(`没发出去：${err.message}`);
+        btn.textContent = label;
+        renderSegs();
+        syncMarks();
+        // 发的时候已经关掉预览器了：提示画在外面那页上，别悄悄没了
+        if (current !== api && typeof window.toast === 'function') window.toast(`交互稿的意见没发出去：${err.message}`, 'err');
+        else toast(`没发出去：${err.message}`);
       }
+    }
+
+    function payload({ rows, says }, latest) {
+      const vers = [...new Map([...rows, ...says].map((x) => [x.ver.v, x.ver])).values()].sort((a, b) => a.v - b.v);
+      const v = vers.at(-1).v;
+      let left = PREVIEW_BUDGET;
+      const items = rows.map((x) => {
+        const it = batchItem(x.a);
+        if (it.preview && (left -= new Blob([JSON.stringify(it.preview)]).size) < 0) delete it.preview;
+        if (x.ver.v !== v) it.v = x.ver.v;
+        if (x.to) it.to = { state: x.to.state, selector: x.to.selector, text: x.to.text, ...(x.asked ? { ok: true } : {}) };
+        return it;
+      });
+      // 整体意见：就一句、说的又是这一批的版本，照旧放 overall；几版都有的分开放
+      const plain = says.length === 1 && says[0].ver.v === v;
+      const overall = says.length ? (plain ? { overall: says[0].text } : { overalls: says.map((x) => ({ v: x.ver.v, text: x.text })) }) : {};
+      return { v, label: vers.map((x) => x.label).join('、'), ...(vers[0].v < latest.v ? { onto: latest.v } : {}), ...overall, items };
     }
 
     /** 按这版实现：确认面板（这一版、一起带上的标注、补充说明） */
@@ -612,12 +762,12 @@
       reset();
       const ver = art.versions[vi];
       const n = state.notes[vi].length;
-      const to = opts.implementTo || '负责 AI';
+      const to = opts.implementTo || 'Awen';
       const ta = h('textarea', { class: 'ad-input', rows: '2', placeholder: '补充说明（可选），例如：先只做首页' });
       const ok = h('button', { class: 'ad-btn primary ad-impl-ok', onclick: () => doImplement(ok, vi, ta.value.trim()) }, `交给${to}`);
       showSheet(
         h('div', { class: 'ad-sheet-title' }, `按 ${ver.label} 实现`),
-        h('div', { class: 'ad-impl-desc' }, `把「${art.title}」${ver.label} 作为要做成的样子交给${to}，由它安排执行 AI 做进项目里。`),
+        h('div', { class: 'ad-impl-desc' }, `把「${art.title}」${ver.label} 作为要做成的样子交给${to}，直接做进项目里。`),
         h('ul', { class: 'ad-impl-list' },
           h('li', { text: `${ver.label} 的页面${ver.note ? `（${ver.note}）` : ''}` }),
           h('li', { text: n ? `这一版还没发的 ${n} 条标注意见` : '这一版没有还没发的标注' }),

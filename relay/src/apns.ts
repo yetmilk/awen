@@ -9,7 +9,7 @@
  * 测试用：APNS_HOST_PRODUCTION / APNS_HOST_SANDBOX（或 apns.hosts）换成本地假服务器（可以是 http:// 明文 HTTP/2）。
  *
  * 推送：POST /3/device/<设备令牌>，apns-push-type: alert，apns-collapse-id = tag（同一件事新的替换旧的），
- * 负载 { aps: { alert: { title, body }, sound, thread-id }, url, tag, id }。App 点开通知后打开 url（必须同源，App 自己核对）。
+ * 负载 { aps: { alert: { title, body }, sound（info 档不带）, interruption-level, thread-id }, url, tag, id, level }。App 点开通知后打开 url（必须同源，App 自己核对）。
  * 410 / BadDeviceToken / DeviceTokenNotForTopic / Unregistered：这台设备的令牌作废（调用方移除设备）；ExpiredProviderToken：换 JWT 重试一次。
  */
 import fs from 'node:fs';
@@ -42,6 +42,8 @@ export interface ApnsMessage {
   body: string;
   url: string;
   tag?: string;
+  /** 档位（unreadpush.ts）：ask 等你处理 → 响铃横幅；info 普通消息 → 不响铃、静默进通知中心（对应安卓 errand_info 渠道）。不写按 ask */
+  level?: 'ask' | 'info';
 }
 
 export interface ApnsResult {
@@ -194,12 +196,14 @@ export function payload(m: ApnsMessage): string {
   const body = {
     aps: {
       alert: { title: clipTo(m.title || 'Awen', 120), body: clipTo(m.body ?? '', 1000) },
-      sound: 'default',
+      // info 不带 sound、interruption-level 设 passive（iOS 15+：不响、不亮屏，只进通知中心）；已装的 App 不用改就生效
+      ...(m.level === 'info' ? { 'interruption-level': 'passive' } : { sound: 'default', 'interruption-level': 'active' }),
       ...(m.tag ? { 'thread-id': clipBytes(m.tag, 64) } : {}),
     },
     id: m.id,
     url: m.url ?? '',
     ...(m.tag ? { tag: m.tag } : {}),
+    ...(m.level ? { level: m.level } : {}),
   };
   let s = JSON.stringify(body);
   while (Buffer.byteLength(s) > 4000 && body.aps.alert.body.length > 10) {

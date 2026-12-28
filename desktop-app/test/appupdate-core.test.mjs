@@ -153,7 +153,7 @@ test('winInstallDir：有卸载程序才算安装包装的', () => {
   assert.equal(core.winInstallDir('D:\\x\\node_modules\\electron\\dist\\electron.exe', () => true), null);
 });
 
-test('winUpdateScript：参数、引号、/D= 在最后不带引号、先写结果再开 App', () => {
+test('winUpdateScript：参数、引号、等待旧进程退净、静默重试安装、先写结果再带重试拉起', () => {
   const s = core.winUpdateScript({
     pid: 4242,
     installer: "C:\\Users\\O'Neil\\AppData\\Roaming\\Errand\\updates\\Awen-Setup-2.0.0-x64.exe",
@@ -162,15 +162,30 @@ test('winUpdateScript：参数、引号、/D= 在最后不带引号、先写结�
     resultFile: 'C:\\u\\win-result.json',
     okFile: 'C:\\u\\ok-2.0.0',
     okWaitS: 90,
+    launchRetries: 3,
     log: 'C:\\u\\update.log',
   });
   assert.match(s, /\$Installer = 'C:\\Users\\O''Neil\\/); // 单引号转义
   assert.match(s, /\$Dir = 'D:\\My Apps\\Errand'/);
+  assert.match(s, /\$ExeProc = 'Errand'/); // 旧名保留，匹配已安装的应用目录或进程
   assert.match(s, /-ArgumentList \("--updated \/S \/D=" \+ \$Dir\) -Wait -PassThru/);
   assert.match(s, /Get-Process -Id 4242/);
-  assert.match(s, /-lt 90;/);
-  assert.ok(s.indexOf('Done $code $installed') < s.indexOf("Start-Process -FilePath $Exe -ArgumentList '--hidden'"));
+  // 等待安装目录下所有 Errand.exe 退净（超时强制结束）再开始静默安装
+  assert.ok(s.indexOf('function DirProcs') < s.indexOf('$code = RunInstall'));
+  assert.ok(s.indexOf('静默安装前残留进程数') < s.indexOf('$code = RunInstall'));
+  // 安装后 exe 丢失时静默重试，不在无人值守时弹交互式安装界面
+  assert.match(s, /静默重试安装/);
+  assert.doesNotMatch(s, /打开安装界面/);
+  assert.doesNotMatch(s, /"--updated \/D="/);
+  // 先写结果，再带存活检测与最多 3 次重试拉起 App
+  assert.match(s, /\$MaxLaunch = 3/);
+  assert.match(s, /\$PerWait = 30/);
+  assert.ok(s.indexOf('Done $code $installed') < s.indexOf('Start-Process -FilePath $Exe -ArgumentList $launchArgs -PassThru'));
   assert.match(s, /--app-update-failed=' \+ \$Version/);
+  assert.match(s, /for \(\$attempt = 1; \$attempt -le \$MaxLaunch; \$attempt\+\+\)/);
+  assert.match(s, /\$lp\.HasExited/);
+  // 仅当安装成功且确认拉起后才删安装包
+  assert.match(s, /if \(\$okInstall -and \$started\)/);
   // 版本核对：退出码 0 而且 exe 的产品版本对得上
   assert.match(s, /\$okInstall = \(\$code -eq 0\) -and \(\(\$installed -eq \$Version\) -or \(\$installed -like "\$Version\.\*"\)\)/);
   // 括号配平（粗查 PowerShell 语法）

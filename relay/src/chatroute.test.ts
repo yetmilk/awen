@@ -8,6 +8,7 @@ test('在等你的提醒：事项 / 会话在等你、内存紧张不进聊天�
   assert.equal(remindInChat('mem:mac'), false);
   assert.equal(remindInChat('m:mac'), true);
   assert.equal(remindInChat('d:mac'), true);
+  assert.equal(remindInChat('a:mac'), true);
 });
 
 test('事项的段：重新打开过的按重新打开的时间，没有就按开始时间', () => {

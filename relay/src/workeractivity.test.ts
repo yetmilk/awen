@@ -46,3 +46,15 @@ test('旧的 activity 不会把时间往回拨；时间线更新得更晚时用�
   assert.equal(workerLastAt({ id: 'w1', updatedAt: NOW - MIN }), NOW - MIN);
   assert.equal(workerLastAt({ id: 'other', updatedAt: NOW - 20 * MIN }), NOW - 20 * MIN);
 });
+
+test('Awen 巡查记账（sup_round / notice）刷新 updatedAt 时，workerAt 保持不变，不把静默卡死重置成在干活', () => {
+  resetWorkerActivity();
+  const hungMeta = { id: 'w2', updatedAt: NOW, workerAt: NOW - 15 * MIN };
+  assert.equal(workerLastAt(hungMeta), NOW - 15 * MIN);
+  const s = board(workerLastAt(hungMeta));
+  assert.equal(s.kind, 'stopped');
+  assert.equal(s.reason, 'idle');
+  // 真正有子活动心跳或新执行事件进来时，立刻回到在干活
+  noteWorkerActivity('w2', NOW - 10_000);
+  assert.equal(board(workerLastAt(hungMeta)).kind, 'working');
+});

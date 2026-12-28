@@ -93,7 +93,7 @@ test('整机内存保护：电脑端报来的暂停线、级别、谁在吃内�
   assert.equal(resourceBlock({ ...base, mem: m }), undefined);
   assert.equal(memAlertLine(m, now), undefined);
   const low = { ...m, avail: 0.8 * GB };
-  assert.match(resourceBlock({ ...base, mem: low })!, /可用内存只剩 0\.8GB（快耗尽了，兜底线 1\.0GB），占内存最多：Unity 9\.0GB.*工人占用：「feat-x」6\.0GB/);
+  assert.match(resourceBlock({ ...base, mem: low })!, /可用内存只剩 0\.8GB（快耗尽了，兜底线 1\.0GB），占内存最多：Unity 9\.0GB.*事项占用：「feat-x」6\.0GB/);
   assert.equal(resourceBlock({ ...base, mem: { ...m, avail: 1.2 * GB } }), undefined);
   assert.match(memText(low), /快耗尽（占内存最多/);
   assert.match(memText({ ...m, avail: 2 * GB }), /偏紧（占内存最多/);

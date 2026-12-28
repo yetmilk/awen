@@ -113,19 +113,26 @@
     return n ? n.replace(/\.(mov|mkv|avi|webm|m4v|flv|wmv)$/i, '.mp4') : `awen-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.mp4`;
   };
 
-  async function download(mid, name) {
-    const url = cached(mid) || (await freshUrl(mid));
+  /** raw：不是视频，文件名照原样（chatfile.js） */
+  async function download(mid, name, raw = false) {
+    const saveAs = raw ? String(name || 'file').split(/[\\/]/).pop() : fileName(name);
+    let url = cached(mid) || (await freshUrl(mid));
+    if (raw) {
+      const u = new URL(url);
+      u.searchParams.set('download', '1');
+      url = u.href;
+    }
     const a = appWith('saveFile');
     if (a) {
-      const r = await a.saveFile({ url, name: fileName(name) });
+      const r = await a.saveFile({ url, name: saveAs });
       const f = r?.folder || '';
       say(f === '相册' || /^Movies\b|^Pictures\b/.test(f) ? '已保存到相册' : f === '分享面板' ? '选“存储到文件”保存' : f ? `已保存到 ${f}` : '已保存');
       return;
     }
-    if (inAndroidApp()) throw new Error('这个版本的 App 还不能保存视频，请先更新 App（设置 → 更新与反馈 → 手机 App 更新）');
+    if (inAndroidApp()) throw new Error('这个版本的 App 还不能保存文件，请先更新 App（设置 → 更新与反馈 → 手机 App 更新）');
     const link = document.createElement('a');
     link.href = url;
-    link.download = fileName(name);
+    link.download = saveAs;
     link.rel = 'noopener';
     link.style.display = 'none';
     document.body.appendChild(link);
@@ -277,5 +284,7 @@
     }
   });
 
-  window.awenMediaShare = { actsHtml, shareUrl, isPhone };
+  const mediaUrl = async (mid) => cached(mid) || (await freshUrl(mid));
+
+  window.awenMediaShare = { actsHtml, shareUrl, isPhone, download, mediaUrl, cachedUrl: cached };
 })();

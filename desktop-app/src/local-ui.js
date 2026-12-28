@@ -1,5 +1,5 @@
 // “本机”窗口的界面逻辑：首次向导（配对 → 接入模型 → 项目，三家模型平级 + 别人共享的，见 local-models.js）和平时的本机页。
-// 第一次打开直接到配对（默认就是让 Awen 用这台电脑干活，“只看网页”在配对页底下一行）；只有发现命令行方式接入过（gitAgent）才先停在欢迎页说明。
+// 第一次打开直接到配对、出 6 位数（默认就是让 Awen 用这台电脑干活，“没有账号”“只看网页”在配对页底下）；只有发现命令行方式接入过（gitAgent）才先停在欢迎页说明。
 'use strict';
 
 const L = window.errandLocal;
@@ -30,12 +30,14 @@ async function busy(btn, fn) {
 
 /** App 在接活：安装包版（agent）或 App 管着的源码版（git） */
 const hosted = () => !!S && (S.mode === 'agent' || S.mode === 'git');
-/** 还没设置过的电脑从哪一页开始：命令行接入过的先看欢迎页的说明；小系统盘的 Windows 先选数据目录；其余先问有没有账号（local-account.js） */
-const firstPage = () => (S?.gitAgent ? 'welcome' : S?.askDataDir ? 'datadir' : 'account');
+/** 还没设置过的电脑从哪一页开始：命令行接入过的先看欢迎页的说明；小系统盘的 Windows 先选数据目录；其余见 startPage */
+const firstPage = () => (S?.gitAgent ? 'welcome' : S?.askDataDir ? 'datadir' : startPage());
+/** 第 1 步直接出 6 位数：多数人是在网页聊天里照着“把电脑接进来”那张卡装的，卡上就等着填这个数。没账号的从页上那一行去注册 / 申请；申请过、还在等邀请的停在账号页 */
+const startPage = () => (S?.applied ? 'account' : 'pairing');
 
 function go(p) {
   if (p === 'key' || p === 'unpair') {
-    if (!hosted() || (p === 'unpair' && S.mode !== 'agent')) return go('home');
+    if (!hosted()) return go('home');
     wizard = false;
     if (p === 'key') MD.open.claude = true;
     go(p === 'key' ? 'models' : 'home');
@@ -63,8 +65,7 @@ function go(p) {
   for (const b of $$('.wizard-only')) b.hidden = !wizard;
   $('#finishWarn').hidden = true; // 换页就收起“还缺什么”的提示（回来再点完成会重新查）
   if (ACCOUNT_PAGES.includes(p)) enterAccount(p); // local-account.js
-  if (p === 'pairing') enterPairing();
-  else void L.pairStop();
+  if (p === 'pairing') enterPairing(); // 离开这页不作废：数字可能正在手机上填
   if (p === 'env' || p === 'models' || p === 'projects') void checkEnv();
   if (p === 'models') void L.agent({ t: 'connect', action: 'refresh_models' }).catch(() => {}); // 刚装好 / 登录的马上看得到
   if (p === 'datadir') void enterDataDir();
@@ -86,11 +87,12 @@ function render() {
   const accts = st?.claude?.profiles ?? [];
   $('#hVersion').textContent = `App ${S.appVersion} · Awen 电脑端 ${S.agentVersion || '—'}${latestNote(st?.latest, false)}`;
   $('#autostart').checked = !!S.autostart;
+  $('#keepAwake').checked = S.keepAwake !== false;
   if (S.dataDir) $('#hDataDir').textContent = dataDirLine(S.dataDir);
-  // 源码版（git）：配对信息在源码目录的 config.json 里，这里不解除配对
   $('#gitHosted').hidden = S.mode !== 'git';
   $('#gitDir').textContent = S.gitDir || '';
-  for (const b of $$('.pkg-only')) b.hidden = S.mode === 'git';
+  $('[data-act="unpair"]').hidden = !!S.unbound;
+  $('#hRebind').hidden = !S.unbound;
   const ev = S.lastEvent;
   $('#hEvent').hidden = !ev;
   if (ev) $('#hEvent').textContent = `更新失败，已自动退回：${ev.reason}`;
@@ -154,19 +156,23 @@ async function enterPairing() {
   if (!$('#machineName').value) $('#machineName').value = S?.hostname || '';
   if (pairTab === 'code') await newCode();
 }
-async function newCode() {
+let pairRetry = null;
+/** fresh：换一个新的（不接着用手上那个）；note：换新的原因，写在数字下面 */
+async function newCode(fresh, note) {
+  clearTimeout(pairRetry);
   $('#pairErr').hidden = true;
   $('#code').textContent = '······';
   $('#qr').removeAttribute('src');
   $('#pairWait').textContent = '正在向服务器申请配对码…';
   try {
-    const r = await L.pairStart($('#machineName').value);
+    const r = await L.pairStart($('#machineName').value, !!fresh);
     $('#code').textContent = `${r.code.slice(0, 3)} ${r.code.slice(3)}`;
     $('#qr').src = r.qr;
-    $('#pairWait').textContent = `等手机确认…（${new Date(r.expiresAt).toLocaleTimeString()} 前有效）`;
+    $('#pairWait').textContent = `${note ? `${note}。` : ''}${new Date(r.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} 前有效，过期会自动换新的`;
   } catch (err) {
     showPairErr(`连不上服务器：${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
-    $('#pairWait').textContent = '';
+    $('#pairWait').textContent = '过一会儿自动再试，也可以点“换一个”';
+    pairRetry = setTimeout(() => { if (page === 'pairing' && pairTab === 'code') void newCode(); }, 15_000);
   }
 }
 function showPairErr(t) {
@@ -204,7 +210,6 @@ document.addEventListener('click', async (e) => {
     $$('#pairTabs button').forEach((b) => b.classList.toggle('on', b === t));
     $$('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== pairTab));
     if (pairTab === 'code') void newCode();
-    else void L.pairStop();
     return;
   }
   if (t.dataset.login) return busy(t, async () => { await L.agent({ t: 'claude', action: { action: 'login', accountId: t.dataset.login } }); toast('已在浏览器打开 claude.ai，授权后回来'); });
@@ -212,9 +217,9 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.removeAcct) return busy(t, async () => { if (confirm('从 Awen 移除这个 Claude 账号？')) await L.agent({ t: 'claude', action: { action: 'remove', accountId: t.dataset.removeAcct } }); });
   if (t.dataset.removeProj) return busy(t, async () => { if (confirm('移除这个项目？（只是不让 Awen 用，不删文件）')) { await L.agent({ t: 'remove_project', projectId: t.dataset.removeProj }); toast('已移除'); } });
   switch (act) {
-    case 'toPair': wizard = true; return go(S.askDataDir ? 'datadir' : 'account');
+    case 'toPair': wizard = true; return go(S.askDataDir ? 'datadir' : startPage());
     case 'viewOnly': S = await L.setMode('view'); toast('好的，只看网页'); await L.openWeb(); return go('view');
-    case 'newCode': return newCode();
+    case 'newCode': return newCode(true);
     case 'redeem': return busy(t, async () => { $('#pairErr').hidden = true; const r = await L.redeem($('#inviteCode').value, $('#machineName').value); onPaired(r); });
     case 'login': return busy(t, async () => { $('#pairErr').hidden = true; const r = await L.login($('#user').value, $('#pass').value, $('#machineName').value); onPaired(r); });
     case 'checkEnv': return busy(t, checkEnv);
@@ -234,11 +239,12 @@ document.addEventListener('click', async (e) => {
     case 'applyUpdateNow': return busy(t, async () => { if (!confirm('现在安装会打断在跑的执行 AI（Awen 重启后它们会自动接着做）。确定现在装？')) return; S.update = await L.applyUpdate(true); render(); });
     case 'cancelUpdate': return busy(t, async () => { S.update = await L.cancelUpdate(); render(); });
     case 'agentUpdate': return busy(t, async () => { await L.agent({ t: 'update_now' }); toast('已开始检查更新：有新版本会下载，空闲时重启'); });
-    case 'unpair': return busy(t, async () => { if (!confirm('解除配对后 Awen 不再用这台电脑（项目文件不动）。要再用得重新配对。确定？')) return; S = await L.unpair(); toast('已解除'); go('welcome'); });
+    case 'unpair': return busy(t, async () => { const n = S.status?.running || 0; if (!confirm(`断开${S.username ? `账号「${S.username}」` : '当前账号'}？\n\nAwen 不再用这台电脑，之后可以接到别的账号。${n ? `正在干的 ${n} 件事会停下。` : ''}项目文件不动。`)) return; S = await L.unpair(); toast(S.offline ? '已断开。连不上服务器，原账号里会显示离线' : '已断开'); go(S.mode === 'git' ? 'home' : 'welcome'); });
   }
 });
 $('#back').onclick = () => go('home');
 $('#autostart').onchange = (e) => busy(null, () => L.autostart(e.target.checked));
+$('#keepAwake').onchange = (e) => busy(null, () => L.keepAwake(e.target.checked));
 
 // ---------------- 向导完成 ----------------
 /** 完成前看一眼还差什么：三家任一家接好、或者有能用的共享就算有模型；Git 给项目做快照用。都只是提示，不拦 */
@@ -288,6 +294,7 @@ function onPaired(r) {
 L.on('local:state', (s) => { S = s; render(); });
 L.on('local:paired', onPaired);
 L.on('local:pairFailed', (t) => { if (page !== 'pairing') go('pairing'); showPairErr(t); });
+L.on('local:pairRenew', (why) => { if (page === 'pairing' && pairTab === 'code') void newCode(true, why); }); // 不在这页就不用管，回来时会要新的
 L.on('local:goto', (p) => go(p));
 L.on('local:install', (m) => {
   const log = $('#installLog');

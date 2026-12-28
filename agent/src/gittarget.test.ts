@@ -1,7 +1,7 @@
 // 负责 AI request_confirm 指定目标分支（branch → git.target / verify_commit.branch）：系统执行的一键收尾 / 合并 / 推送按这个分支做，核对也按它；
 // 不指定时照旧按工人分支切出来的分支，核对按 origin/HEAD。
 // npx tsx --test src/gittarget.test.ts（在 agent 目录下）
-// 起因：2026-12-15 builda-workflow“捋顺 SDK 的 CI / 发布流程”要推 SDK 的 dev 分支，授权写死 main，工人拒绝推送 3 次。
+// 起因：2026-12-15 demoapp-workflow“捋顺 SDK 的 CI / 发布流程”要推 SDK 的 dev 分支，授权写死 main，工人拒绝推送 3 次。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

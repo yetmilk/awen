@@ -65,7 +65,7 @@ const js = async (expr) => (await cmd('Runtime.evaluate', { expression: expr, re
 const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
 
 try {
-  const W = (await creply({ t: 'create_session', projectId: 'mac/game', text: '出方案' })).data.session.id;
+  const W = (await creply({ t: 'create_session', projectId: 'mac/game', text: '出方案\n' + '要求一条一行\n'.repeat(40) })).data.session.id;
   await sleep(300);
   for (let i = 1; i <= 12; i++) ev(mac, W, { kind: 'text', text: `第 ${i} 段：录屏和测试的说明，`.repeat(6) });
   ev(mac, W, { kind: 'text', text: '最后一句：没有提交，也没有合并。' });

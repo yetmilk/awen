@@ -16,7 +16,7 @@ export const RESULT_QUIET = {
 };
 
 /** ep：这条结果属于事项的哪一段（开始 / 重新打开的时间，见 chatroute.ts resultEpisode） */
-export type ResultSent = { key: string; day: string; n: number; at: number; ep?: number };
+export type ResultSent = { key: string; day: string; n: number; at: number; final?: boolean; pending?: boolean; ep?: number };
 
 /** 结果内容的指纹：去掉空白和 Markdown 符号 */
 export function resultKey(text: string): string {
@@ -34,11 +34,12 @@ export function resultKey(text: string): string {
 export function resultGate(prev: ResultSent | undefined, text: string, day: string, now: number, final: boolean, ep?: number):
   { send: true; next: ResultSent } | { send: false; why: 'same' | 'cap' | 'again' } {
   const key = resultKey(text);
+  if(final && prev?.final && ep!=null && prev.ep===ep && prev.key===key) return {send:false,why:'same'};
   // 做完了 / 办不成：一定要说一声（你定的“事项做完一定要跟我说”），内容和上一条一样也发
   if (!final && prev?.key === key) return { send: false, why: 'same' };
   // 中间轮次的结果只留在事项里（12-19 用户定的：聊天里只发最终交差）
   if (!final && ep != null && prev?.ep === ep) return { send: false, why: 'again' };
   const n = prev?.day === day ? prev.n : 0;
   if (!final && n >= RESULT_QUIET.dayMax) return { send: false, why: 'cap' };
-  return { send: true, next: { key, day, n: n + 1, at: now, ...(ep != null ? { ep } : prev?.ep != null ? { ep: prev.ep } : {}) } };
+  return { send: true, next: { key, day, ...(final?{final:true}:{}), n: n + 1, at: now, ...(ep != null ? { ep } : prev?.ep != null ? { ep: prev.ep } : {}) } };
 }

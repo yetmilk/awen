@@ -44,9 +44,116 @@ const plocOffTag = (key) => {
   const gs = plocSameName(key);
   return gs.length && gs.every(plocOffline) ? '<span class="ploc-off">电脑离线</span>' : '';
 };
-/** 左栏项目行尾的 ＋：在这个项目开事项（电脑上鼠标移上去才显示，手机上一直淡淡显示） */
+/** 左栏项目行尾的 ＋：在这个项目开事项（电脑上鼠标移上去才显示，手机上收进 ⋯ 菜单） */
 const plocPlus = (key) =>
-  key === AwenProj.OTHER.key ? '' : `<button class="ploc-plus" data-action="ploc-task" data-key="${esc(key)}" title="在这个项目开事项" aria-label="在这个项目开事项">${ic('plus')}</button>`;
+  key === AwenProj.OTHER.key ? '' : `<button type="button" class="side-pg-act ploc-plus" data-action="ploc-task" data-key="${esc(key)}" title="在这个项目开事项" aria-label="在这个项目开事项">${ic('plus')}</button>`;
+
+/** 左栏项目行尾的操作区：电脑上 hover 显示 ＋ 和 ⋯，手机上常驻显示 ⋯（新建事项与项目详情都在 ⋯ 菜单里，避免拥挤误触） */
+function plocSideActs(key, name) {
+  const label = name || plocGroup(key)?.name || (key === AwenProj.OTHER.key ? AwenProj.OTHER.name : '项目');
+  return `<span class="side-pg-acts">${plocPlus(key)}<button type="button" class="side-pg-act side-pg-more" data-action="side-pg-menu" data-key="${esc(key)}" data-name="${esc(label)}" title="更多选项" aria-label="${esc(label)}更多选项" aria-haspopup="menu">${ic('more')}</button></span>`;
+}
+
+/** 左栏项目行：点整行（箭头 + 项目名）统一展开 / 收起事项列表，不再直接跳进项目详情 */
+function plocSidePgRow({ key, name, counts, shut = false, hasCur = false, empty = false }) {
+  const open = empty ? !!S.sideEmptyOpen?.has(key) : !shut;
+  const aria = empty ? `${name}（${counts}）` : `${open ? '收起' : '展开'}${name}`;
+  const menuOpen = plocMenuState?.key === key;
+  return `<div class="side-pg${empty ? ' ploc-side' : ''}${hasCur ? ' has-cur' : ''}${menuOpen ? ' menu-open' : ''}" data-g="${esc(key)}">` +
+    `<button type="button" class="side-pg-toggle" data-action="side-pg" data-g="${esc(key)}"${empty ? ' data-empty="1"' : ''} aria-expanded="${open}" aria-label="${esc(aria)}">` +
+    `<span class="side-pg-chev" data-g="${esc(key)}" aria-hidden="true"><span class="chev${open ? ' open' : ''}">${ic('right')}</span></span>` +
+    `<span class="side-pg-name"><span class="side-pg-t">${esc(name)}</span>${plocOffTag(key)}<small>${esc(counts)}</small></span>` +
+    `</button>${plocSideActs(key, name)}</div>` +
+    (empty && open ? `<div class="side-pg-empty" data-g="${esc(key)}">没有在做的事项</div>` : '');
+}
+
+let plocMenuState = null;
+
+function plocCloseDeskMenu({ focus = false } = {}) {
+  if (!plocMenuState) return;
+  const st = plocMenuState;
+  plocMenuState = null;
+  st.menu.remove();
+  st.row?.classList.remove('menu-open');
+  if (st.anchor?.isConnected) {
+    st.anchor.setAttribute('aria-expanded', 'false');
+    if (focus) st.anchor.focus({ preventScroll: true });
+  }
+  document.removeEventListener('pointerdown', st.onOut, true);
+  document.removeEventListener('keydown', st.onKey, true);
+  window.removeEventListener('resize', st.onClose);
+  window.removeEventListener('hashchange', st.onClose);
+  st.scrollHost?.removeEventListener('scroll', st.onClose);
+}
+window.plocCloseSideMenu = plocCloseDeskMenu;
+
+/** 电脑端：贴在 ⋯ 按钮旁的轻量上下文菜单；手机端：底部 Action Sheet */
+function plocSideMenu(anchor) {
+  const key = anchor.dataset.key;
+  if (!key) return;
+  const name = anchor.dataset.name || plocGroup(key)?.name || (key === AwenProj.OTHER.key ? AwenProj.OTHER.name : '项目');
+  const pgHash = `#/pg/${encodeURIComponent(key).replace(/~/g, '%7E')}`;
+  const items = [
+    { label: '项目详情', sub: '事项、位置、规矩、做过的事', icon: 'folder', fn: () => { window.AwenDrawer?.set(false); go(pgHash); } },
+    ...(key === AwenProj.OTHER.key ? [] : [
+      { label: '在这个项目开事项', sub: '直接在这个项目里新建事项', icon: 'plus', fn: () => { window.AwenDrawer?.set(false); S.addpTask = { projectKey: key, at: Date.now() }; go('#/t/new'); } },
+    ]),
+  ];
+  if (!isDesk()) {
+    plocCloseDeskMenu();
+    return sheet(name, items);
+  }
+  if (plocMenuState && plocMenuState.anchor === anchor) return plocCloseDeskMenu({ focus: true });
+  plocCloseDeskMenu();
+  const menu = document.createElement('div');
+  menu.className = 'pg-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', `${name}更多选项`);
+  menu.innerHTML = items
+    .map((it, i) => `<button type="button" class="pg-menu-item" role="menuitem" data-i="${i}">${ic(it.icon)}<span>${esc(it.label)}</span></button>`)
+    .join('');
+  document.body.append(menu);
+  const row = anchor.closest('.side-pg');
+  row?.classList.add('menu-open');
+  anchor.setAttribute('aria-expanded', 'true');
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w));
+  const top = r.bottom + 4 + h <= window.innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  const onClose = () => plocCloseDeskMenu();
+  const onOut = (e) => {
+    if (menu.contains(e.target) || anchor.contains(e.target)) return;
+    plocCloseDeskMenu();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); return plocCloseDeskMenu({ focus: true }); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const btns = [...menu.querySelectorAll('.pg-menu-item')];
+      if (!btns.length) return;
+      e.preventDefault();
+      const idx = btns.indexOf(document.activeElement);
+      const next = e.key === 'ArrowDown' ? (idx + 1) % btns.length : (idx - 1 + btns.length) % btns.length;
+      btns[next].focus();
+    }
+  };
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('.pg-menu-item');
+    if (!b) return;
+    const fn = items[+b.dataset.i]?.fn;
+    plocCloseDeskMenu();
+    fn?.();
+  });
+  const scrollHost = anchor.closest('.side-tasks');
+  plocMenuState = { key, menu, anchor, row, onOut, onKey, onClose, scrollHost };
+  document.addEventListener('pointerdown', onOut, true);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', onClose);
+  window.addEventListener('hashchange', onClose);
+  scrollHost?.addEventListener('scroll', onClose, { passive: true });
+}
 
 /**
  * 左栏按项目分组用的 key：同名的项目只列一次。
@@ -85,7 +192,12 @@ function plocSideRows() {
       return true;
     })
     .sort((a, b) => (last.get(plocName(b.name)) ?? 0) - (last.get(plocName(a.name)) ?? 0) || a.name.localeCompare(b.name))
-    .map((g) => `<div class="side-pg ploc-side"><span class="side-pg-chev" aria-hidden="true"></span><a class="side-pg-name" href="#/pg/${encodeURIComponent(g.key).replace(/~/g, '%7E')}">${esc(g.name)}${plocOffTag(g.key)}<small>${plocNoLoc(g) ? '没有位置' : plocLost(g) ? '位置找不到' : '没有在做的'}</small></a>${plocPlus(g.key)}</div>`)
+    .map((g) => plocSidePgRow({
+      key: g.key,
+      name: g.name,
+      counts: plocNoLoc(g) ? '没有位置' : plocLost(g) ? '位置找不到' : '没有在做的',
+      empty: true,
+    }))
     .join('');
 }
 
@@ -160,7 +272,7 @@ function plocTabHtml(key, members) {
 // ---------------- 对话框 ----------------
 
 function plocForm(g) {
-  return `<label class="ploc-f"><span>名字</span><input name="name" maxlength="60" required placeholder="比如 写书、builda-workflow" value="${esc(g?.name ?? '')}" autocomplete="off" /></label>
+  return `<label class="ploc-f"><span>名字</span><input name="name" maxlength="60" required placeholder="比如 写书、demoapp-workflow" value="${esc(g?.name ?? '')}" autocomplete="off" /></label>
     <label class="ploc-f"><span>一句话简介<small>Awen 靠它挑项目</small></span><textarea name="desc" rows="2" maxlength="400" placeholder="管什么、和哪些事有关">${esc(g?.desc ?? '')}</textarea></label>`;
 }
 
@@ -276,4 +388,5 @@ const PROJLOC_ACTIONS = {
   'ploc-attach': (el) => plocAttach(el.dataset.key),
   'ploc-out': (el) => plocOut(el.dataset.folder),
   'ploc-task': (el) => { S.addpTask = { projectKey: el.dataset.key, at: Date.now() }; go('#/t/new'); },
+  'side-pg-menu': (el, e) => { e?.stopPropagation?.(); plocSideMenu(el); },
 };

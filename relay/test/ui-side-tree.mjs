@@ -113,7 +113,7 @@ try {
   let b = await row(B);
   check(b.sel && b.bar, '电脑：点事项行选中它：实底 + 深绿竖条', JSON.stringify(b));
   check(b.bg !== a.bg, '电脑：选中的底色和没选中的不一样', b.bg + ' vs ' + a.bg);
-  check(await js(`document.body.classList.contains('has-panel')`), '电脑：点行在右侧分栏打开事项');
+  check(await js(`!document.body.classList.contains('has-panel') && location.hash === '#/t/${B}'`), '电脑：点行在主区整页打开事项（不自动开分栏）', await js('location.hash'));
   await clickRow(B);
   b = await row(B);
   check(b.sel, '电脑：再点已选中的行仍是选中', JSON.stringify(b));
@@ -129,7 +129,8 @@ try {
   check(ms.length === 2 && /家里Mac/.test(ms.join()) && /公司PC/.test(ms.join()) && ms.every((x) => /\d+ 个/.test(x)), '电脑：工人和电脑按电脑分组，每台写共几个', JSON.stringify(ms));
   const ws = await js(`JSON.stringify([...document.querySelectorAll('#side .side-ws')].map((x) => ({ href: x.getAttribute('href'), ic: !!x.querySelector('.sti'), meta: x.querySelector('small')?.innerText ?? '' })))`).then(JSON.parse);
   check(ws.length >= 4 && ws.every((x) => x.ic && x.meta), '电脑：每个工人有状态图标和一行说明', JSON.stringify(ws));
-  check(await js(`[...document.querySelectorAll('#side .side-more')].some((x) => /还有 3 个/.test(x.innerText))`), '电脑：每个项目先列 3 个，其余写“还有 N 个”');
+  // 正看着的那个会话（点事项后主区开着它）也会补进列表，所以“还有”的个数是 2 或 3
+  check(await js(`[...document.querySelectorAll('#side .side-more')].some((x) => /还有 [23] 个/.test(x.innerText))`), '电脑：每个项目先列 3 个（加上正看着的），其余写“还有 N 个”');
   const macRows = ws.filter((x) => [Lask, Lrun, Arun, Aask, Adone, Brun].some((id) => x.href.endsWith(id)));
   check(macRows[0] && [Lask, Aask].some((id) => macRows[0].href.endsWith(id)), '电脑：等你的工人排在最前', JSON.stringify(macRows.map((x) => x.href)));
   await shot('out/side-tree-desk-2.png');

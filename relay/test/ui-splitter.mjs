@@ -146,7 +146,8 @@ try {
   await drag(264, 360);
 
   // ---- 右侧分栏（事项） ----
-  await js(`document.querySelector('#side a.side-t[href="#/t/${A}"]').click(); 1`);
+  // 2026-12-22 起点事项默认主区整页打开，「并排对照」才开分栏：这里直接走它的地址
+  await js(`go('#/~/t/${A}'); 1`);
   // 分栏里画的是事项的执行会话页；这里只管分隔线，看分栏和 iframe 在就行
   check(await until(`document.body.classList.contains('has-panel') && !!document.querySelector('#tpanel iframe')`, 8000), '打开右侧分栏');
   await sleep(400);

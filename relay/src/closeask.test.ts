@@ -1,7 +1,7 @@
 // 事项做完了怎么收尾（没有“待关闭”了）：npx tsx --test src/closeask.test.ts（在 relay 目录下）
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AWEN_ONLY, UNVERIFIED, closeBlocker, closeCommand, closeConfirmText, note2confirm } from './closeask';
+import { AWEN_ONLY, UNVERIFIED, closeBlocker, closeCommand, closeConfirmText, note2confirm, quietOnClose } from './closeask';
 import { deriveTaskState, boardGroup, type TSView } from './taskstate';
 import type { TaskInfo } from '../../shared/protocol';
 
@@ -42,4 +42,14 @@ test('看板：没有“待关闭”这一组了（旧数据残留的标记也�
   assert.equal(g(task({ statusText: '先查了日志' }), 'done'), 'waiting');
   assert.equal(g(task({ statusText: '事项已结束' }), 'ended'), 'waiting');
   assert.equal(g(task(), 'stopped'), 'stopped');
+});
+
+test('quietOnClose：点过验收通过直接关单默认静默；有额外交代/未合并改动/复查或非用户验收仍发结果', () => {
+  assert.equal(quietOnClose({ accepted: true }), true, '无额外交代默认静默');
+  assert.equal(quietOnClose({ accepted: true, tell: '   ' }), true, '空白 tell 仍静默');
+  assert.equal(quietOnClose({ accepted: true, tell: '记得下周看下效果' }), false, '有额外交代 tell 要说');
+  assert.equal(quietOnClose({ accepted: true, leftover: '有未合并的改动：1 个没合并的提交' }), false, '有未合并改动要提醒');
+  assert.equal(quietOnClose({ accepted: true, watch: { reason: '观察帧率', delay_min: 60 } }), false, '有复查安排要发卡片');
+  assert.equal(quietOnClose({ accepted: false }), false, 'Awen 自行结项照常发交差');
+  assert.equal(quietOnClose({ quiet: true, accepted: false, tell: '顺带一句' }), true, '显式 quietClose 保持静默路径');
 });

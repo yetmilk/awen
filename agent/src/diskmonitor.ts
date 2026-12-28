@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentToRelay, DiskPolicy, DiskStatus, ReclaimReport, ReclaimSession } from '../../shared/protocol';
 import type { ProjectConfig } from './config';
+import { isMigrating } from './datamove';
 import { budgetFor, diskText, diskThresholds, awenHome, getDiskSettings, volumes, worstLevel } from './diskguard';
 import { autoReclaimOn, pendingStowed, reclaimWorktrees } from './reclaim';
 import { worktreeRoot } from './workspace';
@@ -31,6 +32,7 @@ export class DiskMonitor {
   private notes: string[] = [];
   private counts: { projectId: string; count: number; limit: number }[] = [];
   private running = false;
+  private tickPromise?: Promise<void>;
   private sizing = false;
   /** 最近一次扫描的结果（设置页列清单用） */
   lastReport?: ReclaimReport;
@@ -203,49 +205,76 @@ export class DiskMonitor {
       .finally(() => (this.sizing = false));
   }
 
+  /** 等当前正在跑的一轮磁盘检查结束（数据目录迁移开始前调用，避免回收 / prune 和迁移撞在一起） */
+  waitIdle(): Promise<void> {
+    return this.tickPromise ?? Promise.resolve();
+  }
+
+  /** 数据目录迁移完成后：清掉旧盘的清单缓存、马上按新盘上报一次，再安排一次新扫描 */
+  afterDataDirChanged() {
+    this.lastReport = undefined;
+    this.notes = [];
+    this.counts = this.countWorktrees();
+    const st = this.status();
+    this.lastLevel = st.level;
+    this.send({ t: 'disk', disk: st });
+    this.schedule(2000);
+  }
+
   async tick() {
     if (this.running) return;
-    this.running = true;
-    try {
-      this.counts = this.countWorktrees();
-      const level = worstLevel(volumes(this.dirs()));
-      const home = this.homeVolume();
-      const s = getDiskSettings();
-      const over = this.counts.some((c) => c.count > c.limit);
-      // 预备池（wtpool.ts）：低于预警线时先整个清空再收工作目录；平时在后台清过期的、补预热
-      if (level !== 'ok') await poolTick(this.projects(), 'critical');
-      else void poolTick(this.projects(), level);
-      const u = this.usage();
-      const budget = budgetFor(s, home?.total ?? 0);
-      const th = diskThresholds(home?.total ?? 0);
-      const overBudget = budget > 0 && u.wt + u.pool > budget;
-      const pressure: DiskStatus['level'] = level !== 'ok' ? level : overBudget ? 'warn' : 'ok';
-      const need = Math.max(0, home ? th.warnBytes + MARGIN - home.free : 0, overBudget ? u.wt + u.pool - budget : 0);
-      // 有会话信息（relay 发过来了）才收：不知道会话状态时一律不删
-      if (this.sessions && (pressure !== 'ok' || over || Date.now() - this.lastScan > SCAN_MS)) {
-        this.lastScan = Date.now();
-        const act = autoReclaimOn() || pressure !== 'ok';
-        const report = await reclaimWorktrees(this.projects(), this.sessions, {
-          dryRun: !act,
-          auto: true,
-          isRunning: this.isRunning,
-          hasTerminal: this.hasTerminal,
-          pressure,
-          need,
-        });
-        this.applyReport(report);
-        if (report.items.some((x) => x.removed)) this.send({ t: 'wt_reclaimed', report });
-      }
-      this.sizeLater(level);
-      const st = this.status();
-      if (st.level !== this.lastLevel) console.log(`[disk] ${st.text}`);
-      this.lastLevel = st.level;
-      this.send({ t: 'disk', disk: st });
-    } catch (err) {
-      console.warn(`[disk] 检查失败：${(err as Error).message}`);
-    } finally {
-      this.running = false;
+    if (isMigrating()) {
       this.schedule(getDiskSettings().checkMs);
+      return;
     }
+    this.running = true;
+    const run = (async () => {
+      try {
+        this.counts = this.countWorktrees();
+        const level = worstLevel(volumes(this.dirs()));
+        const home = this.homeVolume();
+        const s = getDiskSettings();
+        const over = this.counts.some((c) => c.count > c.limit);
+        // 预备池（wtpool.ts）：低于预警线时先整个清空再收工作目录；平时在后台清过期的、补预热
+        if (level !== 'ok') await poolTick(this.projects(), 'critical');
+        else void poolTick(this.projects(), level);
+        if (isMigrating()) return;
+        const u = this.usage();
+        const budget = budgetFor(s, home?.total ?? 0);
+        const th = diskThresholds(home?.total ?? 0);
+        const overBudget = budget > 0 && u.wt + u.pool > budget;
+        const pressure: DiskStatus['level'] = level !== 'ok' ? level : overBudget ? 'warn' : 'ok';
+        const need = Math.max(0, home ? th.warnBytes + MARGIN - home.free : 0, overBudget ? u.wt + u.pool - budget : 0);
+        // 有会话信息（relay 发过来了）才收：不知道会话状态时一律不删
+        if (this.sessions && (pressure !== 'ok' || over || Date.now() - this.lastScan > SCAN_MS)) {
+          this.lastScan = Date.now();
+          const act = autoReclaimOn() || pressure !== 'ok';
+          const report = await reclaimWorktrees(this.projects(), this.sessions, {
+            dryRun: !act,
+            auto: true,
+            isRunning: this.isRunning,
+            hasTerminal: this.hasTerminal,
+            pressure,
+            need,
+          });
+          this.applyReport(report);
+          if (report.items.some((x) => x.removed)) this.send({ t: 'wt_reclaimed', report });
+        }
+        if (isMigrating()) return;
+        this.sizeLater(level);
+        const st = this.status();
+        if (st.level !== this.lastLevel) console.log(`[disk] ${st.text}`);
+        this.lastLevel = st.level;
+        this.send({ t: 'disk', disk: st });
+      } catch (err) {
+        console.warn(`[disk] 检查失败：${(err as Error).message}`);
+      } finally {
+        this.running = false;
+        this.tickPromise = undefined;
+        this.schedule(getDiskSettings().checkMs);
+      }
+    })();
+    this.tickPromise = run;
+    await run;
   }
 }

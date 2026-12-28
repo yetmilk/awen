@@ -227,8 +227,7 @@ for (const kind of navigationOnly ? [] : ['old', 'new', 'browser']) {
   await tap('dialog[open] .mpc-raw[data-id=""]'); await sleep(500);
   check(!(await ev(`!!document.querySelector('dialog[open]')`)), '事项默认模型：点了“默认”面板关上');
   await nav('#/settings/work');
-  m = mark(); await tap('#sup-review-now'); await sleep(500);
-  check(wsSent(m, /review_run/), '“现在复盘一次”：发出 review_run');
+  check(!(await ev(`!!document.querySelector('#sup-review-now, #sup-review-set')`)), '改进建议那块已经没有');
   const lbl = await ev(`[...document.querySelectorAll('.sg-field')].map(l => l.getBoundingClientRect().width).every(w => w > 300)`);
   check(lbl, '模型页：标签在输入框上面，不竖排');
   // 项目页保存
@@ -310,7 +309,7 @@ for (const kind of navigationOnly ? [] : ['old', 'new', 'browser']) {
   await nav('#/tasks');
   await tap('.all-sess'); await sleep(700);
   check(await hash() === '#/w', '事项页“全部会话”按钮'); await back();
-  await tap('.tclosed'); await sleep(400);
+  await tap('.qt-fold[data-tid="g:closed"]'); await sleep(400);
   check(await ev(`!!document.querySelector('.tlines.closed')`), '“已完成”按钮展开');
   const tasksText = await ev(`document.querySelector('#view').innerText`);
   check(!tasksText.includes('**'), '事项列表：没有 ** 星号');

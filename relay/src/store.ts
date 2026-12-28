@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { noteProgress } from './workprogress';
-import type { AutoResume, MessageSource, PendingInfo, QueuedMessage, SessionEvent, SessionEventBody, SessionMeta, SupervisorSettings, WorkspaceInfo } from '../../shared/protocol';
+import type { AutoResume, MessageSource, PendingInfo, QueuedMessage, SessionEvent, SessionEventBody, SessionMeta, SessionState, SupervisorSettings, WorkspaceInfo } from '../../shared/protocol';
 import { AUTO_RESUME_TEXT } from '../../shared/protocol';
 import type { EffortLevel } from '../../shared/effort';
 
@@ -52,6 +52,8 @@ export class Store {
       const list = JSON.parse(fs.readFileSync(this.metaFile, 'utf8')) as SessionMeta[];
       for (const s of list) this.sessions.set(s.id, s);
     }
+    // Awen 聊天按 seq 记已读：启动就核对编号（见 load），不等第一次用到
+    for (const s of this.sessions.values()) if (s.type === 'supervisor') this.load(s.id);
     for (const s of this.sessions.values()) {
       if (s.accountId) continue;
       s.accountId = legacyAccountId;
@@ -135,14 +137,29 @@ export class Store {
   append(sessionId: string, body: SessionEventBody): SessionEvent | null {
     const meta = this.sessions.get(sessionId);
     if (!meta) return null;
+    this.load(sessionId); // 编号接着历史里最后一条往下排
     const ev = { ...body, seq: ++meta.lastSeq, ts: Date.now() } as SessionEvent;
+    // Awen 判断记账（sup_round）与提示（notice）不算执行会话自身有动作，不能把静默卡死计时清零
+    if (body.kind === 'sup_round' || body.kind === 'notice') {
+      if (meta.workerAt == null) meta.workerAt = meta.updatedAt;
+    } else {
+      meta.workerAt = ev.ts;
+    }
     meta.updatedAt = ev.ts;
     if (body.kind === 'status') {
       if (meta.state === 'running' && body.state !== 'running') meta.finishedAt = ev.ts;
       meta.state = body.state;
       if (body.state !== 'running') meta.steerTurnId = undefined;
     }
+    if (body.kind === 'compression') {
+      meta.lastCompression = { at: ev.ts, before: body.before, after: body.after };
+      const max = meta.context?.max;
+      meta.context = max && body.after != null ? { tokens: body.after, max, percent: Math.round(100 * body.after / max) } : undefined;
+    }
     if (body.kind === 'init') {
+      if (body.claudeSessionId !== meta.claudeSessionId) meta.context = undefined;
+      if (meta.stageTransfer?.activated) meta.stageTransfer.consumed = true;
+      meta.peerLeft = undefined;
       meta.steerTurnId = body.steerTurnId;
       meta.claudeSessionId = body.claudeSessionId;
       meta.claudeAccountId = body.claudeAccountId;
@@ -168,6 +185,16 @@ export class Store {
     fs.appendFileSync(this.eventFile(sessionId), JSON.stringify(ev) + '\n');
     this.scheduleSave();
     return ev;
+  }
+
+  /** 清空底层原生会话 ID（例如 Gemini 媒体超 24MB 锁死兜底，确保下一轮自动开新线程带近期记录续跑） */
+  clearNativeSession(sessionId: string): boolean {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || (!meta.claudeSessionId && !meta.claudeAccountId)) return false;
+    delete meta.claudeSessionId;
+    delete meta.claudeAccountId;
+    this.scheduleSave();
+    return true;
   }
 
   /** 设置 / 修改会话的工作目录信息 */
@@ -256,6 +283,15 @@ export class Store {
     return meta;
   }
 
+  /** 调整会话状态（例如 Awen 中止卡死轮次后把 stopped 落成 idle，避免被当成用户叫停） */
+  setState(sessionId: string, state: SessionState): SessionMeta | null {
+    const meta = this.sessions.get(sessionId);
+    if (!meta || meta.state === state) return meta ?? null;
+    meta.state = state;
+    this.scheduleSave();
+    return meta;
+  }
+
   /** 用户打开了会话：已读，“做完了”也算知道了；待处理不清除（看过不等于处理完） */
   markRead(sessionId: string): SessionMeta | null {
     const meta = this.sessions.get(sessionId);
@@ -267,10 +303,13 @@ export class Store {
   }
 
   /** 设置 / 清除待处理（清除时返回是否有改动） */
+  onPendingGone?: (meta: SessionMeta, was: PendingInfo) => void;
   setPending(sessionId: string, pending: PendingInfo | undefined): boolean {
     const meta = this.sessions.get(sessionId);
     if (!meta || (!pending && !meta.pending)) return false;
+    const was = meta.pending;
     meta.pending = pending;
+    if (was && was.since !== pending?.since) this.onPendingGone?.(meta, was);
     this.scheduleSave();
     return true;
   }
@@ -436,8 +475,18 @@ export class Store {
       const originalSource = e.source === 'user-confirmed' && manual ? undefined : e.source;
       const context = this.resumeHistory(sessionId, e.seq);
       const progress = this.resumeHistory(sessionId, current.seq, e.seq);
+      // 只省已成功结束、且原生 ID 未变的旧轮。被打断这一轮仍保留原话和工具结果索引。
+      const prior = list.slice(0, i).reverse();
+      const init = prior.find(x => x.kind === 'init');
+      const end = prior.find(x => x.kind === 'result' || x.kind === 'user' || x.kind === 'error');
+      const covered = init && end?.kind === 'result' && end.ok && end.seq > init.seq &&
+        init.claudeSessionId === this.sessions.get(sessionId)?.claudeSessionId;
       return {
         source: originalSource,
+        ...(covered && context ? { resumeText: [
+          '继续被打断的任务。以下进度仅作背景，工具调用不代表成功。',
+          progress, '被打断的最后一条要求（原文）：\n' + e.text,
+        ].filter(Boolean).join('\n\n') } : {}),
         text: [
           '继续刚才被打断的任务。以下记录仅作背景，旧会话可能没有收到最后的要求。先核对实际执行结果，已完成的步骤不要重复，结果不明的先查证。只继续未完成的部分。',
           context && '此前的会话记录：\n' + context,
@@ -483,7 +532,7 @@ export class Store {
           continue;
       }
       if (typeof text !== 'string') continue;
-      const record = JSON.stringify({ kind: e.kind === 'user' && e.coordination ? 'secretary' : e.kind, text: text.slice(0, 2000),
+      const record = JSON.stringify({ kind: e.kind === 'user' && e.coordination ? 'secretary' : e.kind === 'user' && e.source === 'delegate' ? 'initiator' : e.kind, text: text.slice(0, 2000),
         ...(e.kind === 'report' ? { status: e.status, commit: e.commit, tests: e.tests?.slice(0, 500) } : {}),
         ...(e.kind === 'tool' ? { ok: outcomes.get(e.id) } : {}),
         ...(e.kind === 'result' ? { ok: e.ok } : {}) });
@@ -502,6 +551,7 @@ export class Store {
     meta.archivedAt = archived ? Date.now() : undefined;
     if (archived) {
       meta.readAt = Math.max(meta.readAt ?? 0, meta.finishedAt ?? 0); // 归档即视为已读
+      if (meta.pending) this.onPendingGone?.(meta, meta.pending);
       meta.pending = undefined; // 归档即“不用管了”
       meta.done = undefined;
     }
@@ -543,10 +593,11 @@ export class Store {
   }
 
   /** 秘书会话：已读到第几条（见 supread.ts）。只设秘书会话 */
-  setSupRead(sessionId: string, seq: number): SessionMeta | null {
+  setSupRead(sessionId: string, seq: number, seen: number[] = []): SessionMeta | null {
     const meta = this.sessions.get(sessionId);
     if (!meta || meta.type !== 'supervisor') return null;
     meta.supReadSeq = seq;
+    meta.supSeen = seen.length ? seen : undefined;
     this.scheduleSave();
     return meta;
   }
@@ -597,6 +648,10 @@ export class Store {
           .filter(Boolean)
           .map((l) => JSON.parse(l) as SessionEvent)
       : [];
+    // 事件是立刻写盘的，sessions.json 晚 300ms：中间异常退出时 lastSeq 会比历史旧，再编号就重复，新消息会被当成看过的那条
+    const meta = this.sessions.get(sessionId);
+    const last = list.length ? list[list.length - 1].seq : 0;
+    if (meta && last > meta.lastSeq) meta.lastSeq = last;
     this.events.set(sessionId, list);
     this.trimCache();
     return list;

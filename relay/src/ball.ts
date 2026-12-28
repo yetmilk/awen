@@ -43,6 +43,14 @@ export function awenHolds(b: TaskBoardState | undefined): boolean {
 }
 
 /**
+ * 执行会话仍占着运行态（isBusy），但看板已因长时间无动作判为静默卡死停止态（stopped / idle）。
+ * 不命中正常干活（working）、声明在等外部条件（waiting）或用户手动停止（!busy）。
+ */
+export function isStalledBusy(b: TaskBoardState | undefined, busy: boolean): boolean {
+  return busy && b?.kind === 'stopped' && b.reason === 'idle';
+}
+
+/**
  * 记一次“欠她一次判断”。同一段停顿（seenKey）里累计次数，到上限就不再记（返回 undefined = 不再叫，交给兜底）。
  * 换了一段停顿（看板状态变了）从 1 算。
  */
@@ -77,16 +85,17 @@ export function fallbackDue(b: TaskBoardState | undefined, m: Manager | undefine
 export function fallbackMessage(o: { no?: number; title: string; stateText: string; since: string; lastReport?: string }): { title: string; text: string } {
   const name = (o.no ? `#${o.no}` : '') + `「${o.title.length > 24 ? o.title.slice(0, 23) + '…' : o.title}」`;
   const last = o.lastReport ? (o.lastReport.length > 80 ? o.lastReport.slice(0, 79) + '…' : o.lastReport) : '';
-  const lines = [`${name}从 ${o.since} 起停着没人推进，现在${o.stateText.replace(/^现在[：:]?/, '')}。`, ...(last ? [`执行 AI 最后说：${last}`] : [])];
+  const lines = [`${name}从 ${o.since} 起停着没人推进，现在${o.stateText.replace(/^现在[：:]?/, '')}。`, ...(last ? [`最后进展：${last}`] : [])];
   return { title: `${name}停着没人动`, text: lines.join('\n') };
 }
 
 /** 挂一个回头看：after = restart 等这台电脑的电脑端以新进程连上；minutes 过多少分钟 */
-export function followUpOf(o: { id: string; note: string; at: number; after: 'restart' | 'minutes'; minutes?: number; machineId?: string; machineName?: string; boot?: number }): FollowUp {
+export function followUpOf(o: { id: string; note: string; at: number; after: 'restart' | 'minutes'; minutes?: number; machineId?: string; machineName?: string; boot?: number; user?: boolean }): FollowUp {
   const note = o.note.replace(/\s+/g, ' ').trim().slice(0, 300);
-  if (o.after === 'restart') return { id: o.id, at: o.at, note, after: 'restart', machineId: o.machineId, machineName: o.machineName, boot: o.boot, due: o.at + BALL.restartWaitMs };
+  const user = o.user ? { user: true } : {};
+  if (o.after === 'restart') return { ...user, id: o.id, at: o.at, note, after: 'restart', machineId: o.machineId, machineName: o.machineName, boot: o.boot, due: o.at + BALL.restartWaitMs };
   const min = Math.min(Math.max(Math.round(Number.isFinite(o.minutes) ? o.minutes! : 30), 1), 7 * 24 * 60);
-  return { id: o.id, at: o.at, note, after: 'minutes', due: o.at + min * 60_000 };
+  return { ...user, id: o.id, at: o.at, note, after: 'minutes', due: o.at + min * 60_000 };
 }
 
 /** 新进程连上后再等几秒叫她（让会话状态先报上来，和 Awen 自己重启的回调一样） */

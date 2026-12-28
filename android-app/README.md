@@ -19,7 +19,7 @@
 | 系统分享 | 相册、录屏、浏览器里“分享 → Errand”，内容通过 `errand-share` 事件交给网页（见下面的约定） |
 | 切后台 / 锁屏 | 切到后台、锁屏（屏幕关了）、回到前台时 `window.__errandAppState` 设成 `background` / `locked` / `foreground` 并发 `errand-app-state` 事件（`detail.state`），网页的 `taskhere.js` 报给 relay，交给 Awen 当“用户此刻”的事实。versionCode 7 起（`features` 含 `appState`）。做不到的：App 被系统杀掉 / 冻结时网页不再跑，relay 只能从连接断开、很久没再报看出来 |
 | 分享出去 | 网页调用 `window.ErrandAndroid.share({url, name, text, title})`（`features` 含 `share`，versionCode 9 起）：给了 `url` 就原生下载到缓存目录（`cache/share-out`，上限 200 MB）再带文件调起系统分享面板，`text`（链接）一起带上；没给 `url` 只分享文字。验收视频卡片的“分享”按钮用它（`relay/public/mediashare.js`） |
-| 麦克风（语音消息、通话） | 网页用 `getUserMedia({audio:true})` + `MediaRecorder` 录音。Manifest 声明 `RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`；网页第一次要麦克风时，Capacitor 自带的 `BridgeWebChromeClient.onPermissionRequest`（`ErrandWebChromeClient` 继承它，没有覆盖）弹系统权限框，同意后放行、拒绝则网页的 `getUserMedia` 失败（`NotAllowedError`）；之后可在系统设置里改。versionCode 12 起（`features` 含 `mic`）；旧版 App 没声明权限，网页会一直拿不到麦克风 |
+| 麦克风（语音消息、通话） | 网页用 `getUserMedia({audio:true})` + `MediaRecorder` 录音。Manifest 声明 `RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`；网页第一次要麦克风时，Capacitor 自带的 `BridgeWebChromeClient.onPermissionRequest`（`ErrandWebChromeClient` 继承它，没有覆盖）弹系统权限框，同意后放行、拒绝则网页的 `getUserMedia` 失败（`NotAllowedError`）；之后可在系统设置里改。versionCode 12 起（`features` 含 `mic`）；旧版 App 没声明权限，网页会一直拿不到麦克风。versionCode 14 起 WebView 允许不经手势放声音（`setMediaPlaybackRequiresUserGesture(false)`），通话里 Awen 的回复不会被系统拦住 |
 | 连不上服务器 | 显示 `www/offline.html`（“连不上 Errand”+ 重试按钮） |
 | 识别是不是在 App 里 | `window.ErrandAndroid?.isApp`；User-Agent 末尾带 `ErrandAndroid/0.1`；页面里也有 `window.Capacitor` |
 | 推送通知 | 不依赖 FCM / ntfy：前台服务和 relay 保持一条 WebSocket，收到消息弹系统通知（见下面“推送”） |

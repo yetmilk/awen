@@ -1,6 +1,6 @@
 // 端到端：多仓库项目（项目目录不是 git 仓库、下面有 git 子仓库，agent 报 multiRepo）的工人不排队、并行开工；
 // 普通的非 git 项目照旧同一时间只跑一个。
-// 2026-12-17 MacBook Pro 的 builda-workflow：「优化发版平台的发版速度」排在「wf 提示词加「找产品确认」指导」后面等了 5 分钟以上。
+// 2026-12-17 MacBook Pro 的 demoapp-workflow：「优化发版平台的发版速度」排在「wf 提示词加「找产品确认」指导」后面等了 5 分钟以上。
 // 用法（在仓库根目录）：node relay/test/e2e-multirepo.mjs relay
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,7 +32,7 @@ aws.onmessage = (e) => {
 await new Promise((r) => (aws.onopen = r));
 const projects = [
   { id: 'chat', name: '普通对话', path: '/mac/chat', isGit: false, chat: true },
-  { id: 'multi', name: 'builda-workflow', path: '/mac/builda-workflow', isGit: false, multiRepo: true },
+  { id: 'multi', name: 'demoapp-workflow', path: '/mac/demoapp-workflow', isGit: false, multiRepo: true },
   { id: 'plain', name: 'notes', path: '/mac/notes', isGit: false },
 ];
 aws.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: 'MacBook Pro' }, projects, running: [], features: FEATURES }));

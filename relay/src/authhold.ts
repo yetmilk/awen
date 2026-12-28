@@ -17,7 +17,7 @@ export const AUTHHOLD = {
 };
 
 /** 电脑端（agent/src/accounts.ts）在 Claude 账号登录失效时报的错。“当前没有可用的 Claude 账号”不算：额度用完也报它；账号全没登录的看 claudeAccounts */
-const AUTH_FAIL = /登录已失效或无法使用|not logged in|please run \/login|authentication_failed|invalid api key/i;
+const AUTH_FAIL = /登录已失效或无法使用|登录失效|not logged in|please run \/login|authentication_failed|authentication_error|invalid api key|oauth.*expired|token.*expired|unauthorized|\b401\b/i;
 
 export function isAuthFail(error: string | undefined): boolean {
   return !!error && AUTH_FAIL.test(error);
@@ -29,18 +29,20 @@ export function claudeLoggedOut(info: ClaudeAccountsInfo | undefined): boolean {
   return ps.length > 0 && ps.every((p) => !!p.auth && p.auth !== 'signed_in');
 }
 
-const sig = (info: ClaudeAccountsInfo | undefined) => JSON.stringify((info?.profiles ?? []).map((p) => [p.id, p.auth ?? '']));
+const sig = (info: ClaudeAccountsInfo | undefined) => JSON.stringify((info?.profiles ?? []).map((p) => [p.id, p.auth ?? '', p.loginOkAt ?? 0, p.switchedAt ?? 0]));
 
 type AuthM = { key: string; claudeAccounts?: ClaudeAccountsInfo };
 
 /** 哪些电脑（按 Machine.key）的 Claude 登录不能用 */
 export class AuthHolds {
   private holds = new Map<string, { until: number; sig: string }>();
+  private oks = new Map<string, number>();
   constructor(private cfg: typeof AUTHHOLD = AUTHHOLD) {}
 
   /** 这一轮结束：登录失效就记下（返回 true），成功了就解除 */
   note(m: AuthM, r: { ok: boolean; error?: string }, now = Date.now()): boolean {
     if (r.ok) {
+      this.oks.set(m.key, now);
       this.holds.delete(m.key);
       return false;
     }
@@ -52,7 +54,16 @@ export class AuthHolds {
   /** 这台电脑现在不该跑秘书 / 负责 AI：账号全不能用，或者刚因登录失效失败过（之后账号状态没变） */
   blocked(m: AuthM | undefined, now = Date.now()): boolean {
     if (!m) return false;
-    if (claudeLoggedOut(m.claudeAccounts)) return true;
+    return claudeLoggedOut(m.claudeAccounts) || this.failed(m, now);
+  }
+
+  /** 最近一轮 Claude 跑成功的时间（relay 重启后没有） */
+  okAt(m: AuthM): number | undefined {
+    return this.oks.get(m.key);
+  }
+
+  /** 刚有一轮因登录失效失败过（之后账号状态没变）。和“从没登录过”分开：自动换模型只认这种 */
+  failed(m: AuthM, now = Date.now()): boolean {
     const h = this.holds.get(m.key);
     if (!h) return false;
     if (h.until <= now || h.sig !== sig(m.claudeAccounts)) {

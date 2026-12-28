@@ -33,7 +33,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (agent.onopen = r));
-agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: 'MacBook Pro' }, projects: [{ id: 'p1', name: 'mygame', path: '/tmp/proj', isGit: true }, { id: 'p2', name: 'builda-workflow', path: '/tmp/wf', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'inject'] }));
+agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: 'MacBook Pro' }, projects: [{ id: 'p1', name: 'mygame', path: '/tmp/proj', isGit: true }, { id: 'p2', name: 'demoapp-workflow', path: '/tmp/wf', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'inject'] }));
 await sleep(200);
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); agent.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
@@ -80,10 +80,10 @@ const ymd = (dayAdd) => { const n = new Date(Date.now() + 8 * 3600_000 + dayAdd 
 
 try {
   // 1. Awen 用工具记待办（用户贴了会议纪要）
-  wsend({ t: 'sup_send', text: '周一例会记一下待办：跟郝季对工单权限明晚 8 点前；音效外包报价赵健负责' });
+  wsend({ t: 'sup_send', text: '周一例会记一下待办：跟小何对工单权限明晚 8 点前；音效外包报价小郑负责' });
   const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
-  const a1 = await call(sec.roundId, 'add_todo', { title: '跟郝季对一下工单系统后台权限', at: `${ymd(1)} 20:00`, remind: true, project: 'builda-workflow', from: '周一例会' });
-  const a2 = await call(sec.roundId, 'add_todo', { title: 'mygame 音效外包报价', who: '赵健', project: 'mygame', from: '周一例会' });
+  const a1 = await call(sec.roundId, 'add_todo', { title: '跟小何对一下工单系统后台权限', at: `${ymd(1)} 20:00`, remind: true, project: 'demoapp-workflow', from: '周一例会' });
+  const a2 = await call(sec.roundId, 'add_todo', { title: 'mygame 音效外包报价', who: '小郑', project: 'mygame', from: '周一例会' });
   const a3 = await call(sec.roundId, 'add_todo', { title: '电脑端安装包签名证书续期', at: `${ymd(-1)} 18:00` });
   check(a1.ok && a1.data.todo.at === `${ymd(1)} ${['日', '一', '二', '三', '四', '五', '六'].map((d) => '周' + d)[new Date(tz8(1, 20)).getUTCDay()]} 20:00` && a2.ok && a3.ok, 'add_todo：时间按账号时区（东八区）', JSON.stringify([a1, a2]));
   const bad1 = await call(sec.roundId, 'add_todo', { title: 'x', at: '明晚' });
@@ -100,7 +100,7 @@ try {
   wsend({ t: 'sup_send', text: '我今天还有啥要办的' });
   const sec2 = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 第二轮');
   const p2 = JSON.stringify(sec2);
-  check(p2.includes('用户的待办') && p2.includes(T1) && p2.includes('赵健 负责'), '每轮 Awen 输入里带着没做完的待办（id、时间、负责人）', p2.slice(0, 400));
+  check(p2.includes('用户的待办') && p2.includes(T1) && p2.includes('小郑 负责'), '每轮 Awen 输入里带着没做完的待办（id、时间、负责人）', p2.slice(0, 400));
   await call(sec2.roundId, 'post_message', { title: '今天就一件过期的证书续期' });
   done(sec2.roundId);
 
@@ -124,12 +124,12 @@ try {
   check(await ev(`(() => { const b = [...document.querySelectorAll('.td-strip button')].map((x) => x.firstChild.textContent); return b.length === 6 && b[0] === '今天' && b[1] === '明天' && b[5] === '以后'; })()`) && await ev(`document.querySelector('.td-row[data-td-row="${T3}"]').textContent.includes('排的日子过了')`), '按天排：顶上日期条（今天…以后），过期的放今天并标出来');
   check(await ev(`document.querySelector('.ask-seg.t4.t [data-asktab="todo"]').classList.contains('on')`), '标签切到待办');
   // 一句话添加
-  await ev(`(() => { const i = document.getElementById('td-qa'); i.value = '后天 15:30 跟刘玉辰对提审材料 #builda @刘玉辰'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-  check(await ev(`document.getElementById('td-qh').textContent.includes('15:30') && document.getElementById('td-qh').textContent.includes('builda-workflow') && document.getElementById('td-qh').textContent.includes('刘玉辰 负责')`), '打字时预览解析出的时间、项目、负责人', await ev(`document.getElementById('td-qh').textContent`));
+  await ev(`(() => { const i = document.getElementById('td-qa'); i.value = '后天 15:30 跟林小雨对提审材料 #demoapp @林小雨'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  check(await ev(`document.getElementById('td-qh').textContent.includes('15:30') && document.getElementById('td-qh').textContent.includes('demoapp-workflow') && document.getElementById('td-qh').textContent.includes('林小雨 负责')`), '打字时预览解析出的时间、项目、负责人', await ev(`document.getElementById('td-qh').textContent`));
   await ev(`document.getElementById('td-qa').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); 1`);
   await sleep(500);
   const added = (lastTodos() ?? []).find((x) => /提审材料/.test(x.title));
-  check(added && added.title === '跟刘玉辰对提审材料' && added.project === 'builda-workflow' && added.who === '刘玉辰' && added.remind === true && added.at === tz8(2, 15, 30), '回车添加：存进去的标题、项目、负责人、时间、提醒都对', JSON.stringify(added));
+  check(added && added.title === '跟林小雨对提审材料' && added.project === 'demoapp-workflow' && added.who === '林小雨' && added.remind === true && added.at === tz8(2, 15, 30), '回车添加：存进去的标题、项目、负责人、时间、提醒都对', JSON.stringify(added));
   await until(`!!document.querySelector('.td-row[data-td-row="${added?.id}"]')`, '新加的那条出现在清单里');
   await sleep(500);
   await shot('out/todos-phone-list.png');
@@ -138,9 +138,9 @@ try {
   await sleep(200);
   await click(`.td-row[data-td-row="${T2}"] .td-bd`);
   await until(`document.getElementById('td-layer')?.classList.contains('on') && !!document.querySelector('#td-layer [data-td-ed="${T2}"]')`, '点开：底部弹出编辑');
-  await ev(`(() => { const t = document.querySelector('#td-layer .td-no'); t.value = '赵健下周给报价，先问两家'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await ev(`(() => { const t = document.querySelector('#td-layer .td-no'); t.value = '小郑下周给报价，先问两家'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await sleep(900);
-  check((lastTodos() ?? []).find((x) => x.id === T2)?.note === '赵健下周给报价，先问两家', '改备注：停手就存上', JSON.stringify((lastTodos() ?? []).find((x) => x.id === T2)));
+  check((lastTodos() ?? []).find((x) => x.id === T2)?.note === '小郑下周给报价，先问两家', '改备注：停手就存上', JSON.stringify((lastTodos() ?? []).find((x) => x.id === T2)));
   await click(`#td-layer [data-td-when="tonight"]`);
   await sleep(500);
   const t2 = (lastTodos() ?? []).find((x) => x.id === T2);
@@ -201,7 +201,7 @@ try {
   check(!(lastTodos() ?? []).some((x) => x.id === added.id), '删除：表里没了');
   await ev(`[...document.querySelectorAll('.toast .toast-act')].find((b) => b.textContent === '撤销')?.click(); 1`);
   await sleep(500);
-  check((lastTodos() ?? []).some((x) => x.id === added.id && x.who === '刘玉辰'), '撤销删除：原样回来');
+  check((lastTodos() ?? []).some((x) => x.id === added.id && x.who === '林小雨'), '撤销删除：原样回来');
 
   // 4. 到点提醒
   wsend({ t: 'sup_send', text: '两秒后提醒我喝水' });

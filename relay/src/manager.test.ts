@@ -7,7 +7,7 @@ const ev = (seq: number, body: Record<string, unknown>) => ({ seq, ts: seq, ...b
 
 test('接手那一行和发布约定', () => {
   const h = handoffOf('deploy', 'awen', undefined, 1);
-  assert.match(handoffLine(h), /^Awen 负责到终点：合进主分支、部署上线、线上核对通过/);
+  assert.match(handoffLine(h), /^终点：合进主分支、部署上线、线上核对通过/);
   assert.match(handoffLine(handoffOf('self', 'user', '只提 MR'), true), /^终点改为：按项目自己的规矩交付.*只提 MR/);
   assert.deepEqual(deliveryFor('deploy'), { phase: 'local' }, '合并部署由执行 AI 照规矩做，系统不替做');
   assert.deepEqual(deliveryFor('local'), { phase: 'local', noPublish: true });

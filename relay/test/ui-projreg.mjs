@@ -44,7 +44,7 @@ const mkAgent = async (id, name, proj) => {
 };
 const mac = await mkAgent('mac', '家里Mac', [CHAT,
   { id: 'game', name: 'game', path: '/Users/me/code/game', isGit: true, remote: 'github.com/me/game' },
-  { id: 'wf', name: 'builda-workflow', path: '/Users/me/code/builda-workflow', isGit: false, multiRepo: true },
+  { id: 'wf', name: 'demoapp-workflow', path: '/Users/me/code/demoapp-workflow', isGit: false, multiRepo: true },
   { id: 'notes', name: 'notes', path: '/Users/me/Documents/notes', isGit: false }]);
 const pc = await mkAgent('pc', '公司PC', [CHAT, { id: 'site', name: 'site', path: 'D:\\code\\site', isGit: true, remote: 'github.com/me/site' }]);
 await sleep(200);
@@ -149,7 +149,7 @@ try {
   // 用户项目和文件夹同名：用户项目优先（家里Mac 上后来多了一个叫“写书”的文件夹）
   const macProjects = [CHAT,
     { id: 'game', name: 'game', path: '/Users/me/code/game', isGit: true, remote: 'github.com/me/game' },
-    { id: 'wf', name: 'builda-workflow', path: '/Users/me/code/builda-workflow', isGit: false, multiRepo: true },
+    { id: 'wf', name: 'demoapp-workflow', path: '/Users/me/code/demoapp-workflow', isGit: false, multiRepo: true },
     { id: 'notes', name: 'notes', path: '/Users/me/Documents/notes', isGit: false }];
   mac.send(JSON.stringify({ t: 'projects', projects: [...macProjects, { id: 'shu', name: '写书', path: '/Users/me/shu', isGit: false }] }));
   await sleep(400);

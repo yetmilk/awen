@@ -34,10 +34,10 @@ test('项目本身是 git 仓库、或下面没有子仓库：不算', () => {
 
 test('说明里写清：并行、给子仓库开自己的 worktree、放在 subwt 下', () => {
   const d = tmp();
-  fs.mkdirSync(path.join(d, 'builda_release', '.git'), { recursive: true });
+  fs.mkdirSync(path.join(d, 'demoapp_release', '.git'), { recursive: true });
   const sid = '11a3bedb-1a50-4522-aaaa-bbbbccccdddd';
   const note = multiRepoNote(d, 'p1', sid);
-  assert.match(note, /builda_release/);
+  assert.match(note, /demoapp_release/);
   assert.match(note, /同时在这个目录里干活/);
   const fwd = (p: string) => p.replace(/\\/g, '/');
   assert.ok(note.includes(`worktree add -b ${subBranch(sid)} "${fwd(subWorktreeBase('p1', sid))}-<子仓库>"`), note);

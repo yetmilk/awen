@@ -17,11 +17,11 @@ const plain = (v: unknown) => JSON.parse(JSON.stringify(v)); // vm 里的数组�
 const DOC = `# 通用
 
 关于我
-- 我是刘在成，主要在手机上用 Awen。
+- 我是林小明，常用 Awen 记录灵感。
 - 产品叫 Awen，跟我说话、开事项都用这个名字。
 
 汇报
-- 先说结论，简单版控制在 300 字左右。
+- 先说结论，摘要最好不超过两段。
 - 跟我说话要口语化，像日常聊天。（12-18）
 - 事项做完一定要跟我说一声。（12-18）（12-18）
 
@@ -39,7 +39,7 @@ test('按节、小标题分卡片；Awen 记的（日期 / 标记）认出来；
   assert.equal(secs[1].endpoint, '上线');
   const rep = secs[0].groups[1].items;
   assert.deepEqual(plain(rep.map((x: any) => [x.text, x.aw, x.date])), [
-    ['先说结论，简单版控制在 300 字左右。', false, ''],
+    ['先说结论，摘要最好不超过两段。', false, ''],
     ['跟我说话要口语化，像日常聊天。', true, '12-18'],
     ['事项做完一定要跟我说一声。', true, '12-18'],
   ]);
@@ -66,9 +66,9 @@ test('改一条：只动那一行，你改过的就算你写的（去掉日期�
 });
 
 test('删一条不留多余空行；改成空的也算删', () => {
-  const ln = lineOf(DOC, '我是刘在成');
+  const ln = lineOf(DOC, '我是林小明');
   const out = M.deleteItem(DOC, ln);
-  assert.ok(!out.includes('我是刘在成'));
+  assert.ok(!out.includes('我是林小明'));
   assert.ok(!/\n\n\n/.test(out));
   assert.equal(M.editItem(DOC, ln, '   '), out);
 });
@@ -93,8 +93,8 @@ test('加一条：放到那张卡片最后；没有小标题的项目节也行',
 
 test('挪一条：放到另一条前面 / 换到别的节最后，日期跟着走', () => {
   const ln = lineOf(DOC, '口语化');
-  let out = M.moveItem(DOC, ln, { before: lineOf(DOC, '我是刘在成') });
-  assert.deepEqual(plain(M.parse(out)[0].groups[0].items.map((x: any) => x.text.slice(0, 4))), ['跟我说话', '我是刘在', '产品叫 ']);
+  let out = M.moveItem(DOC, ln, { before: lineOf(DOC, '我是林小明') });
+  assert.deepEqual(plain(M.parse(out)[0].groups[0].items.map((x: any) => x.text.slice(0, 4))), ['跟我说话', '我是林小', '产品叫 ']);
   out = M.moveItem(DOC, ln, { si: 1, gi: 0 });
   assert.ok(out.endsWith('\n- 跟我说话要口语化，像日常聊天。（12-18）'));
   assert.equal(M.parse(out)[0].groups[1].items.length, 2);

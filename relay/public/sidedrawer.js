@@ -1,44 +1,13 @@
 'use strict';
-// 左栏的两件事（方案 A“折叠”）：
-// 1. 事项分组：「需要你」（等你回答 / 已停）和「进行中」一直列着；「已完成」收成一行，点开才列。
-// 2. 手机上的左栏：同一条 #side 做成抽屉。平时收起、完全不占宽度；点顶栏的 ☰ 或在页面上向右滑展开，
-//    点空白处 / 收起按钮 / 向左滑 / 返回键收起，点进某件事也会自己收起。电脑（body.desk）上一直显示，不走这里。
-// app.js 只调这里的函数；画左栏内容的仍是 app.js 的 renderSide。
+// 手机上的左栏：同一条 #side 做成抽屉。平时收起、完全不占宽度；点顶栏的 ☰ 或在页面上向右滑展开，
+// 点空白处 / 收起按钮 / 向左滑 / 返回键收起，点进某件事也会自己收起。电脑（body.desk）上一直显示，不走这里。
+// app.js 只调这里的函数；画左栏内容的仍是 app.js 的 renderSide（事项怎么分组见 quietlist.js）。
 (function () {
   /* global EMBED, S, isDesk, route, ic, scheduleShell, awenSupRead */
 
-  // ---------- 事项分组（纯逻辑，relay/src/sidedrawer.test.ts 用 vm 测） ----------
-
-  /**
-   * 一件没关闭的事项放哪：ask 等你回答、stopped 已停（都进「需要你」）、run 进行中、wait 在等条件、stale 搁着。
-   * f：{ needs 在等你, warn 状态要你处理, paused 你暂停的, g 看板分组（board.js）, stale 5 天没动静 }
-   */
-  function kind(f) {
-    if (f.needs) return 'ask';
-    if (f.paused) return 'run';
-    if (f.g === 'stopped') return 'stopped';
-    if (f.warn) return 'ask';
-    // 和 Orca 一样：在等条件的（等构建、等审核、额度恢复）单独一组；5 天没动静的放进“搁着”，不占着进行中
-    if (f.stale) return 'stale';
-    return f.g === 'waiting' ? 'wait' : 'run';
-  }
-  const TAG = { ask: '待答复', stopped: '已停' };
-  const RANK = { ask: 0, stopped: 1 };
-
-  /** 分好组：list 是 [{ t, k }]，组里最近有动静的在前；「需要你」里先按等你、已停排 */
-  function split(list) {
-    const by = [...list].sort((a, b) => b.t.updatedAt - a.t.updatedAt);
-    return {
-      need: by.filter((x) => x.k in RANK).sort((a, b) => RANK[a.k] - RANK[b.k]),
-      run: by.filter((x) => x.k === 'run'),
-      wait: by.filter((x) => x.k === 'wait'),
-      stale: by.filter((x) => x.k === 'stale'),
-    };
-  }
-
   // ---------- 手机抽屉 ----------
 
-  const PAGES = ['home', 'sup', 'tasks', 'task', 'session', 'pg'];
+  const PAGES = ['home', 'sup', 'tasks', 'task', 'session', 'pg', 'fbpool'];
   const CLOSE_ACTIONS = ['palette', 'task-new', 'new-in', 'usage'];
   let open = false;
   let clearAt = 0; // 收起动画放完才清掉内容
@@ -86,10 +55,10 @@
     apply(focus);
   }
 
-  /** 顶栏的 ☰；badge：不是秘书 / 事项页时带上「需要你」的件数（主页用状态条，全部事项页显示秘书未读数） */
+  /** 顶栏的 ☰；badge：不是秘书 / 事项页时带上「待你处理」的件数（主页用状态条，全部事项页显示秘书未读数） */
   function btn(badge = false) {
     if (EMBED) return '';
-    return `<button class="icon-btn narrow-only dr-btn" data-action="drawer-open" aria-label="展开侧边栏" aria-controls="side" aria-expanded="${open}">${ic('menu')}${badge ? `<b class="dr-n"${need ? '' : ' hidden'}>${need}</b>` : awenSupRead.badge('drawer-unread')}<i class="dr-tu"${window.AwenTaskRead?.count() ? '' : ' hidden'} aria-label="有事项有新结果没看"></i></button>`;
+    return `<button class="icon-btn narrow-only dr-btn" data-action="drawer-open" aria-label="展开侧边栏" aria-controls="side" aria-expanded="${open}">${ic('menu')}${badge ? `<b class="dr-n"${need ? '' : ' hidden'}>${need}</b>` : awenSupRead.badge('drawer-unread')}</button>`;
   }
   const closeBtn = () => `<button class="icon-btn narrow-only dr-close" data-action="drawer-close" aria-label="收起侧边栏">${ic('drawerclose')}</button>`;
 
@@ -97,8 +66,6 @@
   function sync(n) {
     need = n;
     if (open && !usable()) set(false);
-    const tu = !!window.AwenTaskRead?.count(); // 有事项有新结果没看：☰ 上一个小红点（taskread.js）
-    for (const d of document.querySelectorAll('.dr-tu')) d.hidden = !tu;
     for (const b of document.querySelectorAll('.dr-n')) {
       if (b.textContent !== String(n)) b.textContent = n;
       b.hidden = !n;
@@ -159,5 +126,5 @@
     { passive: true },
   );
 
-  window.AwenDrawer = { kind, split, TAG, isOpen, wants, set, btn, closeBtn, sync, closing: () => Date.now() < clearAt }; // closing：正在收起（navanim.js 换成淡入）
+  window.AwenDrawer = { isOpen, wants, set, btn, closeBtn, sync, closing: () => Date.now() < clearAt }; // closing：正在收起（navanim.js 换成淡入）
 })();

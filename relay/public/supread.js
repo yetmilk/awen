@@ -3,9 +3,8 @@
 // ============ 秘书消息的已读 / 未读（见 relay/src/supread.ts） ============
 // - 已读位置存在 relay（S.supervisor.readSeq / unread），所有设备共用：在手机上看过的，电脑上也算已读。
 // - 看到了才算读（2026-12-17 改）：以前打开秘书聊天就全部算读，可首页就是 Awen 聊天，一打开数字就清零、分不清哪些没看。
-//   现在每条没读的消息左边有红点；它在屏幕上露出来（页面在前台）才算读，已读位置只往前挪到“前面都看过”的那条。
-//   打开时有没读的：先滚到第一条没读的，往下看着读；“↓ N 条未读”一点跳到下一条没看的。
-//   电脑上窗口不在前面、或者 2 分钟没动过鼠标键盘（人不在电脑前）时不算读：消息自动滚上去了还留着红点，回来点“↑ N 条未读”跳过去（2026-12-17）。
+//   现在每条没读的消息左边有红点；它在屏幕上露出来（页面在前台）、或者看着时划过去了才算读，跳着看的也报给 relay。
+//   打开时有没读的：先滚到第一条没读的，往下看着读。电脑上窗口不在前面或人走开时保留未读。
 // - 秘书入口（手机 ☰、电脑左栏的「Awen」）显示红色未读数；长按 / 右键入口、或电脑上悬停时点 ✓ 可以不看就全部标为已读。
 // - 打开聊天时，在打开前没读的第一条秘书消息前插一条“以下为新消息”；分隔线留到离开秘书聊天。
 // - 不在秘书聊天时来了秘书消息：电脑上右下角弹一条（桌面 App 窗口不在前面时弹系统通知，见 native.js 的 errand-sup-msg）。
@@ -20,49 +19,89 @@
   // - 12-17 18:26 加了“窗口在前面”：Awen 开着、你在用别的窗口时，新消息自动滚到底，一滚过就算读了。
   // - 12-17 19:40 再加“最近动过”：电脑上的 Awen 一直开着、窗口也在前面，人走开拿手机看 Awen 时，
   //   电脑把新消息一条条都读掉了（已读位置各设备共用），手机上永远没有未读、看不到“以下为新消息”。
-  //   人回来一动鼠标，屏幕上露着的马上算读，上面没看到的留着红点和“↑ N 条未读”。
+  //   人回来一动鼠标，屏幕上露着的马上算读，上面没看到的保留红点和入口计数。
   // （有的壳子里焦点不准：刚动过 30 秒内不看焦点）
   const IDLE_MS = 2 * 60_000;
-  let touched = 0;
+  // 右侧分栏里那份（EMBED）也在电脑上：和外面共用“最近动过”和焦点。以前分栏里的聊天被当成手机，人不在也一直替你读
+  const embed = typeof EMBED !== 'undefined' && EMBED;
+  const host = embed ? window.parent : window;
+  const touch = (at) => (host.__awenTouched = at);
   // 只管电脑（宽屏）：手机切走就是到后台了（visibilityState 会变），而有的 App 壳里焦点不准
   const seeing = () => {
     if (!viewing()) return false;
-    if (!(typeof isDesk === 'function' && isDesk())) return true;
-    const idle = Date.now() - touched;
-    return idle < 30000 || (idle < IDLE_MS && document.hasFocus());
+    if (!embed && !(typeof isDesk === 'function' && isDesk())) return true;
+    const idle = Date.now() - (host.__awenTouched || 0);
+    return idle < 30000 || (idle < IDLE_MS && host.document.hasFocus());
   };
   const fmt = (n) => (n > 99 ? '99+' : String(n));
 
   let divSeq = null; // 这次打开聊天前读到的位置：它后面第一条秘书消息前插分隔线（null = 不插）
   let divN = 0; // 打开时有几条新消息
-  let sent = 0; // 这台设备上报成功的最大已读位置（没发出去的下次再发）
-  const seenSeqs = new Set(); // 看到过的秘书消息（整段重画后红点不再回来）
+  let drawn = 0; // 聊天里画到第几条了（刚到、还没画出来的先不急着算未读）
 
-  /**
-   * relay 的 supervisor 可能是在收到我们的 sup_read 之前发出的（比如秘书刚说完一句、你正看着）：
-   * 已读位置比我们报过的旧时，按我们报过的算，未读数按本地已有的消息数（relay 下一次广播会再校正）
-   */
-  function normalize() {
+  // ---------- 记账：relay 说的（S.supervisor，只读不改）+ 这台设备看过的（mine） ----------
+  // 以前是把 S.supervisor 改成“读过了”、发出去就当送到了：relay 重启、断线时没送到的再也不补，
+  // relay 下一次推来旧数字就跳回去；刷新、换台设备也又冒出来（2026-12-22，那天 relay 重启了 44 次）。
+  // 现在 mine 一直留着，relay 的 readSeq / seen 跟上了才算送到，没跟上就补发；刷新前没送到的存在本机，打开后接着补。
+  const KEY = 'awen_sup_unsent';
+  let mine = { id: null, seq: 0, seen: new Set() };
+
+  function adopt() {
     const s = sup();
-    if (!s || s.readSeq == null || s.readSeq >= sent) return;
-    const list = (typeof S !== 'undefined' && S.events.get(s.id)) || [];
-    const local = list.filter((e) => e.kind === 'sup_msg' && e.seq > sent).length;
-    s.readSeq = sent;
-    s.unread = Math.min(Math.max(0, Number(s.unread) || 0), local);
+    if (!s || mine.id === s.id) return;
+    mine = { id: s.id, seq: 0, seen: new Set() };
+    drawn = 0;
+    try {
+      const o = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (o?.id === s.id) mine = { id: s.id, seq: Number(o.seq) || 0, seen: new Set(o.seen) };
+    } catch {}
   }
 
-  /** 入口上显示的未读数（开着秘书聊天时是还没看到的条数，和“↑ / ↓ N 条未读”箭头上的一样） */
+  /** 本地的聊天记录是不是齐的：断线期间的补过来了（synced），并且到了 relay 说的最后一条 */
+  const whole = (s, list) => list.loaded !== false && list.synced !== false && (list.length ? list[list.length - 1].seq : 0) >= (Number(s.lastSeq) || 0);
+
+  const listOf = (s) => (typeof S !== 'undefined' && S.events.get(s.id)) || [];
+
+  /** 算不算未读：和 relay/src/supread.ts 的 unreadable 一致（“正在查…”、灰字回执不算） */
+  function countable(e) {
+    if (e.kind !== 'sup_msg' || e.quick?.state === 'running') return false;
+    if (e.cards?.length || e.taskCards?.length || e.options?.length || e.machineCards?.length || e.doneCards?.length || e.confirmId || e.result) return true;
+    const text = String(e.text ?? '').trim();
+    return !(/^自动执行：/.test(text) || (!e.title && /^✓\s/.test(text) && !text.includes('\n')));
+  }
+
+  const relayRead = (s, seq) => seq <= s.readSeq || !!s.seen?.includes(seq);
+  const isRead = (s, seq) => relayRead(s, seq) || (mine.id === s.id && (seq <= mine.seq || mine.seen.has(seq)));
+
+  /** 这台设备看过、relay 还没记上的单条 */
+  const unsentSeen = (s) => [...mine.seen].filter((x) => x > mine.seq && !relayRead(s, x));
+  const unsent = (s) => mine.id === s.id && s.readSeq != null && (mine.seq > s.readSeq || unsentSeen(s).length > 0);
+
+  /** 入口上显示的未读数：开没开着聊天、在哪台设备上都是同一个算法 */
   function count() {
-    normalize();
+    adopt();
     const s = sup();
     if (!s) return 0;
-    const n = Math.max(0, Number(s.unread) || 0);
-    const tl = n && viewing() ? document.getElementById('timeline') : null;
-    if (!tl) return n;
-    // 跳着看到的（下面几条露出来了、上面的还没看）已读位置还不能挪，但不该再算进数字里；
-    // 没加载进来的（更早的那段）照旧算
-    const missing = Math.max(0, n - unreadEvs().length);
-    return Math.min(n, unseen(tl).length + missing);
+    const total = Math.max(0, Number(s.unread) || 0);
+    if (s.readSeq == null) return total;
+    const list = listOf(s);
+    const last = Number(s.lastSeq) || 0;
+    const caught = whole(s, list);
+    const now = list.shown && seeing();
+    let n = 0;
+    let known = 0; // relay 算进 unread、本地也有的
+    const have = new Set();
+    for (const e of list) {
+      have.add(e.seq);
+      if (!countable(e)) continue;
+      if (e.seq <= last && !relayRead(s, e.seq)) known++;
+      if (!isRead(s, e.seq) && !(now && e.seq > drawn)) n++;
+    }
+    // 本地没有的那几条（更早没加载的，或断线期间还没补过来的）。
+    // 正看着聊天、断线期间的马上补过来：先不报，免得一闪；整段都读过的也不算
+    let missing = Math.max(0, total - known - unsentSeen(s).filter((x) => !have.has(x)).length);
+    if (mine.seq >= last || (caught ? list.length && mine.seq >= list[0].seq : now)) missing = 0;
+    return n + missing;
   }
 
   /** 入口上的红色数字（cls：drawer-unread / side-dot） */
@@ -86,37 +125,99 @@
     for (const b of document.querySelectorAll('.sup-allread')) b.hidden = !n;
   }
 
-  /** 本地先记成读到 seq（relay 回来的 supervisor 会再确认） */
-  function localRead(seq) {
-    const s = sup();
-    if (!s) return;
-    s.readSeq = Math.max(s.readSeq ?? 0, seq);
-    s.unread = 0;
-  }
-
   function lastSeq() {
     const s = sup();
     if (!s) return 0;
-    const list = (typeof S !== 'undefined' && S.events.get(s.id)) || [];
+    const list = listOf(s);
     return Math.max(Number(s.lastSeq) || 0, list.length ? list[list.length - 1].seq : 0);
   }
 
   /** 全部标为已读（不进聊天） */
   function readAll() {
+    adopt();
     const s = sup();
     if (!s || s.readSeq == null) return; // 旧版 relay：没有已读位置
-    if (typeof wsSend === 'function' && !wsSend({ t: 'sup_read' })) return void (typeof toast === 'function' && toast('未连接到服务器', 'err'));
-    sent = Math.max(sent, lastSeq());
-    localRead(lastSeq());
-    for (const el of document.querySelectorAll('#timeline .sup-unread')) el.classList.remove('sup-unread');
-    pill();
-    paint();
-    if (typeof updateBadge === 'function') updateBadge();
+    mine.seq = Math.max(mine.seq, lastSeq());
+    flush();
+    redraw();
+    paintAll();
+  }
+
+  // ---------- 上报：relay 记上了才算送到 ----------
+
+  let sendTimer = null;
+  let sentAt = 0;
+  let sentWs = null;
+  let tries = 0;
+
+  function keep(s) {
+    try {
+      // 分栏、别的标签页也用这一格：先把它们没送到的并进来，不能互相抹掉
+      const o = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (o?.id === s.id && mine.id === s.id && !(o.seq > lastSeq())) {
+        mine.seq = Math.max(mine.seq, Number(o.seq) || 0);
+        for (const x of o.seen ?? []) mine.seen.add(x);
+      }
+      if (unsent(s)) localStorage.setItem(KEY, JSON.stringify({ id: s.id, seq: mine.seq, seen: unsentSeen(s) }));
+      else localStorage.removeItem(KEY);
+    } catch {}
+  }
+
+  /** 把 relay 还没记上的发过去；没回音就隔一会儿再发（重复发没关系，relay 只往前挪） */
+  function flush() {
+    clearTimeout(sendTimer);
+    sendTimer = null;
+    const s = sup();
+    if (!s) return;
+    keep(s);
+    if (!unsent(s)) return void (tries = 0);
+    if (typeof wsSend === 'function' && wsSend({ t: 'sup_read', seq: Math.max(mine.seq, s.readSeq), seen: unsentSeen(s) })) {
+      sentAt = Date.now();
+      sentWs = S.ws;
+      sendTimer = setTimeout(flush, Math.min(60_000, 3000 * 2 ** tries++));
+    } // 没连上：重连后 onInfo 会再发
+  }
+
+  /** 看到了新的：攒一小会儿一起发 */
+  function queue() {
+    const s = sup();
+    if (s) keep(s);
+    tries = 0;
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(flush, 80);
+  }
+
+  /** relay 推来了 supervisor / 完整状态（app.js 在算数字之前调） */
+  function onInfo(full = false) {
+    adopt();
+    const s = sup();
+    if (!s || s.readSeq == null) return;
+    const list = S.events.get(s.id);
+    // 重新连上了：断线期间的还没补过来。不管开着哪一页都补，以前只有开着聊天才补，
+    // 之后来一条新的，中间几条就再也不来、还被当成看过
+    if (full && list && list.loaded !== false) {
+      if (list.synced !== false) list.solid = list.length ? list[list.length - 1].seq : 0;
+      list.synced = false;
+      if (!inSup() || !document.getElementById('sup-chat')) subscribe(s.id);
+    }
+    // relay 的记录比我看过的还短（异常退出丢了最后几条）：编号会重新用，不能把以后的新消息当成看过
+    if (mine.seq > s.lastSeq || [...mine.seen].some((x) => x > s.lastSeq)) {
+      mine.seq = Math.min(mine.seq, s.lastSeq);
+      for (const x of mine.seen) if (x > s.lastSeq) mine.seen.delete(x);
+      try {
+        localStorage.removeItem(KEY);
+      } catch {}
+    }
+    while (list?.length && list[list.length - 1].seq > s.lastSeq) list.pop();
+    if (!unsent(s)) flush(); // 都记上了：停掉补发
+    else if (sentWs !== S.ws || Date.now() - sentAt > 1500) flush(); // 换了连接 / 发过一阵了还没记上：补发
+    redraw();
   }
 
   // ---------- 看到了才算读 ----------
 
-  const tlEl = () => (inSup() ? document.getElementById('timeline') : null);
+  // 只认 Awen 聊天自己的：地址先变、页面后换，中间这一下 #timeline 还是会话页的，消息都找不到会被当成“不用看”
+  const tlEl = () => (inSup() ? document.querySelector('#sup-chat #timeline') : null);
   /** 聊天里某条消息的元素（时间线的直接子元素；按钮上也有 data-seq，不能用） */
   const elOf = (tl, seq) => tl.querySelector(`:scope > [data-seq="${seq}"]`);
 
@@ -128,79 +229,83 @@
     return vis > 0 && vis >= Math.min(r.height * 0.6, box.height * 0.5);
   }
 
-  /** 已读位置之后的秘书消息（本地已加载的，按 seq 升序） */
+  /** 还没读的秘书消息（本地已加载的，按 seq 升序） */
   function unreadEvs() {
     const s = sup();
-    if (!s || s.readSeq == null) return [];
-    const list = (typeof S !== 'undefined' && S.events.get(s.id)) || [];
-    return list.filter((e) => e.kind === 'sup_msg' && e.seq > s.readSeq);
+    return !s || s.readSeq == null ? [] : listOf(s).filter((e) => countable(e) && !isRead(s, e.seq));
   }
 
-  /** 给没读的消息挂上红点（新画出来的也要挂） */
+  /** 红点跟着账走：没读的挂上（新画出来的也要挂），在别的设备上读掉的去掉 */
   function markDom(tl) {
+    const s = sup();
     for (const e of unreadEvs()) {
       const el = elOf(tl, e.seq);
-      if (!el?.classList.contains('sup-msg') || el.classList.contains('sup-unread') || el.dataset.read) continue;
-      if (seenSeqs.has(e.seq)) el.dataset.read = '1';
-      else el.classList.add('sup-unread');
+      if (el?.classList.contains('sup-msg') && !el.dataset.read) el.classList.add('sup-unread');
     }
+    if (s) for (const el of tl.querySelectorAll(':scope > .sup-unread')) if (isRead(s, Number(el.dataset.seq))) fade(el);
   }
 
   /** 读过的：红点淡出（留一会儿，看得出刚才哪几条是新的） */
   function fade(el) {
     if (el.dataset.read) return;
     el.dataset.read = '1';
-    seenSeqs.add(Number(el.dataset.seq));
+    if (!el.classList.contains('sup-unread')) return;
     el.classList.add('sup-justread');
     setTimeout(() => el.classList.remove('sup-unread', 'sup-justread'), 1600);
   }
 
-  let sendTimer = null;
-  let want = 0; // 攒着要上报的已读位置
-  /** 开着秘书聊天（在前台）：看到了的算读，已读位置挪到“前面都看过了”的最后一条 */
+  /** 账变了：聊天里的红点和箭头跟着变 */
+  function redraw() {
+    const tl = tlEl();
+    if (!tl) return;
+    markDom(tl);
+    syncUnreadBelow();
+  }
+
+  let look = 0; // 第几次“连着看”：中间走开过就换一个号
+
+  /** 开着秘书聊天（在前台）：看到了的算读 */
   function readNow() {
-    normalize();
+    adopt();
     const s = sup();
     const tl = tlEl();
-    if (!s || s.readSeq == null || !tl || !seeing()) return;
-    const evs = unreadEvs();
-    const list = S.events.get(s.id);
-    if (!list?.shown) return; // 聊天记录还没到：先不算
+    if (!s || s.readSeq == null || !tl) return;
+    if (!seeing()) return void look++;
+    const list = listOf(s);
+    if (!list.shown) return; // 聊天记录还没到：先不算
     // 本地收到的最后一条：relay 说的 lastSeq 更大 = 断线期间的消息还没补过来，不能先算读过
     const localLast = list.length ? list[list.length - 1].seq : 0;
-    const caught = localLast >= (Number(s.lastSeq) || 0);
-    if (!evs.length) {
-      // 本地没有没读的（秘书说的话都显示成了别的，或者没读的在更早、没加载的那段）：读到本地最后一条
-      if (caught && (s.unread > 0 || s.readSeq < localLast)) report(localLast, 0);
-      return;
-    }
-    if (divSeq == null) {
-      divSeq = s.readSeq;
+    const caught = whole(s, list);
+    const evs = unreadEvs().filter((e) => e.seq <= drawn);
+    if (evs.length && divSeq == null) {
+      divSeq = evs[0].seq - 1;
       divN = evs.length;
     }
     markDom(tl);
     const box = tl.getBoundingClientRect();
-    let upto = null;
+    let changed = false;
     for (const e of evs) {
       const el = elOf(tl, e.seq);
       // 没画出来 / 藏起来的（已交给事项处理的问题、没有内容的提醒）：不用看
-      const seen = seenSeqs.has(e.seq) || !el || !el.getClientRects().length || el.hidden || !el.classList.contains('sup-msg') || el.dataset.read || onScreen(el, box);
-      if (!seen) break;
-      if (el?.classList.contains('sup-msg')) fade(el);
-      upto = e.seq;
+      let seen = !el || !el.getClientRects().length || !el.classList.contains('sup-msg') || onScreen(el, box);
+      if (!seen) {
+        // 看着的时候从下面滚到上面去了（快速划过、点“↓”直接到底）：算看过。
+        // 人不在时自动滚上去的不算（look 会变），保留入口未读数
+        const r = el.getBoundingClientRect();
+        if (r.top >= box.top) el.__below = look;
+        else if (r.bottom <= box.top + 8 && el.__below === look) seen = true;
+      }
+      if (!seen) continue;
+      mine.seen.add(e.seq);
+      if (el) fade(el);
+      changed = true;
     }
-    // 跳着看到的（前面还有没看的）：红点也先淡掉，已读位置等前面的看完再一起挪
-    for (const e of evs) {
-      const el = elOf(tl, e.seq);
-      if (el?.classList.contains('sup-unread') && !el.dataset.read && onScreen(el, box)) fade(el);
+    // 本地的都看过了：更早没加载进来的那段也一起算读过（断线没补齐的不算）
+    if (caught && localLast > mine.seq && localLast > s.readSeq && (changed || s.unread > 0) && !unreadEvs().length) {
+      mine.seq = localLast;
+      changed = true;
     }
-    if (upto == null) {
-      placeDivider();
-      return paintAll();
-    }
-    const rest = evs.filter((e) => e.seq > upto).length;
-    // 全看完了：读到本地最后一条（后面你自己说的话、系统消息一起算上；断线没补齐的不算）
-    report(rest || !caught ? upto : localLast, rest + (caught ? 0 : Math.max(0, (Number(s.unread) || 0) - evs.length)));
+    if (changed) queue();
     placeDivider();
     paintAll();
   }
@@ -211,25 +316,7 @@
     if (typeof updateBadge === 'function') updateBadge();
   }
 
-  /** 上报读到 seq（攒 300ms 一起发），本地先记上 */
-  function report(seq, rest) {
-    const s = sup();
-    if (!s) return;
-    s.readSeq = Math.max(s.readSeq ?? 0, seq);
-    s.unread = rest;
-    if (seq <= sent) return paint();
-    want = Math.max(want, seq);
-    clearTimeout(sendTimer);
-    sendTimer = setTimeout(() => {
-      // 没连上发不出去：sent 不动，下次看的时候（重连后 relay 的已读位置还是旧的）再发
-      if (typeof wsSend === 'function' && wsSend({ t: 'sup_read', seq: want })) sent = Math.max(sent, want);
-      want = 0;
-    }, 300);
-    paint();
-    if (typeof updateBadge === 'function') updateBadge();
-  }
-
-  // ---------- 分隔线 + “↓ N 条未读” ----------
+  // ---------- 分隔线和回底按钮红点 ----------
 
   /** renderSupEvent 画一条秘书消息前调：该插分隔线就返回它 */
   function before(ev) {
@@ -240,53 +327,28 @@
   /** 已经画好的聊天里补上分隔线（打开后才知道有没读的、或从后台回来时） */
   function placeDivider() {
     const tl = document.getElementById('timeline');
-    if (!tl || divSeq == null) return pill();
+    if (!tl || divSeq == null) return syncUnreadBelow();
     if (!document.getElementById('sup-newline')) {
       const first = [...tl.querySelectorAll(':scope > .sup-msg[data-seq]')].find((el) => Number(el.dataset.seq) > divSeq);
       if (first) first.insertAdjacentHTML('beforebegin', before({ kind: 'sup_msg', seq: Number(first.dataset.seq) }));
     }
-    pill();
+    syncUnreadBelow();
   }
 
   /** 还没看到的未读消息（有红点、没露出来过） */
-  const unseen = (tl) => [...tl.querySelectorAll(':scope > .sup-msg.sup-unread')].filter((el) => !el.dataset.read && !seenSeqs.has(Number(el.dataset.seq)));
+  const unseen = (tl) => [...tl.querySelectorAll(':scope > .sup-msg.sup-unread')].filter((el) => !el.dataset.read);
 
-  /** 浮条“↑ / ↓ N 条未读”：还有没看到的未读就显示，点了跳到最前面那条 */
-  function pill() {
+  function syncUnreadBelow() {
     const tl = tlEl();
-    const wrap = tl?.parentElement;
-    if (!tl || !wrap) return;
-    let p = wrap.querySelector('.sup-newpill');
-    const left = unseen(tl);
-    if (!left.length) {
-      if (p) p.hidden = true;
-      return;
-    }
-    if (!p) {
-      wrap.insertAdjacentHTML('beforeend', '<button class="sup-newpill" data-sup-newpill></button>');
-      p = wrap.querySelector('.sup-newpill');
-    }
-    const up = left[0].getBoundingClientRect().bottom < tl.getBoundingClientRect().top;
-    p.classList.toggle('down', !up);
-    p.innerHTML = `<span class="sup-newpill-arrow" aria-hidden="true">${up ? '↑' : '↓'}</span>${left.length} 条未读`;
-    p.setAttribute('aria-label', `跳到未读消息（${left.length} 条）`);
-    p.hidden = false;
+    if (!tl) return;
+    const bottom = tl.getBoundingClientRect().bottom;
+    syncBottomButton(tl, unseen(tl).some(el => el.getBoundingClientRect().bottom > bottom));
   }
 
   /** 把 el 滚到聊天顶上（留一点空） */
-  function scrollTo(tl, el, smooth) {
+  function scrollTo(tl, el) {
     const top = el.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop - 12;
-    tl.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
-  }
-
-  function jumpToDivider() {
-    const tl = tlEl();
-    if (!tl) return;
-    const el = unseen(tl)[0];
-    if (!el) return pill();
-    const line = document.getElementById('sup-newline');
-    // 第一条没看的紧挨着分隔线：连分隔线一起露出来
-    scrollTo(tl, line && line.nextElementSibling === el ? line : el, true);
+    tl.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
   }
 
   let jumped = false; // 这次打开已经滚到第一条没读的了
@@ -298,11 +360,15 @@
     jumped = false;
   }
 
-  /** supAppend 画完一批之后 */
   /** reopen：刚打开、聊天记录第一次到了整段重画（不是看着看着重画），要重新滚到第一条没读的 */
-  function afterAppend(reopen = false) {
+  /** supAppend 画完一批之后。stay：从来源点进来的，停在那条上，不滚 */
+  function afterAppend(reopen = false, stay = false) {
+    adopt();
     const tl = tlEl();
-    if (!tl) return;
+    const s = sup();
+    if (!tl || !s) return;
+    const all = listOf(s);
+    drawn = all.length ? all[all.length - 1].seq : 0;
     if (!tl.dataset.supread) {
       tl.dataset.supread = '1';
       let raf = 0;
@@ -311,37 +377,38 @@
         raf = requestAnimationFrame(() => {
           raf = 0;
           readNow();
-          pill();
+          syncUnreadBelow();
         });
       }, { passive: true });
     }
     markDom(tl);
     // 打开时有没读的：先滚到第一条没读的（连“以下为新消息”），往下看着读，而不是直接到底全算读过
-    if ((!jumped || reopen) && viewing()) {
+    if (!stay && (!jumped || reopen) && viewing()) {
       const evs = unreadEvs();
       if (evs.length) {
         jumped = true;
         if (divSeq == null) {
-          divSeq = sup().readSeq;
+          divSeq = evs[0].seq - 1;
           divN = evs.length;
         }
         placeDivider();
         const first = elOf(tl, evs[0].seq);
         const line = document.getElementById('sup-newline');
         if (first) {
-          scrollTo(tl, line && line.nextElementSibling === first ? line : first, false);
+          scrollTo(tl, line && line.nextElementSibling === first ? line : first);
           tl.dispatchEvent(new Event('scroll')); // app.js 的“贴着底部”马上跟着变，图片加载撑高时不被拉回底部
         }
       } else if (sup()?.readSeq != null) jumped = true;
     }
     readNow();
-    pill();
+    syncUnreadBelow();
   }
 
   /** 页面状态变了（换页、切前后台、supervisor 更新）：开着聊天就读到最新；离开了就收起分隔线；刷新入口角标 */
   function sync() {
     if (!inSup()) leave();
     readNow();
+    redraw();
     paint();
     if (typeof updateBadge === 'function') updateBadge();
   }
@@ -399,7 +466,7 @@
       document.body.insertAdjacentHTML('beforeend', '<div class="sup-entmenu" id="sup-entmenu" role="menu" hidden></div>');
       m = document.getElementById('sup-entmenu');
     }
-    const n = Math.max(0, Number(sup()?.unread) || 0);
+    const n = count();
     m.innerHTML = `<button role="menuitem" data-sup-menu="all"${n ? '' : ' disabled'}>✓ 全部标为已读${n ? `（${fmt(n)} 条）` : '（没有未读）'}</button><button role="menuitem" data-sup-menu="open">打开 Awen 聊天</button>`;
     m.hidden = false;
     const r = ent.getBoundingClientRect();
@@ -467,12 +534,6 @@
         return;
       }
       if (menu && !menu.hidden && !t.closest('#sup-entmenu')) closeMenu();
-      if (t.closest('[data-sup-newpill]')) {
-        e.preventDefault();
-        e.stopPropagation();
-        jumpToDivider();
-        return;
-      }
       const nc = t.closest('#sup-notify');
       if (nc) {
         e.preventDefault();
@@ -485,26 +546,62 @@
   );
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu());
   window.addEventListener('errand-logout', () => {
-    sent = 0;
-    seenSeqs.clear();
+    clearTimeout(sendTimer);
+    mine = { id: null, seq: 0, seen: new Set() };
+    drawn = 0;
+    try {
+      localStorage.removeItem(KEY);
+    } catch {}
     leave();
   });
+  // 切到后台：没发的马上发。切回来时如果原来停在最底下，后台期间来的照“刚打开”处理：滚到第一条没读的，
+  // 往下看完就清掉（以前直接停在最底下，上面几条一直算没读，数字清不掉）
+  let atBottom = false;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') setTimeout(sync, 0);
+    const tl = tlEl();
+    if (document.visibilityState !== 'visible') {
+      look++;
+      atBottom = !!tl && isNearBottom(tl) && !unseen(tl).length;
+      if (sendTimer) flush();
+      return;
+    }
+    if (tl && atBottom) {
+      leave();
+      document.getElementById('sup-newline')?.remove();
+      if (unreadEvs().length) afterAppend();
+    }
+    atBottom = false;
+    setTimeout(sync, 0);
   });
+  window.addEventListener('pagehide', () => sendTimer && flush());
   // 切回窗口：这时才把屏幕上的算读
   window.addEventListener('focus', () => setTimeout(sync, 0));
-  window.addEventListener('blur', () => (touched = 0)); // 切到别的窗口了：刚才点过也不算在看
+  // 切到别的窗口了：刚才点过也不算在看。只是点进右侧分栏 / 从分栏点回来的不算切走
+  window.addEventListener('blur', () => {
+    if (embed ? host.document.hasFocus() : document.activeElement?.tagName === 'IFRAME' && document.hasFocus()) return;
+    touch(0);
+    look++;
+  });
+  /** 分栏的另一半也开着聊天的话，人回来了它也要跟着算 */
+  const other = () => {
+    try {
+      return embed ? host.awenSupRead : document.querySelector('#tpanel iframe')?.contentWindow?.awenSupRead;
+    } catch {
+      return null;
+    }
+  };
   for (const t of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) {
     document.addEventListener(t, () => {
+      const idle = Date.now() - (host.__awenTouched || 0) > 25_000;
       const was = seeing();
-      touched = Date.now();
+      touch(Date.now());
       if (!was && inSup()) setTimeout(sync, 0);
+      if (idle) other()?.sync();
     }, { capture: true, passive: true });
   }
 
   /** 这次打开时滚到了第一条没读的（renderSup 据此不再恢复上次的滚动位置） */
   const took = () => jumped && !!document.getElementById('sup-newline');
 
-  window.awenSupRead = { took, count, badge, allReadBtn, paint, sync, readNow, readAll, before, afterAppend, onLive, leave, placeDivider, pill };
+  window.awenSupRead = { countable, onInfo, took, count, badge, allReadBtn, paint, sync, readNow, readAll, before, afterAppend, onLive, leave, placeDivider };
 })();

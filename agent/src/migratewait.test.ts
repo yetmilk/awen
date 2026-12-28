@@ -60,7 +60,7 @@ test('工人一直忙：等够了就打断，返回打断了谁；进度里有�
   assert.match(waiting!.msg, /标题-w1.*项目一.*w1/);
   assert.ok(x.reports.some((r) => /打断了 1 个/.test(r.msg) && r.extra?.workers?.[0].state === 'interrupted'));
   assert.ok(x.logs.every((l) => /^\[datadir\] \d{4}-\d\d-\d\dT/.test(l)), x.logs.join('\n'));
-  assert.ok(x.logs.some((l) => /打断了 1 个在干活的工人.*标题-w1/.test(l)));
+  assert.ok(x.logs.some((l) => /打断了 1 个在跑的事项.*标题-w1/.test(l)));
 });
 
 test('等够了：在干活的和只剩后台任务的分开算、分开写（以前写“打断 0 个……”后面却列了工人）', async () => {
@@ -70,10 +70,10 @@ test('等够了：在干活的和只剩后台任务的分开算、分开写（�
   const cut = await waitOrInterrupt(x.d);
   assert.deepEqual(cut.map((w) => [w.sessionId, w.state, w.bg]), [['w1', 'interrupted', undefined], ['b1', 'bg_stopped', ['每 5 分钟轮询工单']]]);
   const line = x.logs.find((l) => /等够了/.test(l))!;
-  assert.match(line, /打断了 1 个在干活的工人（迁移完自动接着做）：「标题-w1」/);
-  assert.match(line, /停掉了 1 个工人的后台任务（迁移完提醒它们重新启动）：「标题-b1」（项目一，b1）的「每 5 分钟轮询工单」/);
+  assert.match(line, /打断了 1 个在跑的事项（迁移完自动接着做）：「标题-w1」/);
+  assert.match(line, /停掉了 1 个事项的后台任务（迁移完提醒它们重新启动）：「标题-b1」（项目一，b1）的「每 5 分钟轮询工单」/);
   assert.doesNotMatch(line, /0 个/);
-  assert.ok(x.reports.some((r) => /停掉了 1 个工人的后台任务/.test(r.msg) && r.extra?.workers?.length === 2));
+  assert.ok(x.reports.some((r) => /停掉了 1 个事项的后台任务/.test(r.msg) && r.extra?.workers?.length === 2));
 });
 
 test('只剩后台任务的工人（没有在干活的）：日志不写“打断 0 个”', async () => {
@@ -84,7 +84,7 @@ test('只剩后台任务的工人（没有在干活的）：日志不写“打�
   assert.deepEqual(cut.map((w) => w.state), ['bg_stopped']);
   const line = x.logs.find((l) => /等够了/.test(l))!;
   assert.doesNotMatch(line, /打断/);
-  assert.match(line, /停掉了 1 个工人的后台任务/);
+  assert.match(line, /停掉了 1 个事项的后台任务/);
 });
 
 test('工人在等待时间内自己停了：不打断', async () => {
@@ -106,7 +106,7 @@ test('停靠中（只剩后台任务 / 空闲）的会话进程：工人停下�
 test('打断后进程迟迟不退出：抛错，不迁移，错误里带上打断了谁', async () => {
   const x = fakeDeps({ busy: ['w1'], waitMs: 50, exitAfterMs: null });
   await assert.rejects(waitOrInterrupt(x.d), (err: Error & { interrupted?: unknown[] }) => {
-    assert.match(err.message, /还有 1 个工人没退出：「标题-w1」（项目一，w1）/);
+    assert.match(err.message, /还有 1 个事项没退出：「标题-w1」（项目一，w1）/);
     assert.equal(err.interrupted?.length, 1);
     return true;
   });

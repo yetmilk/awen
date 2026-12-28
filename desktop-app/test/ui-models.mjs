@@ -21,7 +21,7 @@ window.errandLocal={get:async()=>window.__S,on:()=>{},pairStop:async()=>{},check
   agent:async(r)=>{if(r.t==='connect'&&r.action!=='refresh_models')__calls.push(r.action+(r.code?':'+r.code:''));return {}}};
 window.__S={mode:'agent',username:'maintainer',server:'https://x',summary:{dot:'on',text:'在线 · 空闲'},status:{machineName:'MacBook Pro',machineId:'m1',projects:[],claude:{active:'default',profiles:[{id:'default',label:'默认',auth:'signed_out'}]},
   models:{providers:[{id:'claude',label:'Claude',ready:false}],connect:{codex:{installed:false},chatgpt:false,gemini:{installed:false,loggedIn:false}},
-  shared:[{id:'o1',owner:'刘玉辰',model:'claude-opus-5-5',machine:'MacBook Air',expires:Date.now()+9*864e5},{id:'o2',owner:'刘玉辰',model:'claude-sonnet-5-5',machine:'MacBook Air',expires:Date.now()+9*864e5}]}},autostart:false,appVersion:'1',agentVersion:'1'};`;
+  shared:[{id:'o1',owner:'林小雨',model:'claude-opus-5-5',machine:'MacBook Air',expires:Date.now()+9*864e5},{id:'o2',owner:'林小雨',model:'claude-sonnet-5-5',machine:'MacBook Air',expires:Date.now()+9*864e5}]}},autostart:false,appVersion:'1',agentVersion:'1'};`;
 await cmd('Page.addScriptToEvaluateOnNewDocument', { source: stub });
 await cmd('Page.navigate', { url: 'file://' + FILE + '#pairing' });
 await sleep(1200);
@@ -35,7 +35,7 @@ check(await T('#title') === '接入模型' && /第 2 步，共 3 步/.test(await
 const order = await ev(`[...document.querySelectorAll('#p-models > .card')].map(c=>c.id||'own').join()`);
 check(order === 'mShared,own', '别人共享给你的排在最上面', order);
 const sh = await T('#mShared');
-check(/刘玉辰 · MacBook Air/.test(sh) && /claude-opus-5-5、claude-sonnet-5-5/.test(sh) && /已经能干活了/.test(sh), '共享块：谁、哪台、型号、“已经能干活了”', sh);
+check(/林小雨 · MacBook Air/.test(sh) && /claude-opus-5-5、claude-sonnet-5-5/.test(sh) && /已经能干活了/.test(sh), '共享块：谁、哪台、型号、“已经能干活了”', sh);
 const own = await T('#p-models .card:not(#mShared)');
 check(/Claude/.test(own) && /ChatGPT · Codex/.test(own) && /Gemini/.test(own) && /三家任接一家/.test(own), '三家平级并排', own);
 check(!(await ev(`document.querySelector('#mNext').disabled`)) && !(await shown('#mSkipRow')), '有能用的共享：“下一步”亮，不出“先不接”');
@@ -68,13 +68,13 @@ check((await ev(`__calls.join()`)).endsWith('gemini_login_code:4/0Abcdefghijklmn
 await ev(`__S.status.models.connect.chatgpt=true;__S.status.models.connect.login={phase:'done'};render()`); await sleep(200);
 check(!(await ev(`document.querySelector('#mNext').disabled`)) && /已接好/.test(await T('#mg-openai')), '接好 ChatGPT：标“已接好”，“下一步”亮');
 // 停在这页时共享到了：提示一句
-await ev(`__S.status.models.shared=[{id:'o3',owner:'赵健',model:'gpt-6.2-codex',machine:'Mac mini',expires:null}];render()`); await sleep(200);
-check(/赵健 刚把 gpt-6.2-codex 共享给你了/.test(await T('#toast')), '停在这页时共享到了：提示一句', await T('#toast'));
+await ev(`__S.status.models.shared=[{id:'o3',owner:'小郑',model:'gpt-6.2-codex',machine:'Mac mini',expires:null}];render()`); await sleep(200);
+check(/小郑 刚把 gpt-6.2-codex 共享给你了/.test(await T('#toast')), '停在这页时共享到了：提示一句', await T('#toast'));
 
 // ---- 本机页 ----
 await ev(`wizard=false;__S.status.claude.profiles[0]={id:'default',label:'默认',auth:'signed_in',identity:'zaicheng@x'};__env.claude={ok:true,text:'2.3.1 (Claude Code)'};go('home')`); await sleep(500);
 const hm = await T('#hModels');
-check(/Claude ✓ · ChatGPT ✓ · Gemini 未接 · 共享：赵健 1 个/.test(hm), '本机主页“模型”一行：三家 + 共享', hm);
+check(/Claude ✓ · ChatGPT ✓ · Gemini 未接 · 共享：小郑 1 个/.test(hm), '本机主页“模型”一行：三家 + 共享', hm);
 check(!/Claude 账号/.test(await T('#p-home')), '本机主页不再有“Claude 账号”一行');
 await shot('home');
 await ev(`document.querySelector('[data-go=models]').click()`); await sleep(400);

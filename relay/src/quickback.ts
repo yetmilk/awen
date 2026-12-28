@@ -1,11 +1,14 @@
 // 快速查询的结果交给 Awen（用户 12-20：只读查询是给 AI 用的，不是给用户看的）：
 // 查询结束（查到 / 出错 / 自动转成事项 / 转事项失败）→ 结果完整记在查询会话的 quick 上、Awen 会话里存一条看不见的 quick_back，
 // 叫醒 Awen 跑一轮聊天轮，输入里带上完整结果，她消化后自己用 post_message 跟用户说（聊天里只剩“查过了”状态行）。
-// 兜底：她那一轮没说话也没动作、连着出错 QBACK.tries 轮、或者 QBACK.staleMs 内一直没轮到她（电脑不在线等）→ 照原来的模板发给用户（带按钮），不石沉大海。
+// 她写了话但没 post_message：算看过了，那段话只记在后台、不进聊天（roundtext.ts，12-23）。
+// 兜底：她那一轮什么都没写也没动作、连着出错 QBACK.tries 轮、或者 QBACK.staleMs 内一直没轮到她（电脑不在线等）→ 照原来的模板发给用户（带按钮），不石沉大海。
 // 同一轮可以带好几条结果（按交出时间排），只有结束了才标 told：不丢、不重复。server.ts 只做接线。
 
 import type { QuickInfo, SessionEventBody, SessionMeta } from '../../shared/protocol';
 import { QUICK, autoTaskMessage, endMessage } from './quickquery';
+import { sourceLine } from './inboxlink';
+import { silentStarter, starterFact } from './starter';
 import { nextStepsBlock } from './nextsteps';
 import { backView, taskFallbackBody, taskStateLine } from './quicktask';
 
@@ -71,15 +74,20 @@ export function backSection(list: SessionMeta[], D: (x: unknown) => string, at: 
     return [
       `### 查询 ${s.id}（${at(info.at)} 开始，${at(info.endedAt ?? info.back!.at)} 结束）`,
       `问：${D(info.q)}`,
+      ...(info.starter ? [`谁起的：${D(starterFact(info.starter))}`] : []),
+      ...sourceLine(info.inbox),
       `状态：${D(stateLine(info))}`,
       ...(info.back?.note ? [`系统补充：${D(info.back.note)}`] : []),
       ...(answer ? [`结果：\n${D(answer)}`] : ['结果：（没有）']),
       ...(info.nextSteps?.length ? [`查询里写的建议下一步：\n${D(nextStepsBlock(info.nextSteps))}`] : []),
     ].join('\n');
   });
+  const allSilent = list.every((s) => silentStarter(s.quick?.starter));
   return (
     `## 快速查询的结果（${list.length} 条，是你之前用 quick_query 开的；只交给你，用户在聊天里只看到“查过了”）\n` +
-    `系统核对：这一轮你既没有 post_message、也没有开事项 / 转话 / 再查等动作时，系统把这几条照原样发给用户。\n\n` +
+    (allSilent
+      ? `系统核对：要跟用户说话用 post_message；没有用户新消息的轮次里没调用它，你最后写的话只记在后台，不进聊天。这是后台 / 自主发起的只读查询，不需要告诉用户时不用调用 post_message，不调用也不会往聊天发消息。\n\n`
+      : `系统核对：要跟用户说话用 post_message；没有用户新消息的轮次里没调用它，你最后写的话只记在后台，不进聊天。这一轮什么都没写、也没有开事项 / 转话 / 再查等动作时，系统把这几条照原样发给用户。\n\n`) +
     rows.join('\n\n')
   );
 }
@@ -98,8 +106,8 @@ export function fallbackBody(id: string, info: QuickInfo, task?: { id: string; t
   return endMessage(id, short);
 }
 
-/** 她这一轮结束后，交给她的那几条怎么办：told 回过了 / retry 再交一轮 / fallback 照模板发 */
-export function backVerdict(r: { ok: boolean; replied: boolean; acted: boolean }, tries: number): 'told' | 'retry' | 'fallback' {
-  if (r.ok) return r.replied || r.acted ? 'told' : 'fallback';
+/** 她这一轮结束后，交给她的那几条怎么办：told 回过了 / retry 再交一轮 / fallback 照模板发；silent（后台/自主查询）正常结束允许静默消化 */
+export function backVerdict(r: { ok: boolean; replied: boolean; acted: boolean; silent?: boolean }, tries: number): 'told' | 'retry' | 'fallback' {
+  if (r.ok) return r.replied || r.acted || r.silent ? 'told' : 'fallback';
   return tries + 1 >= QBACK.tries ? 'fallback' : 'retry';
 }

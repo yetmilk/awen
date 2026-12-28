@@ -97,10 +97,11 @@ try {
     check(String(href).startsWith(`#/t/${T}`), `${name}：链接到事项`, href);
     await ev(`${link}.click(); 1`);
     await sleep(1500);
-    // 电脑上会话在右侧分栏里打开（public/panel.js），等里面那份加载好
+    // 等事项页（电脑上并排时在分栏 iframe 里）加载好
     for (let i = 0; i < 40 && !(await ev(`!!__doc().querySelector('#pending-box [data-dcard]')`)); i++) await sleep(200);
     await sleep(500);
-    if (!mobile) check(await ev(`location.hash === '#/needs~/t/${T}' && !!document.querySelector('#view .needs-page')`), `${name}：事项在右侧分栏打开，主区还是待你处理`, await ev('location.hash'));
+    // 2026-12-22 方案 A：电脑上点事项也在主区整页打开（并排对照才开分栏）
+    if (!mobile) check(await ev(`location.hash === '#/t/${T}' && !document.body.classList.contains('has-panel')`), `${name}：事项在主区整页打开，不自动开右侧分栏`, await ev('location.hash'));
     const res = await ev(`(() => { const c = __doc().querySelector('#pending-box [data-dcard]'); if (!c) return '{}'; const b = c.getBoundingClientRect(); return JSON.stringify({ hash: __win().location.hash, inView: b.top < __win().innerHeight && b.bottom > 0, text: c.innerText }); })()`);
     const o = JSON.parse(res);
     // 在等你的问题固定在会话最底部

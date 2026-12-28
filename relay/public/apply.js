@@ -1,9 +1,59 @@
 'use strict';
 
 // ============ 申请使用（注册方式 A：邀请制 + 申请） ============
+// - 登录页：“我有邀请链接”（粘贴 → 注册）；电脑端里还有“用 6 位数接这台电脑”
 // - 登录页：底下一行“没有账号？申请使用”（管理员没关时）→ #/apply 填称呼、联系方式、用途 → 提交成功页
 // - 设置 → 成员（管理员）：#apply-admin 占位里列出待处理的申请，同意（发注册链接 / 直接开通）或拒绝；开关“登录页显示申请使用”
 // 接口见 relay/src/applications.ts。本文件在 app.js 之前加载，用 app.js 的全局（api、toast、copyText、esc、fmtClock、timeAgo、view）。
+
+/** 从邀请链接（https://…/#/invite/<码>）或只有那串码里取出邀请码；认不出返回 ''（同电脑端 local-account-main.js） */
+function applyParseInvite(text) {
+  const s = String(text || '').trim();
+  return s.match(/#\/invite\/([A-Za-z0-9_-]{20,})/)?.[1] ?? (/^[A-Za-z0-9_-]{30,64}$/.test(s) ? s : '');
+}
+
+/** 登录页：“我有邀请链接”，点开粘贴 → 转到注册页（app.js 的 renderInvite） */
+function applyMountInvite(foot) {
+  const box = document.createElement('div');
+  box.className = 'inv-entry';
+  box.innerHTML = `<button type="button" class="link-btn inv-open" aria-expanded="false">我有邀请链接</button>
+    <form class="inv-form" hidden novalidate>
+      <input class="inv-in" placeholder="把整条邀请链接粘贴到这里" aria-label="邀请链接" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="submit">去注册</button>
+      <p class="err-text" role="alert"></p></form>`;
+  foot.before(box);
+  const [open, form, input, err] = ['.inv-open', '.inv-form', '.inv-in', '.err-text'].map((q) => box.querySelector(q));
+  open.onclick = () => {
+    form.hidden = !form.hidden;
+    open.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) input.focus();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const token = applyParseInvite(input.value);
+    if (!token) return void (err.textContent = '认不出这是邀请链接：把管理员发的整条链接粘进来');
+    location.hash = `#/invite/${token}`;
+  };
+}
+
+/** 登录页（只在 Awen 电脑端里、这台电脑还没接上时）：不想在电脑上输密码，就用 6 位数在手机上接 */
+async function applyMountCode(foot) {
+  const d = window.errandDesktop;
+  if (!d?.settingsInfo || !d.openSettings) return;
+  const connected = async () => { const { mode } = await d.settingsInfo(''); return !!mode && mode !== 'view'; };
+  if (await connected().catch(() => true) || !foot.isConnected) return;
+  const p = document.createElement('p');
+  p.className = 'apply-foot code-entry';
+  p.innerHTML = '手机上已经登录了？<button type="button" class="link-btn">用 6 位数接这台电脑</button>';
+  // 旧版电脑端不认 pair：打开它的本机页
+  p.querySelector('button').onclick = async () => {
+    try {
+      if (await connected()) { p.remove(); return toast('这台电脑已经接上了，登录就能用'); } // 刚用 6 位数接完、收起本机页回到这儿
+      await d.openSettings('pair').catch(() => d.openSettings('home'));
+    } catch (x) { toast(x.message, 'err'); }
+  };
+  foot.after(p);
+}
 
 const APPLY = { open: null, admin: null, result: null, busy: false, direct: '' };
 
@@ -11,6 +61,8 @@ const APPLY = { open: null, admin: null, result: null, busy: false, direct: '' }
 function applyMountLogin() {
   const box = document.getElementById('apply-entry');
   if (!box) return;
+  applyMountInvite(box);
+  void applyMountCode(box);
   const paint = () => {
     const b = document.getElementById('apply-entry');
     if (b) b.innerHTML = APPLY.open ? '没有账号？<a class="link" href="#/apply">申请使用</a>' : '';

@@ -16,7 +16,7 @@ test('没显示的件：提示里写清是哪几件，太多时只列前几件',
   const s = skippedNames(names, 12);
   assert.ok(s.includes('out/录屏/1.mp4') && s.includes('out/录屏/12.mp4') && !s.includes('out/录屏/13.mp4') && s.includes('等 15 件'));
   const n = overLimitNotice(['out/a.mp4', 'out/b`x.mp4'], 100, '录屏工人');
-  assert.ok(n.includes('工人「录屏工人」') && n.includes('超过 100 件') && n.includes('这 2 件没有显示') && n.includes('out/a.mp4') && !n.includes('`'));
+  assert.ok(n.includes('事项「录屏工人」') && n.includes('超过 100 件') && n.includes('这 2 件没有显示') && n.includes('out/a.mp4') && !n.includes('`'));
   const w = overLimitWorkerText(['out/a.mp4'], 100, 12.2);
   assert.ok(w.includes('没有显示给用户：out/a.mp4') && w.includes('约 13 分钟后') && w.includes('合并'));
   assert.ok(overLimitWorkerText(['x'], 100, 0).includes('约 1 分钟后'));

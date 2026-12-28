@@ -70,3 +70,17 @@ test('额度按轮换范围和固定账号分别判断，型号受限不影响�
   assert.ok(h.blocked(m, 'opus', 10, 'a'));
   assert.ok(!h.blocked(m, 'opus', 101, 'a'));
 });
+
+test('Codex 自动回退保留积分可用和未知账号，排除已确认耗尽或受限', () => {
+  const usage: PlanUsage = { at: Date.now(), windows: [{ key: 'seven_day', label: '周', percent: 100 }] };
+  const p: ProviderInfo = { id: 'openai', label: 'OpenAI', auth: 'subscription', ready: true, usage,
+    models: [{ provider: 'openai', source: 'codex_cache', at: 1, models: [{ id: 'gpt-6', kind: 'text' }] }] };
+  assert.equal(codexModel([p], undefined), 'gpt-6');
+  usage.windows[0].credits = { state: 'available', balance: 10 };
+  assert.equal(codexModel([p], undefined), 'gpt-6');
+  assert.equal(codexModel([p], 'off'), undefined);
+  usage.windows[0].credits = { state: 'blocked', balance: 10 };
+  assert.equal(codexModel([p], undefined), undefined);
+  usage.windows[0].credits = { state: 'empty', balance: 0 };
+  assert.equal(codexModel([p], undefined), undefined);
+});

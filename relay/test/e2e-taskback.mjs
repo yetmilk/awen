@@ -29,7 +29,7 @@ ws.onmessage = (e) => {
   if (m.t === 'sup_reply') return replies.get(m.reqId)?.(m);
   // 事项都由 Awen 看管（12-21）：她的判断轮代答（第 7 段自己答）——执行 AI 说整件事做完了就验收通过，其他不动
   if (autoJudge && m.t === 'sup_run' && m.trigger === 'manager') return ws.send(JSON.stringify({ t: 'sup_done', roundId: m.roundId, ok: true,
-    text: JSON.stringify(/整件事做完/.test(JSON.parse(m.prompt).why ?? '') ? { action: 'done', reason: '核对过' } : { action: 'none' }) }));
+    text: JSON.stringify(/整件事做完/.test(JSON.parse(m.prompt).why ?? '') ? { action: 'done', reason: '核对过', ...(/TB-GOAL-END/.test(m.prompt) ? { watch: { reason: '复查延迟', baseline: '120ms', delay_min: 60, check: '看登录延迟' } } : {}) } : { action: 'none' }) }));
   msgs.push(m);
   if (m.reqId && m.t !== 'sup_run') ws.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
@@ -113,10 +113,11 @@ try {
   await sleep(500);
   check(resultMsgs(T.id).length === 0, '整件事做完也不发系统结果卡片');
   check(taskNow(T.id)?.status === 'closed' && !taskNow(T.id)?.done, '事项直接收尾关掉（没有待关闭标记），结果交给她');
-  await call(r.roundId, 'post_message', { title: '登录提速好了', detail: '已经帮你关了这件事。', tasks: [T.id] });
+  await call(r.roundId, 'post_message', { title: '登录提速好了', detail: '已经帮你关了这件事。' });
   done(r.roundId);
   await sleep(500);
-  check(!!taskNow(T.id)?.resultBack?.told && resultMsgs(T.id).length === 0, '她回过了、没有兜底', JSON.stringify(taskNow(T.id)?.resultBack));
+  check(supMsgs().some(e => e.result === T.id && e.watches?.[0]?.taskId === T.id), '交回 Awen 的终态消息保留复查选择');
+  check(!!taskNow(T.id)?.resultBack?.told && supMsgs().filter(e=>e.result===T.id && e.taskCards?.includes(T.id)).length===1 && !taskNow(T.id)?.resultBack?.fellBack, '她回过了、系统补卡且没有兜底双发', JSON.stringify(taskNow(T.id)?.resultBack));
   clear();
 
   // ---------- 3. 她那一轮没说话也没动作：照模板发（事项结果卡片），不丢 ----------
@@ -199,7 +200,7 @@ try {
   relay.kill();
   ws.close();
   client.close();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${ok} 通过，${bad} 失败`);
   process.exit(bad ? 1 : 0);
 }

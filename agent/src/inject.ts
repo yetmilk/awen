@@ -2,7 +2,7 @@
 //
 // 实测（Claude Code 2.1.334 / agent SDK 0.3.334，2026-12-09）：流式输入里推一条 priority:'now' 的用户消息，
 //   - 模型正在想 / 正在写：当前这一轮马上停下，紧接着单独开一轮处理这条消息；
-//   - 正在跑命令：等这条命令跑完（不砍断）再停下、开新一轮。
+//   - 正在跑命令：等这条命令跑完（不砍断）再停下、开新一轮。用户 / Awen 点「立即发送」要马上打断的，见 cutin.ts。
 // 被截断的那一轮会先出一个 result（success 且没有正文，或 error_during_execution），它不是这一轮的结论，不能当成“做完了 / 出错了”报出去，
 // 也不能因此关输入（关了输入，新消息那一轮跑完进程就退出、后台任务也停）。
 // 新一轮第一条 assistant 消息带 user_message_uuid(s)，等于我们推进去时给的 uuid：看到它才算“送达”，告诉 relay 把消息从排队里拿掉、记进时间线。
@@ -35,6 +35,11 @@ export class InjectTracker {
     return hit;
   }
 
+  /** 这一条没送进去：不再等它（返回是不是还在等） */
+  take(id: string): boolean {
+    return this.pending.delete(id);
+  }
+
   /** 进程要结束了：剩下没送达的全部取出（报失败、放回排队） */
   drain(): string[] {
     const ids = [...this.pending];
@@ -51,7 +56,7 @@ export function injectRefusal(o: {
   canResume: boolean;
   sameModel: boolean;
 }): string | undefined {
-  if (!o.live || o.ended || o.parked) return '工人这一轮刚好结束了';
+  if (!o.live || o.ended || o.parked) return '这一轮刚好结束了';
   if (!o.canResume) return '系统的执行消息要等这一轮做完再发';
   if (!o.sameModel) return '换了模型，要等这一轮做完再发';
   return undefined;
@@ -64,4 +69,4 @@ export const INJECT_PREFIX = '【插话：你还在做上一条时新发来的�
 export const INJECT_WAIT_MS = 5 * 60_000;
 
 /** 插话失败时给 relay 的原因：进程没等到工人处理就结束了 */
-export const INJECT_LOST = '工人这一轮结束了，没来得及处理';
+export const INJECT_LOST = '这一轮结束了，没来得及处理';

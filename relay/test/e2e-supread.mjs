@@ -153,7 +153,7 @@ try {
   // 做完直接收尾关闭（没有“待关闭”了，12-21）：交差那条的标题是“「X」做完了”
   const rtag = (f) => f.tag === `d:${T}` || (f.tag === 'unread' && (f.lines ?? []).some((l) => /有结果了|做完了/.test(l)));
   check(await waitFrame((f) => f.t === 'push' && rtag(f)), '结果推送到手机（tag d:<事项> 或合进未读）', JSON.stringify(frames));
-  const p6 = await phone.waitSup((s) => s.unread >= 1, '结果算未读');
+  const p6 = await phone.waitSup((s) => s.unread >= 1 && s.lastSeq > 0 && frames.some(rtag), '结果算一条未读（开事项只是状态行，不算）');
   check(!frames.some((f) => f.t === 'clear' && (f.tag === `d:${T}` || f.tag === 'unread')), '还没读：推送不清');
   desk.send({ t: 'sup_read', seq: p6.lastSeq });
   check(await waitFrame((f) => f.t === 'clear' && (f.tag === `d:${T}` || f.tag === 'unread')), '在电脑上读到了：手机通知栏里的推送清掉', JSON.stringify(frames));

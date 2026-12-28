@@ -23,6 +23,7 @@ export const PAIR_TTL_MS = 10 * 60_000;
 const START_LIMIT = 20;
 /** 兑换安装码失败：同一 IP 10 分钟最多这么多次 */
 const REDEEM_FAIL_LIMIT = 10;
+const GUESS_LIMIT = 10;
 
 export interface DeviceInfo {
   hostname: string;
@@ -30,6 +31,8 @@ export interface DeviceInfo {
   os: string;
   /** 这台电脑以前用过的 machineId（重装后想沿用） */
   machineId?: string;
+  /** 这台电脑在各个账号里用过的 machineId（用户名 → id，新版电脑端才报）：换到别的账号不会占了那边另一台同名电脑的 id，换回来还是原来那台 */
+  homes?: Record<string, string>;
 }
 
 export interface PairResult {
@@ -68,6 +71,8 @@ export interface PairDeps {
   clientIp: (req: http.IncomingMessage) => string;
   /** 这个账号已有的电脑 id（在线或登记过的），起新 id 时避开 */
   machineIds: (accountId: string) => string[];
+  /** 其中已经断开、只剩历史事项的：同一台接回来可以沿用 */
+  pastIds?: (accountId: string) => string[];
   /** 换掉了同一台电脑的旧令牌：断开用旧令牌的连接 */
   onReplaced: () => void;
   /** 对外地址（PUBLIC_URL），没配就按请求拼 */
@@ -83,6 +88,8 @@ function bump(key: string, max: number, now = Date.now()): boolean {
   } else ipCount.set(key, { n: 1, until: now + PAIR_TTL_MS });
   return true;
 }
+
+const over = (key: string, max: number, now = Date.now()) => { const c = ipCount.get(key); return !!c && c.until > now && c.n >= max; };
 
 function sweep(now = Date.now()) {
   for (const [k, p] of devicePairs) if (p.expiresAt <= now) devicePairs.delete(k);
@@ -111,10 +118,14 @@ export function normalizeCode(code: unknown): string {
   return String(code ?? '').toUpperCase().replace(/[\s-]+/g, '');
 }
 
+function cleanHomes(h: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(h && typeof h === 'object' ? h : {}).slice(0, 20).map(([u, id]) => [u.slice(0, 64), accounts.cleanMachineId(id)]).filter(([, id]) => id));
+}
+
 function cleanDevice(b: any): DeviceInfo {
   const s = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\x00-\x1f]/g, '').trim().slice(0, n) : '');
   const hostname = s(b?.hostname, 64) || 'pc';
-  return { hostname, machineName: s(b?.machineName, 40) || hostname, os: s(b?.os, 40), machineId: accounts.cleanMachineId(b?.machineId) || undefined };
+  return { hostname, machineName: s(b?.machineName, 40) || hostname, os: s(b?.os, 40), machineId: accounts.cleanMachineId(b?.machineId) || undefined, ...(b?.homes && typeof b.homes === 'object' ? { homes: cleanHomes(b.homes) } : {}) };
 }
 
 /** 对外地址（https://host） */
@@ -130,9 +141,12 @@ export function publicBase(req: http.IncomingMessage, publicUrl = ''): string {
 export const wsUrl = (base: string) => base.replace(/^http/, 'ws') + '/ws';
 
 /** 给这台电脑起 machineId：想沿用的旧 id 是本账号令牌登记过的就沿用（换令牌），否则按电脑名起一个不冲突的 */
-export function pickMachineId(accountId: string, device: DeviceInfo, taken: string[]): string {
-  if (device.machineId && accounts.hasMachineToken(accountId, device.machineId)) return device.machineId;
-  const base = accounts.cleanMachineId(device.hostname.replace(/\.local$/i, '')) || 'pc';
+export function pickMachineId(accountId: string, device: DeviceInfo, taken: string[], past: string[] = []): string {
+  if (device.homes) {
+    const home = device.homes[accounts.activeAccount(accountId)?.username ?? ''];
+    if (home) return home;
+  } else if (device.machineId && (accounts.hasMachineToken(accountId, device.machineId) || past.includes(device.machineId))) return device.machineId; // 旧版 App 不报 homes
+  const base = (device.homes && device.machineId) || accounts.cleanMachineId(device.hostname.replace(/\.local$/i, '')) || 'pc';
   const used = new Set(taken);
   if (!used.has(base) && !accounts.hasMachineToken(accountId, base)) return base;
   for (let i = 2; ; i++) {
@@ -142,12 +156,24 @@ export function pickMachineId(accountId: string, device: DeviceInfo, taken: stri
 }
 
 function issue(a: Account, device: DeviceInfo, machineName: string, relayUrl: string, d: PairDeps): PairResult {
-  const machineId = pickMachineId(a.id, device, d.machineIds(a.id));
+  const machineId = pickMachineId(a.id, device, d.machineIds(a.id), d.pastIds?.(a.id));
   const name = machineName.trim().slice(0, 40) || device.machineName;
   const { token, replaced } = accounts.createMachineToken(a.id, machineId, name);
   if (replaced) d.onReplaced();
   d.log?.(`[pair] ${a.username} 添加了电脑 ${name}（${machineId}）`);
   return { relayUrl, agentToken: token, machineId, machineName: name, username: a.username };
+}
+
+/** 服务器替一台刚断开的电脑出配对码（unbind.ts）：不用它自己再来申请；secret 只交给那台电脑 */
+export function mintPair(device: DeviceInfo, base: string) {
+  const now = Date.now();
+  const p: DevicePair = { code: sixDigits(), secret: crypto.randomBytes(24).toString('base64url'), device, ip: '', createdAt: now, expiresAt: now + PAIR_TTL_MS, status: 'pending' };
+  devicePairs.set(p.code, p);
+  return {
+    pair: { code: p.code, secret: p.secret, expiresAt: p.expiresAt, url: `${base}/#pair=${p.code}` },
+    setHomes: (h: unknown) => { p.device.homes = cleanHomes(h); },
+    cancel: () => { devicePairs.delete(p.code); },
+  };
 }
 
 /** 不用登录的配对接口；处理了返回 true */
@@ -223,9 +249,14 @@ export async function handlePairApi(req: http.IncomingMessage, res: http.ServerR
   if (!url.pathname.startsWith('/api/pair/')) return false;
   const route = `${req.method} ${url.pathname}`;
   const base = publicBase(req, d.publicUrl);
+  // 6 位数能被试出来：同一个账号 / 同一个 IP 试错太多次就先不让试了（对的也不认）
+  const keys = [[`guess:${a.id}`, GUESS_LIMIT], [`guess-ip:${d.clientIp(req)}`, GUESS_LIMIT * 3]] as const;
   const find = (code: unknown) => {
+    if (keys.some(([k, max]) => over(k, max))) throw Object.assign(new Error('试错太多次了，过 10 分钟再试'), { status: 429 });
     const p = devicePairs.get(normalizeCode(code));
-    return p && p.expiresAt > Date.now() && p.status === 'pending' ? p : undefined;
+    if (p && p.expiresAt > Date.now() && p.status === 'pending') return p;
+    for (const [k, max] of keys) bump(k, max);
+    return undefined;
   };
   if (route === 'GET /api/pair/info') {
     const p = find(url.searchParams.get('code'));

@@ -58,6 +58,17 @@ test('她那一轮结束：说了 / 动了算回过；没说没动照模板；�
   assert.equal(backVerdict({ ok: false, replied: false, acted: false }, QBACK.tries - 1), 'fallback');
 });
 
+test('后台/自主查询静默消化：正常结束即使空回也算消化完成，连续出错仍照模板兜底', () => {
+  assert.equal(backVerdict({ ok: true, replied: false, acted: false, silent: true }, 0), 'told');
+  assert.equal(backVerdict({ ok: false, replied: false, acted: false, silent: true }, 0), 'retry');
+  assert.equal(backVerdict({ ok: false, replied: false, acted: false, silent: true }, QBACK.tries - 1), 'fallback');
+  const s = backSection([
+    meta('qbg', { q: '定时巡检', state: 'done', at: 1, endedAt: 2, answer: '正常', starter: { by: 'awen', via: 'back' }, back: { at: 2, tries: 0 } }),
+  ], D, at);
+  assert.match(s, /后台 \/ 自主发起的只读查询/);
+  assert.match(s, /不调用也不会往聊天发消息/);
+});
+
 test('兜底模板：答案按聊天长度截，自动转事项的带事项卡片', () => {
   const info: QuickInfo = { q: 'x', state: 'done', at: 1, answer: 'C'.repeat(5000), back: { at: 1, tries: 0 } };
   const b = fallbackBody('q1', info) as { detail: string; quick: { state: string } };

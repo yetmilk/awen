@@ -49,6 +49,7 @@ await new Promise((r) => (client.onopen = r));
 const csend = (m) => client.send(JSON.stringify(m));
 const creply = async (m) => { const reqId = `r${++rq}`; csend({ ...m, reqId }); for (let i = 0; i < 100; i++) { const x = cmsgs.find((y) => y.reqId === reqId); if (x) return x; await sleep(30); } throw new Error('网页请求没回复 ' + m.t); };
 const allEvents = () => cmsgs.filter((m) => m.t === 'events').flatMap((m) => m.events);
+const liveOf = (sid) => allEvents().find((e) => e.kind === 'sup_msg' && e.quick?.id === sid && e.quick.state === 'running');
 const supMsgs = () => allEvents().filter((e) => e.kind === 'sup_msg');
 const lastTasks = () => [...cmsgs].reverse().find((m) => m.t === 'tasks')?.tasks ?? [];
 const sessionNow = (id) => [...cmsgs].reverse().find((m) => m.t === 'session' && m.session.id === id)?.session;
@@ -77,15 +78,15 @@ try {
   check(q.run.readOnly === true && q.run.projectId === 'p1' && !q.run.workspace, 'run 带 readOnly、在项目目录（不建 worktree）', JSON.stringify(q.run).slice(0, 300));
   check(/只读/.test(q.run.text) && /【需要开事项】/.test(q.run.text), '发给工人的话写明只读和【需要开事项】标记');
   await sleep(100);
-  const card = supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state === 'running');
-  check(!!card && card.options?.[0]?.quick?.act === 'task' && !card.text && card.quick.where === '家里Mac' && card.quick.alone === true, 'Awen 聊天出“正在查”状态行（不带固定的话；Awen 这轮没说话就标 alone），带【停下，改成事项】', JSON.stringify(card));
+  const row = liveOf(q.sid);
+  check(!!row && row.options?.[0]?.quick?.act === 'task' && !row.text && row.quick.where === '家里Mac' && row.quick.alone === true, 'Awen 聊天出“正在查”状态行（不带固定的话；Awen 这轮没说话就标 alone），带【停下，改成事项】', JSON.stringify(row));
   ev(q.sid, { kind: 'status', state: 'running' });
   ev(q.sid, { kind: 'text', text: 'relay/src/server.ts 一共 7032 行。' });
   ev(q.sid, { kind: 'report', status: 'done', text: '7032 行' });
   ev(q.sid, { kind: 'status', state: 'idle' });
   await sleep(300);
   const ans = supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state === 'done');
-  check(!!ans && /7032 行/.test(ans.detail) && !/只读|没有开事项/.test(ans.text) && ans.options?.[0]?.label === '转成事项接着办', '答案发回 Awen 聊天，带【转成事项接着办】', JSON.stringify(ans));
+  check(!!ans && /7032 行/.test(ans.detail) && ans.replyTo?.text === '看下 server.ts 有多少行' && !/只读|没有开事项/.test(ans.text) && ans.options?.[0]?.label === '转成事项接着办', '答案发回 Awen 聊天，带【转成事项接着办】', JSON.stringify(ans));
   check(lastTasks().length === tasksBefore, '没有开事项');
   const s1 = sessionNow(q.sid);
   check(!s1?.pending && !!s1?.archivedAt && s1?.quick?.state === 'done', '查询工人不进“需要你”、做完自动归档', JSON.stringify(s1));
@@ -105,9 +106,9 @@ try {
   ev(work.sessionId, { kind: 'report', status: 'done', text: '已核实' });
   ev(work.sessionId, { kind: 'status', state: 'idle' });
   await sleep(100);
-  check(supMsgs().some((e) => (e.taskCards ?? []).includes(T1) && /开了事项/.test(e.text)), 'Awen 聊天里说开了事项，带事项卡片');
-  const again = await creply({ t: 'sup_option', seq: card.seq, index: 0 });
-  check(!again.ok && /已经转成事项/.test(again.error ?? ''), '同一个查询不能再转一次', again.error);
+  check(/开了事项/.test(opt.data.note) && !supMsgs().some((e) => (e.taskCards ?? []).includes(T1)), '点完只弹一句提示，聊天里不发回执');
+  const again = await creply({ t: 'sup_option', seq: seqAns, index: 0 });
+  check(!again.ok && /已经/.test(again.error ?? ''), '同一个查询不能再转一次', again.error);
 
   // ---------- 2. 查到一半只读办不了：自动转成事项接着查，不问用户 ----------
   const nTasks = lastTasks().length;
@@ -118,14 +119,11 @@ try {
   ev(q.sid, { kind: 'status', state: 'idle' });
   const auto2 = await waitFor(runOf, '自动转成事项的执行会话');
   await sleep(200);
-  const nt = supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state !== 'running');
-  check(!!nt && nt.quick.state === 'tasked' && !nt.needsYou && !(nt.options ?? []).length && /转成事项/.test(nt.title) && (nt.taskCards ?? []).length === 1,
-    '只读办不了：自动转成事项，不问用户、不进“需要你”', JSON.stringify(nt));
-  check(/login\.js/.test(nt?.detail ?? '') && /已查到/.test(nt?.detail ?? ''), '聊天里照常给出已查到的线索');
-  check(lastTasks().length === nTasks + 1 && sessionNow(q.sid)?.quick?.state === 'tasked' && sessionNow(q.sid)?.quick?.taskId === nt?.taskCards?.[0], '开了一个事项，查询记成已转');
+  const T2 = sessionNow(q.sid)?.quick?.taskId;
+  check(!supMsgs().some((e) => e.quick?.id === q.sid && e.quick.state !== 'running') && allEvents().some((e) => e.kind === 'quick_back' && e.id === q.sid && e.taskId === T2), '只读办不了：自动转成事项，不另发消息，状态行变成那个事项');
+  check(lastTasks().length === nTasks + 1 && sessionNow(q.sid)?.quick?.state === 'tasked' && !!T2, '开了一个事项，查询记成已转');
   check(!auto2.readOnly && auto2.sessionId !== q.sid && /自动转成了事项/.test(auto2.text) && /login\.js/.test(auto2.text) && /不要重查/.test(auto2.text), '执行会话拿到已查到的，接着查不重查', auto2.text?.slice(0, 400));
-  check(supMsgs().filter((e) => e.quick?.id === q.sid && e.quick.state !== 'running').length === 1 && !supMsgs().some((e) => (e.taskCards ?? []).includes(nt?.taskCards?.[0]) && e !== nt), '只发一条（不再另发“开了事项”）');
-  const again2 = await creply({ t: 'sup_option', seq: supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state === 'running').seq, index: 0 });
+  const again2 = await creply({ t: 'sup_option', seq: liveOf(q.sid).seq, index: 0 });
   check(!again2.ok && /已经转成事项/.test(again2.error ?? ''), '自动转过的查询不能再转一次', again2.error);
   ev(auto2.sessionId, { kind: 'status', state: 'running' });
   ev(auto2.sessionId, { kind: 'status', state: 'idle' });
@@ -135,8 +133,7 @@ try {
   check(q.run.projectId === 'chat', '没写项目、没选项目：在普通对话目录里查', q.run.projectId);
   ev(q.sid, { kind: 'status', state: 'running' });
   await sleep(100);
-  const card3 = supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state === 'running');
-  opt = await creply({ t: 'sup_option', seq: card3.seq, index: 0 });
+  opt = await creply({ t: 'sup_option', seq: liveOf(q.sid).seq, index: 0 });
   check(opt.ok && opt.data?.taskId, '查询中点【改成开事项】开了事项', opt.error);
   const stop = await waitFor((m) => m.t === 'stop' && m.sessionId === q.sid, '停掉查询工人');
   check(!!stop, '查询工人被停掉');
@@ -168,12 +165,11 @@ try {
   check(!!stopT, '超时：停掉查询工人');
   const auto4 = await waitFor(runOf, '超时后自动转成事项的执行会话');
   await sleep(100);
-  const to = supMsgs().find((e) => e.quick?.id === q.sid && e.quick.state !== 'running');
-  check(!!to && to.quick.state === 'tasked' && /3 万行/.test(to.detail) && /还没查完/.test(to.detail) && !(to.options ?? []).length && (to.taskCards ?? []).length === 1, '超时：带已查到的，自动转成事项', JSON.stringify(to));
+  check(sessionNow(q.sid)?.quick?.state === 'tasked' && !supMsgs().some((e) => e.quick?.id === q.sid && e.quick.state !== 'running'), '超时：自动转成事项，不另发消息');
   check(lastTasks().length === nTasks4 + 1 && /3 万行/.test(auto4.text) && /超时/.test(auto4.text), '超时转的事项带上已查到的');
   ev(q.sid, { kind: 'status', state: 'stopped' });
   await sleep(200);
-  check(supMsgs().filter((e) => e.quick?.id === q.sid && e.quick.state !== 'running').length === 1 && !!sessionNow(q.sid)?.archivedAt, '停下后不重复发、工人归档');
+  check(!supMsgs().some((e) => e.quick?.id === q.sid && e.quick.state !== 'running') && !!sessionNow(q.sid)?.archivedAt, '停下后不重复发、工人归档');
   ev(auto4.sessionId, { kind: 'status', state: 'running' });
   ev(auto4.sessionId, { kind: 'status', state: 'idle' });
 
@@ -201,7 +197,7 @@ try {
   relay.kill();
   ws.close();
   client.close();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${ok} 通过，${bad} 失败`);
   process.exit(bad ? 1 : 0);
 }

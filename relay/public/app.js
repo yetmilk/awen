@@ -99,7 +99,7 @@ const ic = (name, cls = '') =>
  * 所有同时出现两类的地方（秘书聊天的卡片、事项聊天、需要你、工人会话里负责 AI 发的话）都用它，文字、图标、颜色一致；
  * 卡片 / 消息本身再加 role-worker / role-lead（左边框 + 底色，见 style.css）
  */
-const ROLE = { worker: ['tool', '执行 AI'], lead: ['lead', '负责 AI'] };
+const ROLE = { worker: ['tool', '事项'], lead: ['lead', 'Awen'] };
 const roleTag = (role) => `<span class="role-tag r-${role}">${ic(ROLE[role][0])}<span>${ROLE[role][1]}</span></span>`;
 
 /** 任务结束了但用户还没打开看过 */
@@ -111,9 +111,10 @@ function isUnread(s) {
 function markRead(id) {
   const s = S.sessions.get(id);
   if (!s || !(isUnread(s) || s.done) || document.visibilityState !== 'visible') return;
-  s.readAt = Date.now();
+  s.readAt = Math.max(Date.now(), s.finishedAt ?? 0);
   s.done = undefined;
   wsSend({ t: 'mark_read', sessionId: id });
+  window.AwenTaskRead?.sent(id, s.finishedAt); // 没送到的重连后补报（taskread.js）
   updateBadge();
 }
 
@@ -132,27 +133,28 @@ const PENDING_TAG = {
 /** 待处理卡片：首页“等你”里和会话页顶部共用。inSession：会话页里不显示“打开会话” */
 function pendingCard(s, inSession = false) {
   const p = s.pending;
-  const [label, cls] = PENDING_TAG[p.kind] ?? ['需要你', 'unreported'];
+  const [label, cls] = p.held ? ['Awen 先定', 'unreported'] : PENDING_TAG[p.kind] ?? ['需要你', 'unreported'];
   const opts = p.resume != null
     ? `<button class="small-btn" data-action="pending-resume" data-sid="${s.id}" data-do="resume">恢复并发送</button>
        <button class="small-btn ghost" data-action="pending-resume" data-sid="${s.id}" data-do="cancel">取消</button>`
     : (p.options ?? [])
-        .map((o, i) => `<button class="small-btn" data-action="pending-opt" data-sid="${s.id}" data-opt="${i}">${esc(o)}</button>`)
+        .map((o, i, all) => `<button class="small-btn${o === (all.includes(p.brief?.recommend) ? p.brief.recommend : all[0]) ? '' : ' ghost'}" data-action="pending-opt" data-sid="${s.id}" data-opt="${i}">${esc(AwenCardMd.plain(o))}</button>`)
         .join('') +
       // 出错 / 额度用完 / 电脑端重启中断：一个“继续”按钮（作为你的消息发给它，接着做）
-      (p.kind === 'failed' ? `<button class="small-btn" data-action="pending-continue" data-sid="${s.id}"${quotaWaiting(s) && !s.autoResume?.failover && !s.autoResume?.fallbackModel ? ' disabled title="额度还没恢复"' : ''}>继续</button>` : '') +
+      (window.AwenPeerNeeds?.cardBtn(s) ?? '') +
+      (window.AwenPeerSwitch?.cardBtn(s) ?? '') +
+      (p.kind === 'failed' ? `<button class="small-btn${s.peer ? ' ghost' : ''}" data-action="pending-continue" data-sid="${s.id}"${quotaWaiting(s) && !s.autoResume?.failover && !s.autoResume?.fallbackModel ? ' disabled title="额度还没恢复"' : ''}>${s.peer ? '再试一次' : '继续'}</button>` : '') +
       // 会自动继续的：可以取消（之后要你自己点“继续”）
       (autoScheduled(s) ? `<button class="small-btn ghost" data-action="auto-resume-cancel" data-sid="${s.id}">取消自动继续</button>` : '');
   const sys = sysText(s);
   return `<div class="pcard p-${cls} role-worker">
-    <div class="pcard-head">${roleTag('worker')}<span class="ptag p-${cls}">${sys ? `⚠ ${esc(sys)}` : label}</span>
+    <div class="pcard-head"><span class="ptag p-${cls}">${sys ? `⚠ ${esc(sys)}` : label}</span>
       ${inSession ? '' : `<span class="pcard-where">${esc(projectLabel(s.projectId))} · ${esc(shortTitle(s.title))}</span>`}
-      ${p.by === 'supervisor' ? '<span class="pcard-by" title="Awen 复查或转达时提出的">Awen</span>' : ''}<span class="pcard-time">${timeAgo(p.since)}</span></div>
-    <div class="pcard-do"><b>要你做：</b>${esc(pendingTodo(s))}</div>
-    <div class="pcard-text">${esc(p.text)}</div>${window.awenAccept?.html(p) ?? ''}
-    <div class="pcard-actions">${opts}
-      ${inSession ? '' : `<a class="small-btn ghost" href="#/s/${s.id}">打开会话</a>`}
-      <button class="small-btn ghost" data-action="pending-dismiss" data-sid="${s.id}">不用管了</button></div>
+      ${p.by === 'supervisor' ? '<span class="pcard-by" title="Awen 复查或转达时提出的">Awen</span>' : ''}${window.AwenAskTab?.leftHtml(p) || `<span class="pcard-time">${timeAgo(p.since)}</span>`}</div>
+    ${p.held || (p.kind === 'decision' && p.options?.length && p.resume == null) ? '' : `<div class="pcard-do"><b>要你做：</b>${esc(pendingTodo(s))}</div>`}
+    ${inSession && window.AwenTaskDetail?.dupPendingText?.(p.text) ? '' : AwenCardMd.html(p.text)}${window.awenAccept?.html(p) ?? ''}${window.AwenMine?.cardHtml(s) ?? ''}
+    <div class="pcard-actions">${opts}</div>
+    <div class="pcard-more">${inSession ? '' : `<a href="#/s/${s.id}">看过程</a>`}<button type="button" data-action="pending-dismiss" data-sid="${s.id}">不用管了</button></div>
   </div>`;
 }
 
@@ -177,7 +179,7 @@ function sysText(s) {
   if (p?.sys === 'restart') return '电脑端重启，已中断' + ar;
   if (p?.sys === 'api') return '网络或 API 出错' + ar;
   if (s && !s.archivedAt && (s.pending || s.state === 'running') && machineOf(s.projectId) && !machineOf(s.projectId).online) return '电脑离线';
-  if (p?.kind === 'failed' && ar) return '出错' + ar;
+  if (p?.kind === 'failed' && ar) return (s.peer ? '连接断了' : '出错') + ar;
   return '';
 }
 /** 安排了自动继续（还没取消、没用完次数）：不用你管 */
@@ -188,6 +190,10 @@ function autoResumeText(s) {
   if (!ar || !s.pending || s.pending.kind !== 'failed') return '';
   if (ar.off === 'cancelled') return ' · 已取消自动继续';
   if (ar.off === 'exhausted') return ` · 自动继续了 ${ar.attempt} 次都没成功`;
+  if (s.peer && ar.at) { // 借来的型号断线了：两边电脑都连上才接着跑
+    if (machineOf(s.projectId)?.online === false) return ' · 你的电脑连上后自动继续';
+    if (S.peer?.incoming.find((x) => x.id === s.peer.id)?.problem) return ' · 对方电脑能用了就自动继续';
+  }
   const n = ar.max > 1 ? `（${ar.attempt}/${ar.max}）` : '';
   if (!ar.at) return machineOf(s.projectId)?.online === false ? ' · 电脑连上后自动继续' : ' · 正在自动继续';
   if (ar.reason === 'quota' && ar.fallbackModel) return ` · 即将用 ${ar.fallbackModel} 继续`;
@@ -211,6 +217,7 @@ function sysWaiting(s) {
 function pendingTodo(s) {
   const p = s.pending;
   if (p.resume != null) return '它被你停了：点“恢复并发送”把 Awen 转达的话发出去，或者取消';
+  if (window.AwenPeerNeeds?.cardBtn(s)) return '点“不用问我，接着做”就继续；想每次确认就点“再试一次”';
   if (autoScheduled(s)) return '不用管：到时间会自动继续。要马上继续就点“继续”，不想让它自动继续就点“取消自动继续”';
   if (s.autoResume?.off === 'exhausted') return '自动继续了几次都没成功：看看是怎么回事，要接着做就点“继续”';
   if (p.sys === 'quota' && s.autoResume?.fallbackModel && !s.autoResume.off) return `将用 ${s.autoResume.fallbackModel} 接着做`;
@@ -224,7 +231,7 @@ function pendingTodo(s) {
       // 要你本人动手（解锁手机、插线、登录）：弄好了点卡上的按钮（“我已解锁”），会发给它接着做
       return p.options?.length ? `弄好了点“${p.options[0]}”，它就接着做` : '照它说的弄好，回复它一声';
     case 'failed':
-      return '看看出了什么错；要接着做就点“继续”';
+      return s.peer ? '换个型号接着跑；或者过一会儿点“再试一次”' : '看看出了什么错；要接着做就点“继续”';
     case 'review':
       return 'Awen 复查后觉得要你看看：看完回复它，或点“不用管了”';
     default:
@@ -275,7 +282,7 @@ function updateBadge() {
   const supUnread = window.awenSupRead?.count() ?? 0;
   const all = n + supUnread;
   document.title = all ? `(${all}) Awen` : 'Awen';
-  try {
+  if (!EMBED) try { // 分栏里那份不写角标：两份各写一次会来回跳
     if (all) navigator.setAppBadge?.(all);
     else navigator.clearAppBadge?.();
   } catch {}
@@ -432,6 +439,9 @@ const CLAUDE_LOGIN_STATUS = {
   signed_in: '已登录', signed_out: '未登录', signing_in: '请在该电脑的浏览器完成登录', login_failed: '登录未完成，可重试',
 };
 
+/** 跑活时报登录失效（loginFailedAt）和登录流程没走完分开说 */
+const claudeLoginText = (p) => (p.auth === 'login_failed' && p.loginFailedAt ? '登录已失效，请重新登录' : CLAUDE_LOGIN_STATUS[p.auth]);
+
 function claudeLoginPending(profile) {
   return ['signed_out', 'signing_in', 'login_failed'].includes(profile.auth);
 }
@@ -457,7 +467,7 @@ function usageSheet(machine, session) {
       const limited = p.limitedUntil > Date.now();
       items.push({
         label: nowActive ? `新会话默认 · ${p.label}` : `设为新会话默认 · ${p.label}`,
-        sub: claudeLoginPending(p) ? CLAUDE_LOGIN_STATUS[p.auth]
+        sub: claudeLoginPending(p) ? claudeLoginText(p)
           : limited ? `暂不可用 · ${fmtReset(p.limitedUntil).replace('重置', '可重试')}` : nowActive ? '会话实际使用的账号可能不同' : '更改这台电脑的新会话默认账号',
         info: nowActive && !limited,
         disabled: !machine.online || claudeLoginPending(p),
@@ -543,10 +553,11 @@ function route() {
     return { name: 'task', id, focus: parts[2] === 'ask' };
   }
   if (parts[0] === 'w') return { name: 'workers' };
-  if (parts[0] === 'needs') return { name: 'needs' };
+  if (parts[0] === 'needs') return { name: 'needs', id: parts[1] };
   if (parts[0] === 'todo') return { name: 'todo' }; // 待办（todos.js）
   if (parts[0] === 'inbox') return parts[1] ? { name: 'ibx', id: decodeURIComponent(parts[1]) } : { name: 'inbox' }; // 收件箱（inbox.js）
-  if (parts[0] === 'sup') return { name: 'sup' };
+  if (parts[0] === 'feedback-pool') return parts[1] ? { name: 'fbpool_item', id: decodeURIComponent(parts[1]) } : { name: 'fbpool' }; // 管理员反馈池（feedback-quick.js）
+  if (parts[0] === 'sup') return { name: 'sup', source: parts[1] === 'ask' ? parts[2] : undefined };
   if (parts[0] === 'tasks') return { name: 'tasks' };
   if (parts[0] === 'pg') return { name: 'pg', id: decodeURIComponent(parts[1] ?? '') }; // 项目页（projpage.js）
   if (parts[0] === 'invite') return { name: 'invite', id: parts[1] ?? '' };
@@ -555,7 +566,7 @@ function route() {
 
 // ---- 像 App 一样的页面切换 ----
 // 页面层级：越深越“靠右”。前进时新页面从右边滑进来，返回时当前页面向右滑走。
-const DEPTH = { home: 0, sup: 0, tasks: 0, pg: 1, needs: 1, todo: 1, inbox: 1, ibx: 2, workers: 1, project: 1, settings: 1, task: 1, new: 2, session: 2, memory: 2, prefs: 2, diff: 3, files: 3, term: 3, add: 3 };
+const DEPTH = { home: 0, sup: 0, tasks: 0, pg: 1, needs: 1, todo: 1, inbox: 1, ibx: 2, fbpool: 1, fbpool_item: 2, workers: 1, project: 1, settings: 1, task: 1, new: 2, session: 2, memory: 2, prefs: 2, diff: 3, files: 3, term: 3, add: 3 };
 const curHash = () => location.hash || '#/';
 
 /** 每个页面的“上一级”，用于从通知 / 链接直接打开时也能正常返回 */
@@ -564,6 +575,7 @@ function parentOf(r) {
   if (r.name === 'memory' || r.name === 'prefs') return settingsParent(r.name);
   if (r.name === 'settings' && r.sub) return settingsParent(r.sub, r.id);
   if (r.name === 'ibx') return '#/inbox';
+  if (r.name === 'fbpool_item') return '#/feedback-pool';
   if (r.name === 'task' || r.taskId) return '#/'; // 事项关掉就回首页（Awen），不回事项列表
   if (r.name === 'session') {
     const tk = taskOfSession(r.id);
@@ -583,11 +595,11 @@ function saveScroll() {
   saveTimelineScroll();
 }
 
-/** 每个对话记住自己的滚动位置（切走再切回来还在原处）；在最底下的不记，回来时照常跟到最新 */
+/** 只记住 Awen 主聊天的位置；事项会话每次进入都看最新消息 */
 const tlScroll = new Map();
 function saveTimelineScroll() {
   const tl = $('#timeline');
-  const id = S.shownRoute?.name === 'session' ? S.shownRoute.id : tl?.closest('#sup-chat') ? S.supervisor?.id : null;
+  const id = tl?.closest('#sup-chat') ? S.supervisor?.id : null;
   if (!tl || !id) return;
   if (isNearBottom(tl)) tlScroll.delete(id);
   else tlScroll.set(id, tl.scrollTop);
@@ -600,6 +612,7 @@ const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
 
 function navRender(dir) {
   saveScroll();
+  dir = navFlat(dir); // 电脑上一律不滑（navanim.js）
   if (dir === 'none' || REDUCE_MOTION.matches || !S.token || EMBED) return render();
   if (dir === 'swap') return void (render(), navSwapFade()); // 同级切换：只淡入内容（navanim.js）
   const root = document.documentElement;
@@ -627,6 +640,7 @@ function onLocation(forced) {
   if (navResetPending()) return; // navReset 正在退回第一条记录（navplan.js）
   panelNormalize(); // #/t/<id>、#/s/<id> 换成“主区 ~ 分栏”（panel.js）
   if (curHash() === (S.navHash ?? S.shownHash)) return;
+  window.AwenSplit?.leave(); // 全屏 ⇄ 分屏：记下看到哪，另一边接着看（splitview.js）
   if (panelOnlyChange()) return; // 只是右侧分栏变了：主区不重画
   S.prevHash = S.shownHash;
   S.navHash = curHash();
@@ -785,6 +799,9 @@ function request(msg, timeoutMs) {
   });
 }
 
+let deployUntil = 0;
+let quietSwitchUntil = 0;
+
 function connect() {
   if (!S.token || S.ws) return;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -792,6 +809,7 @@ function connect() {
   S.ws = ws;
   ws.onopen = () => {
     S.connected = true;
+    deployUntil = 0;
     S.retry = 0;
     const r = route();
     if (r.name === 'session' || r.name === 'diff') subscribe(r.id);
@@ -803,6 +821,11 @@ function connect() {
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   ws.onclose = (e) => {
     if (S.ws !== ws) return;
+    if (e.code === 1012) {
+      deployUntil = Date.now() + 15000;
+      quietSwitchUntil = Date.now() + 2500;
+      setTimeout(renderBanner, 2550);
+    }
     S.ws = null;
     S.connected = false;
     renderBanner();
@@ -816,7 +839,7 @@ function connect() {
 
 function scheduleReconnect() {
   clearTimeout(S.reconnectTimer);
-  const delay = Math.min(15000, 500 * 2 ** S.retry++);
+  const delay = Date.now() < deployUntil ? 350 + Math.random() * 400 : Math.min(15000, 500 * 2 ** S.retry++);
   S.reconnectTimer = setTimeout(async () => {
     // 连续失败几次后检查一下令牌是否过期（过期会自动退出登录）
     if (S.retry > 3) await api('/api/push/key').catch(() => {});
@@ -943,7 +966,8 @@ function subscribe(sessionId) {
   const list = S.events.get(sessionId);
   // 实时推送可能比首屏先到。首屏没确认前，重连和重试都要拉完整的最近一页。
   if (!list.length && !list.loaded) list.loaded = false;
-  const afterSeq = list.loaded === false ? 0 : (list.at(-1)?.seq ?? 0);
+  // 重连后还没补齐时（synced === false），从断线前收全的那条往后要：中间插进来的实时消息不能当成“前面都有了”
+  const afterSeq = list.loaded === false ? 0 : list.synced === false ? list.solid : (list.at(-1)?.seq ?? 0);
   wsSend({ t: 'subscribe', sessionId, afterSeq, tail: HISTORY_TAIL });
 }
 
@@ -988,16 +1012,23 @@ async function loadEarlier(btn) {
   btn.innerHTML = '<span class="spinner"></span>正在加载…';
   try {
     const { events, more } = await request({ t: 'history', sessionId: id, beforeSeq: list[0].seq, limit: 300 });
+    if (!btn.isConnected || S.events.get(id) !== list) return;
     const have = new Set(list.map((e) => e.seq));
     list.unshift(...events.filter((e) => !have.has(e.seq)));
     list.sort((a, b) => a.seq - b.seq);
     list.more = more;
     if (route().id !== id) return;
     const tl = $('#timeline');
+    const top = tl.getBoundingClientRect().top;
+    const row = [...tl.querySelectorAll(':scope > [data-seq]')].find(el => el.getBoundingClientRect().bottom > top);
+    const offset = row && row.getBoundingClientRect().top - top;
     const fromBottom = tl.scrollHeight - tl.scrollTop;
+    tl.__stick = false;
     tl.innerHTML = '';
     appendToTimeline(list, false, true);
-    tl.scrollTop = tl.scrollHeight - fromBottom;
+    const anchor = row && tl.querySelector(`:scope > [data-seq="${row.dataset.seq}"]`);
+    if (anchor) tl.__align(anchor, offset);
+    else tl.scrollTop = tl.scrollHeight - fromBottom;
   } catch (err) {
     toast(err.message, 'err');
     btn.disabled = false;
@@ -1017,6 +1048,9 @@ function onMessage(m) {
       S.projGroups = m.projGroups ?? []; // 生效的项目，含没有位置的（projloc.js）
       S.sessions = new Map(m.sessions.map((s) => [s.id, s]));
       S.tasks = m.tasks ?? [];
+      S.classes = m.classes ?? []; // 各类事归谁定（together.js）
+      window.AwenMine?.onMarks(m.mineMarks);
+      S.needsOrder = m.needsOrder; // 待你处理按哪几档排（needsorder.js）
       S.uasks = m.uasks ?? []; // 待你处理里执行中途登记的（asktab.js）
       S.todos = m.todos ?? []; // 待办（todos.js）
       S.todoMeta = m.todoMeta ?? {}; // 待办的排期信息（todos.js）
@@ -1032,7 +1066,9 @@ function onMessage(m) {
       else if (minProto > CLIENT_PROTO) pageOutdated(now || '?', minProto);
       S.latest = m.latest;
       const wasSup = isSupView();
-      S.supervisor = m.supervisor ?? null;
+      S.supervisor = m.supervisor ?? null; noteDefaults();
+      window.AwenTaskRead?.resend();
+      awenSupRead.onInfo(true); // 断线 / 重启时没送到的已读先补上，再算数字（supread.js）
       renderBanner();
       scheduleShell();
       updateBadge();
@@ -1057,6 +1093,8 @@ function onMessage(m) {
       else if (r.name === 'add') addpRefresh(r.id); // 添加项目页：电脑掉线 / 连上、项目列表变了要跟着变（addproj.js）
       else if (r.name === 'session' && r.taskId && !$('#s-title')) render();
       else if (r.name !== 'invite') {
+        // 直接打开会话链接时，初次 render 还没有会话的已读时间。
+        if (r.name === 'session' && $('#timeline .tl-loading')) AwenTaskRead.open(S.sessions.get(r.id));
         updateSessionHeader();
         markRead(r.id);
       }
@@ -1080,7 +1118,8 @@ function onMessage(m) {
     }
     case 'supervisor': {
       const wasSup = isSupView();
-      S.supervisor = m.supervisor;
+      S.supervisor = m.supervisor; noteDefaults();
+      awenSupRead.onInfo();
       scheduleShell();
       // 手机上总管上线 / 离线：首页在聊天和工人列表之间切换
       if (isSupView() !== wasSup && (route().name === 'home' || route().name === 'sup')) render();
@@ -1103,8 +1142,26 @@ function onMessage(m) {
       window.AwenTodo?.onList(m);
       break;
     }
+    case 'delegates': {
+      window.AwenDelegates?.onList(m);
+      break;
+    }
     case 'inbox': {
       window.AwenInbox?.onList(m);
+      break;
+    }
+    case 'mine_marks': {
+      window.AwenMine?.onMarks(m.marks);
+      break;
+    }
+    case 'classes': {
+      S.classes = m.classes ?? [];
+      onTasksChanged();
+      break;
+    }
+    case 'needs_order': {
+      S.needsOrder = m.order;
+      onTasksChanged();
       break;
     }
     case 'uasks': {
@@ -1157,6 +1214,7 @@ function onMessage(m) {
         list.more = m.more;
         list.loaded = true;
       }
+      if (list && m.sub) list.synced = true; // 断线期间的补齐了（supread.js 据此才敢算“前面都看过”）
       addEvents(m.sessionId, m.events);
       // 空历史或整页都已由实时推送送达时，addEvents 不会触发渲染。
       if (m.more != null && route().name === 'session' && route().id === m.sessionId && $('#timeline .tl-loading')) {
@@ -1166,6 +1224,10 @@ function onMessage(m) {
       // 实时推来的秘书消息（不是打开时拉的历史）：不在秘书聊天时电脑上右下角弹一条（未读数由 relay 的 supervisor 带来，supread.js）
       if (m.more == null && m.sessionId === S.supervisor?.id) for (const ev of m.events) awenSupRead.onLive(ev);
       if (m.more == null) window.AwenVoice?.onLive(m.sessionId, m.events); // 自动播报、通话里等回复（voice.js）
+      break;
+    }
+    case 'voice_stream': {
+      window.AwenVoice?.onStream?.(m);
       break;
     }
     case 'reply': {
@@ -1256,9 +1318,11 @@ function addEvents(sessionId, events) {
   if (inOrder) return appendToTimeline(fresh);
   const tl = $('#timeline');
   if (!tl) return;
-  const atBottom = isNearBottom(tl);
+  const reading = !tl.__stick;
+  const pos = reading && AwenScroll.save(tl);
   tl.innerHTML = '';
-  appendToTimeline(list, atBottom);
+  appendToTimeline(list, !reading);
+  if (reading) AwenScroll.restore(pos, tl);
 }
 
 // ============ 渲染：通用 ============
@@ -1284,6 +1348,7 @@ function renderBanner() {
   if (!S.token) return (b.innerHTML = '');
   const m = currentMachine();
   const anyOnline = S.machines.some((x) => x.online);
+  if (Date.now() < quietSwitchUntil && (!S.connected || (m && !m.online) || !anyOnline)) return;
   if (!S.connected) b.innerHTML = '<div class="banner warn">连接中断，正在重连…</div>';
   else if (m && !m.online) b.innerHTML = `<div class="banner warn">${esc(m.name)} 离线：可以查看历史，但无法启动任务</div>`;
   else if (m && netBad(m)) b.innerHTML = `<div class="banner warn">${esc(m.name)} ${esc(netBadText(m))}：新任务先排队，恢复后自动开始</div>`;
@@ -1366,6 +1431,7 @@ function render() {
     S.focusAsk = { id: r0.id, at: Date.now() };
     history.replaceState(history.state, '', `#/t/${encodeURIComponent(r0.id)}`);
   }
+  window.AwenSplit?.seed();
   S.sameView = S.shownHash === curHash();
   S.shownHash = S.navHash = curHash();
   S.shownRoute = route();
@@ -1400,6 +1466,7 @@ function render() {
   if (r.name === 'needs') return renderNeeds();
   if (r.name === 'todo' && window.AwenTodo) return AwenTodo.render();
   if ((r.name === 'inbox' || r.name === 'ibx') && window.AwenInbox) return AwenInbox.render();
+  if ((r.name === 'fbpool' || r.name === 'fbpool_item') && window.AwenQuickFeedback) return AwenQuickFeedback.render();
   if (r.name === 'pg') return renderProjGroup(r.id);
   if (r.name === 'project') return renderProject(r.id);
   if (r.name === 'new') return renderNew(r.id);
@@ -2052,11 +2119,12 @@ function sessionMenu(id) {
       { label: '恢复最近的任务快照', sub: '仅恢复文件，保留对话。操作前需确认', disabled: s.state === 'running', fn: () => rollbackLast(id) },
     ] : []),
     { label: '改动 · 提交 · PR', fn: () => go(`#/s/${id}/diff`) },
-    { label: '文件', sub: '只读浏览这个执行 AI 工作目录里的文件', fn: () => go(`#/s/${id}/files`) },
-    { label: '终端', sub: termCount(id) ? `开着 ${termCount(id)} 个终端` : '在这个执行 AI 的目录里开终端', fn: () => go(`#/s/${id}/term`) },
+    { label: '文件', sub: '只读浏览这个事项工作目录里的文件', fn: () => go(`#/s/${id}/files`) },
+    { label: '终端', sub: termCount(id) ? `开着 ${termCount(id)} 个终端` : '在这个事项的工作目录里开终端', fn: () => go(`#/s/${id}/term`) },
     { label: '在这个项目里新建会话', fn: () => go(`#/new/${encodeURIComponent(s.projectId)}`) },
     { label: stepsOpen ? '收起全部过程' : '展开全部过程', disabled: !groups.length, fn: () => groups.forEach((g) => AwenReply.setOpen(g, !stepsOpen)) },
     { label: '按路径打开文件…', sub: '图片、视频、PDF 或文本', fn: openFilePrompt },
+    ...(window.AwenQuickFeedback ? [{ label: '反馈当前事项的问题', sub: '自动带脱敏现场和最近报错发给开发者', fn: () => window.AwenQuickFeedback.openForTask(t || owner, id) }] : []),
   ]);
 }
 
@@ -2672,10 +2740,10 @@ function renderSession(id) {
   view.innerHTML = `
     <div class="session">
       <header class="bar">
-        <button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}
+        <button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}<span id="s-exit"></span>
         <div class="title" id="s-title"></div>
         <span id="s-pill"></span>
-        <span id="s-task-control" hidden></span>
+        <span id="s-task-control" hidden></span><span id="s-split"></span>
         <button class="icon-btn" data-action="session-menu" aria-label="更多">${ic('more')}</button>
       </header>
       <div id="peer-review" hidden></div>
@@ -2683,9 +2751,10 @@ function renderSession(id) {
       <div class="muted small" style="padding:3px 14px" id="sw-worker"></div>
       <div id="ws-box" class="ws-box" hidden></div>
       ${window.artBarHtml?.('session', id) ?? ''}
+      ${window.AwenMine?.barHtml(id) ?? ''}
       <div class="timeline-wrap">
-        <main class="timeline" id="timeline">${showCached ? '' : '<div class="tl-loading"><span class="spinner"></span>正在加载对话…</div>'}</main>
-        <button class="to-bottom" id="to-bottom" data-action="to-bottom" hidden>${ic('down')}新消息</button>
+        <main class="timeline session-timeline" tabindex="0" id="timeline">${showCached ? '' : '<div class="tl-loading"><span class="spinner"></span>正在加载对话…</div>'}</main>
+        <button class="to-bottom" id="to-bottom" data-action="to-bottom" aria-label="回到底部" title="回到底部" hidden>${ic('down')}</button>
       </div>
       ${pinHtml('s-pin', '')}
       <footer class="composer">
@@ -2729,33 +2798,113 @@ function renderSession(id) {
     wsSend({ t: 'set_model', sessionId: id, model: model || undefined, effort: effort || null });
     toast(`下一条消息起使用 ${modelName(model)}${effort ? ` · 思考${mpEffLabel(effort)}` : ''}`);
   };
-  updateSessionHeader();
   const tl = $('#timeline');
-  // 输入卡片变高（附件、多行输入）时时间线变矮：原来在底部的，继续贴着底部，最后一行不被挤出视野
-  let stick = true;
+  // 禁用浏览器锚定后，图片撑高只改变底部距离。滚轮、触摸、键盘、滚动条
+  // 真正向上翻时 scrollTop 才会减小。内容收缩把位置截到新底部时仍要跟随。
+  tl.__stick = true;
+  let lastTop = tl.scrollTop;
+  let anchor;
+  tl.__bottom = () => {
+    anchor = null;
+    tl.__stick = true;
+    tl.scrollTop = tl.scrollHeight;
+    lastTop = tl.scrollTop;
+  };
+  // 用户上翻后，保持正在读的那一行。只补偿它上方内容的高度变化。
+  const readingAnchor = () => {
+    const top = tl.getBoundingClientRect().top;
+    for (const el of tl.children) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height && rect.bottom > top) return { el, offset: rect.top - top };
+    }
+  };
+  tl.__align = (el, offset) => {
+    tl.__stick = false;
+    const delta = el.getBoundingClientRect().top - tl.getBoundingClientRect().top - offset;
+    if (Math.abs(delta) >= 1) tl.scrollTop += delta;
+    lastTop = tl.scrollTop;
+    anchor = { el, offset };
+  };
+  // load / ResizeObserver 有时先于 scroll 到达，不能把刚开始的上翻拉回底部。
+  const trackScroll = () => {
+    const top = tl.scrollTop;
+    if (top === lastTop) return;
+    const bottom = tl.scrollHeight - tl.clientHeight - top <= 1;
+    if (bottom) tl.__stick = true;
+    else if (top < lastTop) tl.__stick = false;
+    lastTop = top;
+    anchor = tl.__stick ? null : readingAnchor();
+  };
+  tl.__trackScroll = trackScroll;
   tl.addEventListener('scroll', () => {
-    stick = isNearBottom(tl);
-    if (stick) $('#to-bottom').hidden = true;
+    trackScroll();
+    syncBottomButton(tl);
     sessionPinSync();
   }, { passive: true });
+  const alignTimeline = () => {
+    trackScroll();
+    if (tl.__stick) tl.__bottom();
+    else if (anchor?.el.isConnected) tl.__align(anchor.el, anchor.offset);
+  };
+  tl.addEventListener('load', (e) => {
+    trackScroll();
+    if (e.target.matches?.('.dl-img')) e.target.style.removeProperty('height');
+    alignTimeline();
+  }, true);
   const ro = new ResizeObserver(() => {
-    if (!tl.isConnected) return ro.disconnect();
-    if (stick) tl.scrollTop = tl.scrollHeight;
+    if (!tl.isConnected) {
+      rows.disconnect();
+      return ro.disconnect();
+    }
+    alignTimeline();
+  });
+  const rows = new MutationObserver((changes) => {
+    for (const { addedNodes, removedNodes } of changes) {
+      for (const node of removedNodes) if (node.nodeType === 1) ro.unobserve(node);
+      for (const node of addedNodes) if (node.nodeType === 1) ro.observe(node);
+    }
   });
   ro.observe(tl);
+  rows.observe(tl, { childList: true });
+  updateSessionHeader();
   if (showCached) appendToTimeline(cached, true);
   updateSessionPending(s);
   subscribe(id);
   watchSessionHistory(id, tl);
-  if (!AwenTaskRead.took(id)) tl.scrollTop = tlScroll.get(id) ?? tl.scrollHeight; // 已经滚到“以下为新消息”的不再拉回去
-  AwenTaskRead.jump(tl, id);
+  tl.__bottom();
   bindComposer(ta);
   if (isDesk() && !S.kbNav && document.activeElement === document.body) ta.focus({ preventScroll: true });
   markRead(id);
   if (directTask?.direct) AwenTaskRead.seeTask(directTask); // 事项下面别的会话也算看过（taskread.js）
 }
 
+function syncBottomButton(tl, unread) {
+  const btn = tl.parentElement?.querySelector('#to-bottom');
+  if (!btn) return;
+  const gap = tl.scrollHeight - tl.scrollTop - tl.clientHeight;
+  const atBottom = tl.__stick ?? (gap < 120);
+  if (atBottom) delete btn.dataset.unread;
+  else if (unread !== undefined) btn.toggleAttribute('data-unread', unread);
+  const dotted = btn.hasAttribute('data-unread');
+  btn.hidden = atBottom || (!dotted && gap < 120);
+  const label = dotted ? '有新消息，回到底部' : '回到底部';
+  if (btn.title !== label) {
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+}
+
+function returnToBottom(tl) {
+  if (tl.__bottom) tl.__bottom();
+  // 未读消息滚过视口时，沿用主聊天已有的可见性判断。
+  else if (tl.parentElement.querySelector('#to-bottom[data-unread]')) tl.scrollTo({ top: tl.scrollHeight, behavior: 'smooth' });
+  else tl.scrollTop = tl.scrollHeight;
+  syncBottomButton(tl);
+}
+
 function isNearBottom(tl) {
+  tl.__trackScroll?.();
+  if (tl.__stick != null) return tl.__stick; // 事项页所有追加路径沿用同一状态，主聊天仍按距离判断
   return tl.scrollHeight - tl.scrollTop - tl.clientHeight < 120;
 }
 
@@ -2780,7 +2929,7 @@ function tickWorking() {
     tmp.innerHTML = `<div id="working" class="working" role="status"><span class="working-mark" aria-hidden="true">✻</span><span class="working-text" id="working-text"></span><span class="working-time" id="working-time"></span></div>`;
     w = tmp.firstElementChild;
     tl.insertBefore(w, pb);
-    if (stick) tl.scrollTop = tl.scrollHeight;
+    if (stick) tl.__bottom();
   } else if (w.nextElementSibling !== pb) tl.insertBefore(w, pb);
   const start = runStartTs(r.id);
   $('#working-time').textContent = start ? fmtDuration(Math.max(0, Date.now() - start)) : '';
@@ -2805,6 +2954,10 @@ function updateSessionHeader() {
   const control = $('#s-task-control');
   control.hidden = !t || t.status === 'closed';
   if (!control.hidden) control.innerHTML = `<button class="link" data-action="task-pause" data-id="${esc(t.id)}" data-pause="${t.pauseState ? 0 : 1}">${t.pauseState ? '恢复' : '暂停'}</button>`;
+  const split = AwenCalm.splitForSession(s.id); // 电脑：「并排对照」（homecalm.js）
+  if ($('#s-split').innerHTML !== split) $('#s-split').innerHTML = split;
+  const exit = owner ? AwenCalm.exitBtn() : ''; // 电脑：「退出」回 Awen 聊天（homecalm.js）
+  if (!!exit !== !!$('#s-exit').firstChild) $('#s-exit').innerHTML = exit;
   $('#s-title').innerHTML = `<span class="session-name">${t ? tnoHtml(t) + esc(t.title) : esc(shortTitle(s.title))}</span><small>${EMBED && t ? tnoHtml(t) : ''}${esc(
     [projectLabel(s.projectId), s.peer ? '协作 · ' + s.peer.owner + ' · ' + s.peer.model : s.actualModel && mpName(s.actualModel)] // 分支名放在“⋯”菜单里；型号显示原始编号
       .filter(Boolean)
@@ -2815,13 +2968,14 @@ function updateSessionHeader() {
   sessionTaskLink(s);
   window.AwenTitles?.paintBar(t); // 改过名的事项：标题栏下面一行“原名：…”
   $('#s-model').textContent = s.model ? modelName(s.model) : s.actualModel ? mpName(s.actualModel) : '默认';
-  if (t && !s.fixedModel) $('#s-model').textContent = modelName(lmDefault());
+  if (t && !s.fixedModel) $('#s-model').textContent = modelName((s.quotaFrom != null && s.model) || lmDefault());
   $('#s-model-sel').value = t && !s.fixedModel ? '' : s.model ?? '';
   $('#s-effort-sel').value = s.effort ?? '';
   $('#s-eff-wrap').innerHTML = mpEffortChip(mpEffModel(s.model, s.actualModel), s.effort ?? '', 's-effort-pick', 'model-pick pick mp-btn mp-eff');
   $('#s-pill').innerHTML = s.archivedAt ? '<span class="pill">已归档</span>' : sessionPill(s);
   if (t && (t.status === 'closed' || t.pauseState)) $('#s-pill').innerHTML = '<span class="pill">' +
-    (t.status === 'closed' ? '已关闭' : '已暂停') + '</span>';
+    (t.status === 'closed' ? '已完成' : t.takenOver ? esc(takenText(t)) : '已暂停') + '</span>';
+  else if (t && AwenQuiet.of(t) === 'watch') $('#s-pill').innerHTML = `<span class="pill">${AwenQuiet.LABEL.watch}</span>`;
   const running = s.state === 'running';
   // 用量按钮：显示上下文百分比；额度快用完时也提醒
   const c = s.context;
@@ -2832,7 +2986,7 @@ function updateSessionHeader() {
   chip.title = tip;
   chip.setAttribute('aria-label', tip);
   chip.querySelector('.ring').outerHTML = ctxRing(c?.percent);
-  $('#ctx-text').textContent = quotaHot ? (q5.percent >= 100 ? '额度用完' : `额度 ${q5.percent}%`) : '';
+  $('#ctx-text').textContent = quotaHot ? (q5.percent >= 100 ? (q5.codex ? (q5.credits?.state === 'available' ? '用积分' : '订阅用完') : '额度用完') : `额度 ${q5.percent}%`) : '';
   chip.className = `ctx-btn ${level(Math.max(c?.percent ?? 0, quotaHot ? q5.percent : 0))}`;
   const hint = $('#plan-hint');
   hint.hidden = !t?.discussing || !!t.pauseState || t.status === 'closed';
@@ -2841,7 +2995,7 @@ function updateSessionHeader() {
     if (hint.querySelector('button')?.textContent !== label)
       hint.innerHTML = `讨论方案中 · 暂不执行<button type="button" class="link" data-action="plan-start">${label}</button>`;
   }
-  $('#msg').placeholder = t?.pauseState ? '请先恢复事项' : t?.status === 'closed' ? '发送消息会重新打开事项' : running ? (s.queuePaused ? '待发消息已暂停' : s.injectBlocked ? '本轮结束后自动发送…' : '执行 AI 在忙：发出后先排队，可点「立即发送」…') : '继续追问…';
+  $('#msg').placeholder = t?.pauseState ? '请先恢复事项' : t?.status === 'closed' ? '发送消息会重新打开事项' : running ? (s.queuePaused ? '待发消息已暂停' : s.injectBlocked ? '本轮结束后自动发送…' : '正在处理中：发出后先排队，可点「立即发送」…') : '继续追问…';
   peerSession(s);
   renderQueue(s);
   updateSendState();
@@ -2852,8 +3006,12 @@ function updateSessionHeader() {
 /** 会话页顶栏的状态：在等你时写要你做什么（不再出现“完成”和下面“需要你决定”打架）；空闲写“停下了” */
 function sessionPill(s) {
   if (s.switchWait && !s.queuePaused) return '<span class="pill s-wait">'+(s.switchWait.backup ? '等你选模型' : '等模型恢复')+'</span>';
+  const askPill = window.AwenTaskDetail?.sessionPillHtml(s);
+  if (askPill) return askPill;
+  if (s.pending?.held) return '<span class="pill s-idle">等 Awen 定</span>';
   if (s.pending && !sysWaiting(s)) return `<span class="pill s-wait">${esc((PENDING_TAG[s.pending.kind] ?? ['等你处理'])[0].replace('需要你决定', '等你决定'))}</span>`;
   if (s.state === 'running') return '<span class="pill s-running">在跑</span>';
+  if (s.resWait?.cap && !s.queuePaused) return '<span class="pill s-idle">等 Claude 空位</span>';
   if (s.state === 'idle') return `<span class="pill s-idle${isUnread(s) ? ' unread' : ''}">${isUnread(s) ? '新完成' : '停下了'}</span>`;
   return pill(s.state);
 }
@@ -2868,15 +3026,17 @@ function updateSessionPending(s) {
   // 旧报告仍可查阅，但归入事项后不再把历史选项画成给用户的指令。
   const owned = !!taskOfSession(s.id)?.leadId;
   for (const note of tl.querySelectorAll('.note.report.r-needs_decision')) {
-    note.querySelector('b').textContent = owned ? '执行 AI 请求决定（由事项负责 AI 处理）' : '需要你决定';
+    note.querySelector('b').textContent = owned ? '事项请求决定（由 Awen 处理）' : '需要你决定';
     const options = note.querySelector('.muted');
     if (options) options.hidden = owned;
   }
   let pb = tl.querySelector(':scope > #pending-box');
-  const html = tl.querySelector('.tl-loading') ? '' : s.pending ? decisionCard(s, { chat: false, where: false }) : '';
+  const fallbackHtml = s.pending ? decisionCard(s, { chat: false, where: false }) : '';
+  const html = tl.querySelector('.tl-loading') ? '' : (window.AwenTaskDetail ? window.AwenTaskDetail.pendingBoxHtml(s, fallbackHtml) : fallbackHtml) || AwenQuiet.recheckHtml(taskOfSession(s.id));
   if (!html) {
     pb?.remove();
     tl.querySelectorAll('.note.report.dup').forEach((n) => n.classList.remove('dup'));
+    window.AwenTaskDetail?.syncTurnNotices(tl, s);
     return sessionPinSync();
   }
   const stick = isNearBottom(tl);
@@ -2890,7 +3050,8 @@ function updateSessionPending(s) {
   // 最后那条“需要你决定 / 卡住了”的说明和下面的卡片是同一件事：只留卡片
   const notes = tl.querySelectorAll('.note.report.r-needs_decision, .note.report.r-blocked');
   notes.forEach((n, i) => n.classList.toggle('dup', !!s.pending && i === notes.length - 1));
-  if (stick) tl.scrollTop = tl.scrollHeight;
+  window.AwenTaskDetail?.syncTurnNotices(tl, s);
+  if (stick) tl.__bottom();
   sessionPinSync();
 }
 
@@ -2899,8 +3060,9 @@ function sessionPinSync() {
   if (!pin) return;
   const pb = $('#timeline > #pending-box');
   const s = S.sessions.get(route().id);
-  if (!pb || !s?.pending) return void (pin.hidden = true);
-  const text = `${(PENDING_TAG[s.pending.kind] ?? ['需要你'])[0]}：${String(s.pending.text ?? '').split('\n')[0]}`;
+  const askPin = window.AwenTaskDetail?.pinText(s);
+  if (!pb || (!s?.pending && !askPin)) return void (pin.hidden = true);
+  const text = askPin || `${s.pending.held ? 'Awen 先定' : (PENDING_TAG[s.pending.kind] ?? ['需要你'])[0]}：${AwenCardMd.plain(s.pending.text).split('\n')[0]}`;
   const sp = pin.querySelector('span');
   if (sp.textContent !== text) sp.textContent = text;
   pinSync($('#timeline'), pb, pin);
@@ -2932,7 +3094,7 @@ function sendMessage(now = false) {
   const id = route().id;
   const ta = $('#msg');
   const owner = taskOfSession(id);
-  if (owner?.direct && owner.pauseState && !/^(继续|恢复|恢复推进|继续执行)$/.test(ta.value.trim())) return toast('事项已暂停，点上方恢复后再发送');
+  if (owner?.direct && owner.pauseState && !/^(继续|恢复|恢复推进|继续执行)$/.test(ta.value.trim()) && !/接手|接管|替代|取代|一起做|[并合归][进到入给]|停掉|停了|不(?:用|要|想)?再?(?:做|搞|弄|推|继续)|不要了|作废|放弃|取消|撤掉|关[掉闭了上]|结束/.test(ta.value)) return toast('事项已暂停，点上方恢复后再发送');
   // 整条消息就是一个命令（/commit 等）：执行命令，不发给 Claude
   const cmd = COMMANDS.find((c) => c.cmd === ta.value.trim() && !c.passThrough);
   if (cmd && !attReady(id).length) {
@@ -2942,7 +3104,7 @@ function sendMessage(now = false) {
     return runCommand(cmd, id);
   }
   if (attBusy(id)) return toast('附件还在上传，请稍等');
-  if (S.sessions.get(id)?.peer && attReady(id).length) return toast('协作事项只支持文字，请移除附件');
+  if (!peerCanAttach(S.sessions.get(id)) && attReady(id).length) return toast('同意对方的型号读你电脑上的文件后才能带附件，请先移除附件');
   const text = withAttachments(window.AwenVoice?.wrap(ta.value.trim()) ?? ta.value.trim(), id); // 输入框挂着原声：拼上语音标记（voice.js）
   if (!text) return;
   const m = machineOf(S.sessions.get(id)?.projectId);
@@ -2957,7 +3119,7 @@ function sendMessage(now = false) {
   clearAttachments(id);
   renderTray();
   const tl = $('#timeline');
-  tl.scrollTop = tl.scrollHeight;
+  tl.__bottom();
 }
 
 function appendToTimeline(events, initial = false, keepScroll = false) {
@@ -2988,12 +3150,12 @@ function appendToTimeline(events, initial = false, keepScroll = false) {
   if (queue) tl.append(queue);
   else renderQueue(S.sessions.get(route().id));
   if (focus) focus.focus({ preventScroll: true });
-  if (pb) tl.append(pb);
-  else if (route().name === 'session') updateSessionPending(S.sessions.get(route().id)); // 刚加载完 / 整段重画：补上卡片
+  if (route().name === 'session') updateSessionPending(S.sessions.get(route().id)); // 每次追加事件后同步卡片位置与去重状态
+  else if (pb) tl.append(pb);
+  if (sid && (initial || keepScroll || events.length > 1)) window.AwenQuote?.decorate();
   if (keepScroll) return tickWorking();
-  if (nearBottom) tl.scrollTop = tl.scrollHeight;
-  else $('#to-bottom').hidden = false;
-  if (sid) AwenTaskRead.jump(tl, sid); // 打开后分隔线第一次画出来：滚过去（只一次）
+  if (nearBottom) tl.__bottom();
+  else syncBottomButton(tl, true);
   tickWorking();
 }
 
@@ -3047,8 +3209,9 @@ function settlePending(tl) {
   for (const g of tl.querySelectorAll('.steps.pending')) updateSteps(g);
 }
 
-function workerReply(text, cls) {
-  return `<div class="msg assistant md ${cls}"><div class="md-body">${markdown(text)}</div>${mediaStrip(sessionProject(), text)}</div>`; // 复制 / 回复在 quote.js 的图标行里
+/** ts 是这条消息自己的时间；没有就只写名字。中间进度的抬头由 style.css 藏着（.progress），定为回复才露出来 */
+function workerReply(text, cls, ts) {
+  return `<div class="msg assistant md ${cls}"><div class="sup-who">${ic('mark')}<span>Awen</span>${ts ? `<time>${fmtClock(ts)}</time>` : ''}</div><div class="md-body">${markdown(text)}</div>${mediaStrip(sessionProject(), text)}</div>`; // 复制 / 回复在 quote.js 的图标行里
 }
 
 const REPORT_TOOL = 'mcp__errand__report_status';
@@ -3057,12 +3220,12 @@ const REPORT_TOOL = 'mcp__errand__report_status';
 function showCoordination(tl, ev) {
   const c = ev.coordination;
   const box = document.createElement('details');
-  box.className = 'coordination turn-stop';
-  box.innerHTML = `<summary><span>Awen 推进过 · ${esc(c.reason.length <= 16 ? c.reason : c.action)}</span></summary>
-    <div><b>依据 · ${esc(c.basis.who)}　${fmtClock(c.basis.ts)}</b>${esc(c.basis.text)}</div>
-    <div><b>Awen 的判断</b>${esc(c.reason)}</div>
-    <div><b>发给事项 AI 的原话　${fmtClock(ev.ts)}</b>${esc(ev.text)}</div>
-    <div><b>事项 AI 的回应</b><span>已发出，等待接收</span></div>`;
+  box.className = 'coordination run-log';
+  box.innerHTML = `<summary><span>系统复核 · ${esc(c.reason.length <= 16 ? c.reason : c.action)}</span></summary>
+    <div><b>复核依据 · ${esc(c.basis.who)}　${fmtClock(c.basis.ts)}</b>${esc(c.basis.text)}</div>
+    <div><b>复核判断</b>${esc(c.reason)}</div>
+    <div><b>补跑指令　${fmtClock(ev.ts)}</b>${esc(ev.text)}</div>
+    <div><b>结果</b><span>已发出，等待接收</span></div>`;
   tl.append(box);
   tl.__coordination = box;
 }
@@ -3147,12 +3310,13 @@ function renderEvent(tl, ev) {
     return;
   }
   updateCoordination(tl, ev);
+  if (ev.kind === 'user' || (ev.kind === 'result' && !ev.ok) || (ev.kind === 'status' && ev.state !== 'running')) AwenReply.markTail(tl);
   if (ev.kind === 'user' && ev.source === 'secretary' && ev.coordination?.basis) return showCoordination(tl, ev);
   const add = (html) => tl.insertAdjacentHTML('beforeend', html);
   switch (ev.kind) {
     case 'user': {
       // 旧消息里是“秘书补充背景”，一样认
-      const mk = ['secretary', 'supervisor'].includes(ev.source) ? /\n\n(?:Awen |秘书)补充背景（不扩大用户授权）：/.exec(ev.text) : null;
+      const mk = ['secretary', 'supervisor', 'delegate'].includes(ev.source) ? /\n\n(?:Awen |秘书)补充背景（不扩大用户授权）：/.exec(ev.text) : null;
       const split = mk ? mk.index : -1;
       const marker = mk ? mk[0] : '';
       const words = split > 0 ? ev.text.slice(0, split) : ev.text;
@@ -3162,18 +3326,18 @@ function renderEvent(tl, ev) {
       const atts = i < 0 ? '' : userAttachments(words.slice(i));
       // 负责 AI 发给这个工人的：标“负责 AI”（不是你说的）
       if (ev.source === 'lead')
-        return add(`<div class="msg user role-lead${atts ? ' has-atts' : ''}"><div class="msg-src">${roleTag('lead')}<span>发给执行 AI 的</span>${nowTagHtml(ev)}</div>${atts}${esc(body)}<div class="msg-time">${fmtClock(ev.ts)}</div></div>`);
+        return add(`<div class="msg user role-lead${atts ? ' has-atts' : ''}"><div class="msg-src">${roleTag('lead')}<span>发给事项的</span>${nowTagHtml(ev)}</div>${atts}${esc(body)}<div class="msg-time">${fmtClock(ev.ts)}</div></div>`);
       const qt = window.AwenQuote?.split(body); // 引用回复：relay 拼在正文前面的那段画成引用块（quote.js）
-      const src = { secretary: 'Awen 转达', supervisor: 'Awen 转达', 'supervisor-button': '你点了 Awen 的按钮', 'auto-resume': '被打断后自动继续（系统发的）', 'artifact-check': '交互稿编译失败，系统自动发回', 'deliver-limit': '成品超出显示上限，系统自动告知', 'wait-wake': '在等的事没人叫醒，系统叫它查结果' }[ev.source];
+      const src = { secretary: '来自主聊天', supervisor: '来自主聊天', 'supervisor-button': '你点了 Awen 的按钮', 'auto-resume': '被打断后自动继续（系统发的）', 'artifact-check': '成品校验失败，系统自动发回', 'deliver-limit': '成品超出显示上限，系统自动告知', 'wait-wake': '在等的事没人叫醒，系统叫它查结果', delegate: '发起人通过你的代表说的' }[ev.source];
       const vo = !src && !atts && window.AwenVoice?.userHtml(ev, qt ? qt.body : body, qt?.html ?? ''); // 语音消息（voice.js）
       if (vo) return add(vo);
-      return add(`<div class="msg user${atts ? ' has-atts' : ''}${src ? ' from-sup' : ''}">${src ? `<div class="msg-src">${ic('mark')}${src}</div>` : ''}${qt?.html ?? ''}${atts}${esc(qt ? qt.body : body)}${context}<div class="msg-time">${nowTagHtml(ev)}${fmtClock(ev.ts)}</div></div>`);
+      return add(`<div class="msg user${atts ? ' has-atts' : ''}${src ? ' from-sup' : ''}">${src ? `<div class="msg-src">${ic('mark')}${src}</div>` : ''}${qt?.html ?? ''}${atts}${artifactImplHtml(body) ?? artifactNotesHtml(body) ?? esc(qt ? qt.body : body)}${context}<div class="msg-time">${nowTagHtml(ev)}${fmtClock(ev.ts)}</div></div>`);
     }
     case 'deliver':
       return add(deliverHtml(ev));
     case 'text':
       if (AwenReply.isBlank(ev.text)) return; // “<br>”、零宽字符之类的占位
-      add(workerReply(ev.text, 'progress'));
+      add(workerReply(ev.text, 'progress', ev.ts));
       tl.lastElementChild.__ev = ev;
       if (AwenReply.hasDone(tl)) AwenReply.settle(tl); // 声明做完之后又写了一段：和声明只留一段（见 turnreply.js）
       return;
@@ -3209,7 +3373,7 @@ function renderEvent(tl, ev) {
         <button class="link small" data-action="rollback" data-commit="${esc(ev.commit)}">${ev.reason === 'task' ? '回滚到这之前' : '撤销这次回滚'}</button></div>`);
     }
     case 'snapshot_skipped':
-      return add(`<div class="note muted">${esc(ev.reason)}</div>`);
+      return add(`<div class="note muted run-log sys-meta">${esc(ev.reason)}</div>`);
     case 'rollback':
       return add(`<div class="note">${ic('undo')}已回滚到快照 ${esc(ev.commit.slice(0, 7))}</div>`);
     case 'result': {
@@ -3224,15 +3388,18 @@ function renderEvent(tl, ev) {
         while (last?.matches('.deliver')) last = last.previousElementSibling;
         if (last?.__sealed) return; // 后台任务叫醒的一轮什么都没说：不再多报一次完成
         const reply = AwenReply.finish(tl, ev.summary, (text) => {
-          add(workerReply(text, 'progress'));
-          tl.lastElementChild.__ev = { kind: 'text', text };
+          add(workerReply(text, 'progress', ev.ts));
+          tl.lastElementChild.__ev = { kind: 'text', text, ts: ev.ts };
         });
         if (reply) {
           const toggle = reply.__runToggle;
           if (meta && toggle) {
-            if (ev.durationMs != null) toggle.textContent = '用时 ' + fmtDuration(ev.durationMs);
-            toggle.title = '查看过程 · ' + meta;
-            toggle.setAttribute('aria-label', toggle.title);
+            if (window.AwenTurnSummary) window.AwenTurnSummary.setDuration(toggle, ev.durationMs != null ? fmtDuration(ev.durationMs) : '', meta);
+            else {
+              if (ev.durationMs != null) toggle.textContent = '用时 ' + fmtDuration(ev.durationMs);
+              toggle.title = '查看过程 · ' + meta;
+              toggle.setAttribute('aria-label', toggle.title);
+            }
           } else if (meta) reply.dataset.meta = meta; // quote.js 图标行悬停时显示
           return;
         }
@@ -3242,18 +3409,20 @@ function renderEvent(tl, ev) {
     }
     case 'error':
       return add(`<div class="note err-text">${ic('alert')}<span>${esc(ev.message)}</span></div>`);
-    case 'notice':
-      if (ev.handoff) return add(`<div class="note handoff-line">${ic('ok')}<span>${esc(ev.text)}</span></div>`);
-      return add(`<div class="note muted run-log"><span>${esc(ev.text)}</span></div>`);
+    case 'notice': {
+      if (ev.echo && window.AwenEcho) return add(AwenEcho.html(ev)); // Awen 替执行 AI 回你的（pageecho.js）
+      if (ev.handoff) return add(`<div class="note handoff-line">${ic('ok')}<span>${esc(AwenCardMd.plain(ev.text))}</span></div>`);
+      const role = window.AwenTaskDetail?.noticeRole(ev.text) || '';
+      return add(`<div class="note muted run-log"${role ? ` data-td-notice="${role}"` : ''}><span>${esc(role ? AwenCardMd.plain(ev.text) : ev.text)}</span></div>`);
+    }
     case 'report': {
-      if (ev.status === 'done' && ev.text) {
-        add(workerReply(ev.text, 'r-done'));
+      if (ev.text && !AwenReply.isBlank(ev.text)) {
+        add(workerReply(ev.text, 'r-done', ev.ts));
         tl.lastElementChild.__ev = ev;
         return void AwenReply.settle(tl);
       }
       const [icon, label] = { done: ['ok', '做完了'], waiting: ['pause', '等待中'], needs_decision: ['bell', '需要你决定'], blocked: ['pause', '停下了'] }[ev.status] ?? ['alert', ev.status];
-      const opts = ev.options?.length ? `<span class="muted">（${ev.options.map(esc).join(' / ')}）</span>` : '';
-      add(`<div class="note report r-${esc(ev.status)}">${ic(icon)}<b>${esc(label)}</b><span>${esc(ev.text)}</span>${opts}</div>`);
+      add(`<div class="note report r-${esc(ev.status)}">${ic(icon)}<b>${esc(label)}</b></div>`);
       tl.lastElementChild.__ev = ev;
       return;
     }
@@ -3264,7 +3433,7 @@ function renderEvent(tl, ev) {
         const copied = Number(ev.copied) || 0;
         const dirty = Number(ev.mainDirty) || 0;
         if (copied) parts.push(`带进了 ${copied} 个被忽略的本地文件`);
-        if (dirty) parts.push(`主目录有 ${dirty} 处没提交的改动，执行 AI 看不到`);
+        if (dirty) parts.push(`主目录有 ${dirty} 处没提交的改动，这里看不到`);
       } else parts.push(esc(ev.note || '在项目目录里干活'));
       return add(`<div class="note ws-note${ev.mainDirty ? '' : ' run-log'}">${ic('git')}<span>${parts.join(' · ')}</span></div>`);
     }
@@ -3294,23 +3463,26 @@ function miniDiff(oldStr, newStr) {
 
 function toolCard(ev, projectId) {
   const i = ev.input ?? {};
+  const projPath = S.projects.find((p) => p.id === projectId)?.path;
+  const sp = (p) => window.AwenTaskDetail ? window.AwenTaskDetail.shortPath(p, projPath) : p;
+  const sc = (c) => window.AwenTaskDetail ? window.AwenTaskDetail.shortCmd(c, projPath) : c;
   let icon = 'tool';
   let label = ev.name;
   let body = '';
   switch (ev.name) {
     case 'Read':
-      icon = 'read'; label = `读取 ${i.file_path}`; body = mediaPreview(projectId, i.file_path); break;
+      icon = 'read'; label = `读取 ${sp(i.file_path)}`; body = mediaPreview(projectId, i.file_path); break;
     case 'Write':
-      icon = 'write'; label = `写入 ${i.file_path}`;
+      icon = 'write'; label = `写入 ${sp(i.file_path)}`;
       body = mediaKind(i.file_path) ? mediaPreview(projectId, i.file_path) : `<pre>${esc(i.content)}</pre>`; break;
     case 'Edit':
-      icon = 'edit'; label = `编辑 ${i.file_path}`; body = miniDiff(i.old_string, i.new_string); break;
+      icon = 'edit'; label = `编辑 ${sp(i.file_path)}`; body = miniDiff(i.old_string, i.new_string); break;
     case 'MultiEdit':
-      icon = 'edit'; label = `编辑 ${i.file_path}`;
+      icon = 'edit'; label = `编辑 ${sp(i.file_path)}`;
       body = (i.edits ?? []).map((e) => miniDiff(e.old_string, e.new_string)).join(''); break;
     case 'Bash':
     case 'PowerShell':
-      icon = 'terminal'; label = i.description || i.command; body = `<pre class="cmd">$ ${esc(i.command)}</pre>`; break;
+      icon = 'terminal'; label = sc(i.description || i.command); body = `<pre class="cmd">$ ${esc(i.command)}</pre>`; break;
     case 'Glob':
       icon = 'search'; label = `查找文件 ${i.pattern}`; break;
     case 'Grep':
@@ -3331,6 +3503,10 @@ function toolCard(ev, projectId) {
       icon = 'globe'; label = `读取网页 ${i.url}`; break;
     case 'WebSearch':
       icon = 'globe'; label = `搜索网页 ${i.query}`; break;
+    case 'mcp__errand__declare_changes':
+      icon = 'edit'; label = `报要改的：${(i.items ?? []).map((x) => x.target).join('、')}`; body = `<div class="md-body">${markdown([...(i.items ?? []).map((x) => `- ${x.target}${x.change ? `：${x.change}` : ''}`), i.beyond_goal && `\n超出目标：${i.beyond_goal}`].filter(Boolean).join('\n'))}</div>`; break;
+    case 'mcp__errand__ask_awen':
+      icon = 'chat'; label = `后台协调：${i.title ?? ''}`; body = `<div class="md-body">${markdown([i.text, ...(i.options ?? []).map((o) => `- ${o}`)].filter(Boolean).join('\n\n'))}</div>`; break;
     default:
       body = `<pre>${esc(JSON.stringify(i, null, 2))}</pre>`;
   }
@@ -3353,6 +3529,7 @@ const MEDIA_EXT = {
   video: ['mp4', 'm4v', 'webm', 'mov', 'mkv'],
   audio: ['mp3', 'wav', 'ogg', 'm4a'],
   pdf: ['pdf'],
+  ppt: ['ppt', 'pptx'],
 };
 const ALL_MEDIA_EXT = Object.values(MEDIA_EXT).flat().join('|');
 
@@ -3388,7 +3565,13 @@ function mediaPreview(projectId, p) {
     : kind === 'audio' ? `<audio src="${url}" controls preload="none"></audio>`
     : '';
   const orig = kind === 'image' ? ' · 原图' : kind === 'video' ? ' · 原视频' : '';
-  return `<figure class="media">${el}<figcaption><a href="${url}" target="_blank" rel="noopener">${kind === 'pdf' ? ic('read') : ''}${esc(p)}${orig}</a></figcaption></figure>`;
+  const capLink =
+    kind === 'pdf' || kind === 'ppt'
+      ? `<a href="${url}" data-action="media-${kind}" data-url="${url}" data-title="${esc(p)}">${ic('read')}${esc(p)}</a>`
+      : kind === 'image'
+        ? `<a href="${url}" data-action="media-orig" data-src="${small}" data-full="${url}">${esc(p)}${orig}</a>`
+        : `<a href="${url}" target="_blank" rel="noopener">${esc(p)}${orig}</a>`;
+  return `<figure class="media">${el}<figcaption>${capLink}</figcaption></figure>`;
 }
 
 /** 点播放：电脑先压缩视频（显示进度），压好后再开始边下边播。 */
@@ -3449,9 +3632,9 @@ function mediaStrip(projectId, text) {
 function openFilePrompt() {
   const projectId = sessionProject();
   if (!projectId) return;
-  const p = prompt('要查看的文件路径（项目内相对路径，或电脑上的完整路径）\n支持图片、视频、音频、PDF');
+  const p = prompt('要查看的文件路径（项目内相对路径，或电脑上的完整路径）\n支持图片、视频、音频、PPT、PDF');
   if (!p?.trim()) return;
-  if (!mediaKind(p.trim())) return toast('只能查看图片、视频、音频和 PDF', 'err');
+  if (!mediaKind(p.trim())) return toast('只能查看图片、视频、音频、PPT 和 PDF', 'err');
   const tl = $('#timeline');
   tl.insertAdjacentHTML('beforeend', `<div class="msg assistant">${mediaPreview(projectId, p.trim())}</div>`);
   tl.scrollTop = tl.scrollHeight;
@@ -3499,17 +3682,39 @@ function deliverItemHtml(x) {
   return `<figure class="media dl-item" data-mid="${esc(x.id)}" data-kind="image"><a class="dl-open" target="_blank" rel="noopener"><img class="dl-img" alt=""${ratio}></a>${cap}</figure>`;
 }
 
-/** 工人会话 / 事项聊天里的成品卡片（事项聊天里的带工人卡片）；交互稿（html）单独一排，用预览卡片 */
+/** 工人会话 / 事项聊天里的成品卡片（事项聊天里的带工人卡片）；交互稿（html）和 Markdown 文档单独展示 */
+document.addEventListener('click',async e=>{
+  const b=e.target.closest?.('button[data-delivery-zip]');
+  if(!b||b.disabled) return;
+  b.disabled=true;
+  try {
+    const res=await fetch('/api/delivery-zip',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+S.token},body:b.dataset.deliveryZip});
+    if(!res.ok) throw Error((await res.json()).error||'打包失败');
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(await res.blob());
+    link.download='Awen.zip';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  } catch(err) {toast(err.message,'err')} finally {b.disabled=false}
+});
+
 function deliverHtml(ev) {
   const items = (ev.items || []).filter((x) => x && x.id);
   if (!items.length) return '';
-  const media = items.filter((x) => x.kind !== 'html');
+  const media = items.filter((x) => x.kind === 'image' || x.kind === 'video');
+  const files = items.filter((x) => x.kind === 'file');
+  const docs = items.filter((x) => x.kind === 'markdown');
   const arts = items.filter((x) => x.kind === 'html');
-  const who = ev.from ? `<a href="#/s/${esc(ev.from)}">${esc(ev.title || '执行 AI')}</a>` : '这一轮';
+  const who = ev.from ? `<a href="#/s/${esc(ev.from)}">${esc(ev.title || '事项')}</a>` : '这一轮';
   // 事项聊天里（from 是哪个工人）：标“工人”，和负责 AI 的消息分开
   return `<div class="msg assistant deliver${ev.from ? ' role-worker' : ''}" data-seq="${ev.seq ?? ''}"><div class="sup-who">${ev.from ? roleTag('worker') : ic('camera')}<span>${who}交了 ${items.length} 件成品</span>${ev.ts ? `<time>${fmtClock(ev.ts)}</time>` : ''}</div>
     ${media.length ? `<div class="dl-grid${media.length === 1 ? ' one' : ''}">${media.map(deliverItemHtml).join('')}</div>` : ''}
-    ${arts.map((x) => artifactSlot(x.id, x.version, x.title, x.caption)).join('')}</div>`;
+    ${files.map((x) => window.AwenChatFile.html(x)).join('')}
+    ${docs.length && window.AwenMdView?.deliverMdCardHtml ? docs.map((x) => window.AwenMdView.deliverMdCardHtml(x)).join('') : ''}
+    ${arts.map((x) => artifactSlot(x.id, x.version, x.title, x.caption)).join('')}
+    <button type="button" class="small-btn ghost" data-delivery-zip="${esc(JSON.stringify({items:items.map(({id,version})=>({id,version}))}))}">下载这批成品（ZIP）</button></div>`;
 }
 
 // ============ 交互稿（可点的原型，单文件 HTML） ============
@@ -3536,7 +3741,8 @@ async function loadArtifact(id, fresh) {
 /** relay 给的稿 → 组件要的样子 */
 const artifactModel = (a) => ({
   title: a.title,
-  kind: '交互稿',
+  kind: a.docKind === 'page' ? '网页附件' : '交互稿',
+  docKind: a.docKind,
   taskId: a.taskId,
   versions: a.versions.map((x) => ({ id: `v${x.v}`, v: x.v, label: `v${x.v}`, src: x.url, note: x.caption || '', viewport: x.viewport })),
   form: a.form,
@@ -3546,7 +3752,7 @@ const artifactModel = (a) => ({
 /** 标注意见发到哪：稿子属于的事项（发给它的负责 AI）；不属于事项的发给秘书 */
 function artifactNotesTarget(a) {
   const t = a.taskId && S.tasks.find((x) => x.id === a.taskId);
-  return t ? { taskId: t.id, name: `「${tnoText(t)}${shortTitle(t.title)}」的${t.direct ? '执行会话' : '负责 AI'}` } : { name: 'Awen' };
+  return t ? { taskId: t.id, name: `事项「${tnoText(t)}${shortTitle(t.title)}」` } : { name: 'Awen' };
 }
 
 /** 预览器里点了“发给生成者”：relay 存下这批意见（带元素缩略图），再把整理好的文字作为你的消息发进聊天 */
@@ -3561,7 +3767,7 @@ async function sendArtifactNotes(id, a, batch) {
   const to = artifactNotesTarget(a);
   const ok = to.taskId ? wsSend({ t: 'lead_send', taskId: to.taskId, text: data.text }) : wsSend({ t: 'sup_send', text: data.text });
   if (!ok) throw new Error('未连接到服务器');
-  toast(`已把 ${batch.label} 的 ${data.notes.count} 条意见发给${to.name}`);
+  toast(`已把 ${batch.label} 的 ${data.notes.count} 条意见发给${to.name}${data.notes.onto ? `，在最新的 v${data.notes.onto} 上改` : ''}`);
 }
 
 /** 预览器里点了“按这版实现”：relay 整理好这一版（看稿链接、这一版的全部标注、补充），作为你的消息发给负责 AI，由它派工人 */
@@ -3610,7 +3816,7 @@ async function hydrateArtifactNotes() {
       const { notes, title } = await api(`/api/artifacts/${encodeURIComponent(el.dataset.artId)}/notes/${encodeURIComponent(el.dataset.notesId)}`);
       const box = document.createElement('div');
       box.className = 'art-notes';
-      box.insertAdjacentHTML('beforeend', `<div class="art-notes-head">对交互稿「${esc(title)}」v${notes.v} 的 ${notes.items.length} 处意见</div>`);
+      box.insertAdjacentHTML('beforeend', `<div class="art-notes-head">对交互稿「${esc(title)}」${[...new Set(notes.items.map((it) => it.v ?? notes.v))].sort((a, b) => a - b).map((v) => `v${v}`).join('、') || `v${notes.v}`} 的 ${notes.items.length} 处意见</div>${notes.onto ? `<div class="art-notes-onto">在最新的 v${notes.onto} 上改，已经改好的保留</div>` : ''}`);
       notes.items.forEach((it, i) => {
         const row = document.createElement('div');
         row.className = 'art-notes-item';
@@ -3631,13 +3837,18 @@ new MutationObserver(() => {
 
 /** 预览器的选项（卡片点开、手机版 / 电脑版互切时都用这一套） */
 function artifactViewerOpts(id, model) {
+  const isPage = model.docKind === 'page';
   return {
-    // 标注意见：发给稿子所在事项的负责 AI（不属于事项的发给秘书）
-    onSend: (batch) => sendArtifactNotes(id, model, batch),
-    sendHint: `发给${artifactNotesTarget(model).name}，它按意见改稿后会交新版本。`,
-    // 按这版实现：交给同一个负责 AI（不属于事项的交给秘书）
-    onImplement: (batch) => sendArtifactImplement(id, model, batch),
-    implementTo: artifactNotesTarget(model).name,
+    ...(isPage
+      ? { annotate: false }
+      : {
+          // 标注意见：发给稿子所在事项的负责 AI（不属于事项的发给秘书）
+          onSend: (batch) => sendArtifactNotes(id, model, batch),
+          sendHint: `发给${artifactNotesTarget(model).name}，它按意见改稿后会交新版本。`,
+          // 按这版实现：交给同一个负责 AI（不属于事项的交给秘书）
+          onImplement: (batch) => sendArtifactImplement(id, model, batch),
+          implementTo: artifactNotesTarget(model).name,
+        }),
     // 预览器自己出错（不是稿子的错）：反馈给 Awen 的开发者（feedback.js）
     onFeedback: (x) => feedbackOpen(x),
     // 切到同一方案的另一种形态（「X·手机」↔「X·电脑」）
@@ -3656,11 +3867,13 @@ async function hydrateArtifacts() {
     el.dataset.ready = '1';
     const box = el.querySelector('.art-card-box');
     try {
-      const a = await loadArtifact(el.dataset.artId);
+      let a = await loadArtifact(el.dataset.artId);
+      // 刚交的新版还不在缓存里：重新取一次，不然新卡片显示、点开的都是旧版
+      if (el.dataset.artV && !a.versions.some((x) => String(x.v) === el.dataset.artV)) a = await loadArtifact(el.dataset.artId, true);
       const model = artifactModel(a);
       const i = model.versions.findIndex((x) => x.label === `v${el.dataset.artV}`);
       const id = el.dataset.artId;
-      box.replaceChildren(AwenArtifact.card(model, { ver: i < 0 ? undefined : i, refresh: async () => artifactModel(await loadArtifact(id, true)), ...artifactViewerOpts(id, model) }));
+      box.replaceChildren(AwenArtifact.card(model, { sessionThumb: !!el.closest('.session-timeline'), ver: i < 0 ? undefined : i, refresh: async () => artifactModel(await loadArtifact(id, true)), ...artifactViewerOpts(id, model) }));
     } catch (err) {
       box.innerHTML = `<div class="ad-card ad-missing">${ic('alert')}交互稿打不开：${esc(err.message)}</div>`;
     }
@@ -3706,7 +3919,12 @@ async function hydrateDeliver() {
     }
     if (el.dataset.kind === 'image') {
       el.querySelector('a').href = u.file;
-      el.querySelector('img').src = u.file;
+      const img = el.querySelector('img');
+      // 没有尺寸的旧成品会在 load 前就改变布局。先维持占位高度，等 load 时与滚动一起更新。
+      if (!img.style.aspectRatio && img.closest('.session-timeline')) img.style.height = '60px';
+      img.src = u.file;
+    } else if (el.dataset.kind === 'markdown') {
+      el.dataset.url = u.file;
     } else {
       const btn = el.querySelector('.dl-play');
       if (!btn) continue;
@@ -3782,36 +4000,53 @@ function renderPatch(patch) {
 
 // ============ Markdown（只支持常用语法） ============
 
-/** 行内代码；像文件路径的（不是图片视频）点一下在文件面板里打开。c 已经转义过 */
+/** 行内代码；像文件路径的点一下打开（保留行号，见 pathref.js）。c 已经转义过 */
 function codeSpan(c) {
   const raw = c.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-  if (looksLikePath(raw) && !mediaKind(raw)) return `<code class="path-link" data-action="open-path" data-path="${esc(raw.replace(/:\d+(:\d+)?$/, ''))}" role="link" tabindex="0">${c}</code>`;
+  if (window.AwenPathRef?.renderInlineCode) return window.AwenPathRef.renderInlineCode(raw, c);
+  if (looksLikePath(raw) && !mediaKind(raw)) return `<code class="path-link" data-action="open-path" data-path="${esc(raw)}" role="link" tabindex="0">${c}</code>`;
   return `<code>${c}</code>`;
 }
 
 function looksLikePath(t) {
+  if (window.AwenPathRef?.looksLikePath) return window.AwenPathRef.looksLikePath(t);
   if (!t || /\s/.test(t) || /^[a-z][\w+.-]*:\/\//i.test(t) || t.length > 300) return false;
   return /^(?:[A-Za-z]:[\\/]|[\\/~.]|[\w@-])[\w@.\-~/\\]*\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?$/.test(t) && /[\\/]|^[\w.-]+\.\w+(:\d+)?$/.test(t) && !/^\d+(\.\d+)+$/.test(t);
 }
 
 function markdown(src) {
   const blocks = [];
-  src = String(src).replace(/```([\w+-]*)[^\n]*\n?([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+  // 占位用的控制字符先去掉：原文里带着的话会和占位混在一起
+  src = String(src).replace(/[\u0000-\u0002]/g, '').replace(/```([\w+-]*)[^\n]*\n?([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+    const clean = code.replace(/\n$/, '');
+    const hl = window.AwenMdView?.highlightCode ? window.AwenMdView.highlightCode(clean, lang) : esc(clean);
     blocks.push(`<div class="code-wrap"><div class="code-head"><span>${esc(lang || '代码')}</span>
       <button class="link small" data-action="copy-code">复制</button></div>
-      <pre class="code"><code>${esc(code.replace(/\n$/, ''))}</code></pre></div>`);
+      <pre class="code hl"><code>${hl}</code></pre></div>`);
     return `\u0000${blocks.length - 1}\u0000`;
   });
   const inline = (t) => {
     const codes = [];
-    return esc(t)
-      .replace(/`([^`]+)`/g, (_, c) => `\u0001${codes.push(codeSpan(c)) - 1}\u0001`)
+    const hold = (h) => `\u0001${codes.push(h) - 1}\u0001`;
+    // 链接文字里的行内代码：放回成普通 <code>（不再套一层能点的路径）
+    const unhold = (s) => s.replace(/\u0001(\d+)\u0001/g, (_, i) => codes[i].replace(/^<code[^>]*>/, '<code>'));
+    let out = esc(t)
+      .replace(/`([^`]+)`/g, (_, c) => hold(codeSpan(c)))
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, '$1<em>$2</em>')
+      .replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])/g, '$1<em>$2</em>') // 收尾的 * 前面不能是空白：“*.ts 和 *.js”不是斜体
       .replace(/~~(.+?)~~/g, '<del>$1</del>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-      .replace(/\u0001(\d+)\u0001/g, (_, i) => codes[i]);
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s\u0000-\u0002]+)\)/g, (_, label, href) => hold(`<a href="${href}" target="_blank" rel="noopener">${unhold(label)}</a>`))
+      .replace(/\[([^\]]+)\]\(([^)\s\u0000-\u0002]+)\)/g, (full, label, href) => {
+        const rawHref = href.replace(/&amp;/g, '&');
+        if (window.AwenPathRef?.looksLikePath?.(rawHref)) {
+          return hold(`<a class="md-ref-link path-link" href="javascript:void(0)" data-action="open-path" data-path="${esc(rawHref)}">${unhold(label)}</a>`);
+        }
+        return full;
+      });
+    if (window.AwenTaskDetail?.linkifyUrls) out = window.AwenTaskDetail.linkifyUrls(out, hold);
+    else out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)\u0001]+)/g, (_, lead, u) => lead + hold(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`));
+    if (window.AwenPathRef?.linkifyBarePaths) out = window.AwenPathRef.linkifyBarePaths(out, hold);
+    return out.replace(/\u0001(\d+)\u0001/g, (_, i) => codes[i]);
   };
   const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
   const lines = src.split('\n');
@@ -3906,6 +4141,7 @@ document.addEventListener('click', async (e) => {
   else if (Object.hasOwn(ADDPROJ_ACTIONS, action)) ADDPROJ_ACTIONS[action](el, e); // 添加项目（addproj.js）
   else if (Object.hasOwn(PROJLOC_ACTIONS, action)) PROJLOC_ACTIONS[action](el, e); // 项目和位置（projloc.js）
   else if (Object.hasOwn(LEADMODEL_ACTIONS, action)) LEADMODEL_ACTIONS[action](el, e); // 新建事项、事项默认模型（leadmodel.js）
+  else if (Object.hasOwn(QUOTA_SWITCH_ACTIONS, action)) QUOTA_SWITCH_ACTIONS[action](el, e); // 按额度自动换模型的标记（quotaswitch.js）
   else if (Object.hasOwn(AWEN_MODELS_ACTIONS, action)) AWEN_MODELS_ACTIONS[action](el, e); // Awen 后台几类活的模型（awenmodels.js）
   else if (action === 'att-remove') removeAtt(+el.dataset.aid);
   else if (action === 'att-retry') retryAtt(+el.dataset.aid);
@@ -3945,6 +4181,19 @@ document.addEventListener('click', async (e) => {
   else if (action === 'new-effort-pick' || action === 's-effort-pick') pickConvEffort();
   else if (action === 'sup-effort-pick') pickSupEffort();
   else if (action === 'lead-effort-pick') pickLeadEffort();
+  else if (action === 'sup-confirm') {
+    const cid = el.dataset.id;
+    const act = el.dataset.act === 'reject' ? 'reject' : 'approve';
+    const box = el.closest('.lead-ask-acts, .pcard-actions');
+    const btns = box ? [...box.querySelectorAll('button[data-action="sup-confirm"]')] : [el];
+    btns.forEach((b) => (b.disabled = true));
+    request({ t: 'sup_confirm', id: cid, act }, 60000)
+      .then((r) => toast(r?.text || (act === 'approve' ? '已执行' : '已取消')))
+      .catch((err) => {
+        btns.forEach((b) => (b.disabled = false));
+        toast(err.message || '操作失败', 'err');
+      });
+  }
   else if (action === 'sup-reply') {
     // 确认卡片上的按钮：就是你在秘书聊天里说了这句话（秘书按“同意”判断要不要执行）
     el.disabled = true;
@@ -4013,6 +4262,16 @@ document.addEventListener('click', async (e) => {
     }
   }
   else if (action === 'play-video') playVideo(el);
+  else if (action === 'media-ppt') {
+    e.preventDefault();
+    window.awenImageViewer.slides({ name: el.dataset.title, url: el.dataset.url });
+  } else if (action === 'media-pdf') {
+    e.preventDefault();
+    if (window.AwenMdView) window.AwenMdView.openModal({ title: el.dataset.title || 'PDF 预览', path: el.dataset.title || 'file.pdf', downloadUrl: el.dataset.url, media: { kind: 'pdf', url: el.dataset.url, downloadUrl: el.dataset.url } });
+  } else if (action === 'media-orig') {
+    e.preventDefault();
+    if (window.awenImageViewer) window.awenImageViewer.open([{ src: el.dataset.full || el.dataset.src, full: '' }], 0);
+  }
   else if (action === 'pending-opt') sendPendingOption(el.dataset.sid, +el.dataset.opt);
   else if (action === 'pending-continue') sendPendingOption(el.dataset.sid, 'continue');
   else if (action === 'pending-resume') {
@@ -4058,15 +4317,15 @@ document.addEventListener('click', async (e) => {
     el.disabled = true;
     const park = el.dataset.park === '1';
     request({ t: 'task_park', taskId: el.dataset.id, park })
-      .then(() => toast(park ? '先放着了：不算在角标里，负责 AI 问新问题时会再提醒你' : '已取消放着'))
+      .then(() => toast(park ? '先放着了：不算在角标里，有新问题时会再提醒你' : '已取消放着'))
       .catch((err) => {
         el.disabled = false;
         toast(err.message, 'err');
       });
   } else if (action === 'to-bottom') {
-    const tl = $('#timeline');
-    tl.scrollTo({ top: tl.scrollHeight, behavior: 'smooth' });
-    el.hidden = true;
+    returnToBottom($('#timeline'));
+  } else if (action === 'chat-search') {
+    openChatSearch();
   }
   else if (action === 'settings') go('#/settings');
   else if (Object.hasOwn(SETTINGS_UI_ACTIONS, action)) SETTINGS_UI_ACTIONS[action](el, e); // 设置页（settings.js）
@@ -4264,13 +4523,14 @@ function scheduleShell() {
 
 function renderShell() {
   panelBind();
+  panelDrop(); // 先换成整页再收分栏：收起后就量不到它看到哪了
   panelSync(); // 右侧分栏（panel.js）
+  window.AwenSplit?.land();
   panelAdopt();
-  panelDrop();
   setTimeout(termSync); // 看不见的终端断开
   const on = !!S.token && isDesk() && route().name !== 'invite';
   document.body.classList.toggle('desk', on);
-  AwenDrawer.sync(S.token && !EMBED && !on ? sideGroups().need.length : 0); // 手机上的左栏抽屉（sidedrawer.js）
+  AwenDrawer.sync(S.token && !EMBED && !on ? needsCount() : 0); // 手机上的左栏抽屉（sidedrawer.js）
   const side = $('#side');
   const rail = $('#rail');
   if (!on) {
@@ -4289,6 +4549,7 @@ function renderShell() {
 
 /** 工人的状态点：等你 / 运行中 / 排队中 / 做完了 / 失败 */
 function sessStatus(s) {
+  if (s.pending?.held) return 'waiting';
   if (s.pending) return s.pending.kind === 'failed' ? 'failed' : 'wait';
   if (s.state === 'running') return 'run';
   if (s.queued?.length && !s.queuePaused) return 'queued';
@@ -4336,7 +4597,7 @@ function renderSide() {
             ${shown
               .map((s) => {
                 const st = sessStatus(s);
-                const meta = s.pending ? `${PENDING_SHORT[s.pending.kind] ?? '等你'}：${s.pending.text.split('\n')[0]}` : `${AwenSide.LABEL[st] ? AwenSide.LABEL[st] + ' · ' : ''}${timeAgo(s.updatedAt)}`;
+                const meta = s.pending ? `${s.pending.held ? '等 Awen 定' : PENDING_SHORT[s.pending.kind] ?? '等你'}：${AwenCardMd.plain(s.pending.text).split('\n')[0]}` : `${AwenSide.LABEL[st] ? AwenSide.LABEL[st] + ' · ' : ''}${timeAgo(s.updatedAt)}`;
                 return `<a class="side-s side-ws${s.id === cur ? ' active' : ''}" href="#/s/${s.id}"${STATUS_LABEL[st] ? ` title="${STATUS_LABEL[st]}"` : ''}>${AwenSide.icon(st)}<span class="side-wmain"><span class="side-st">${esc(shortTitle(s.title))}</span><small class="sw-${st}">${esc(meta)}</small></span></a>`;
               })
               .join('')}
@@ -4347,11 +4608,12 @@ function renderSide() {
         ${AwenSide.machStats(mine.map(sessStatus), mine.length)}${(window.AwenQuota && AwenQuota.chip(m)) || (m.claudeAccounts ? `<button class="quota" data-action="usage" data-machine="${esc(m.id)}" aria-label="${esc(m.name)} 的 Claude 账号">Claude 账号</button>` : '')}</div>${body}`;
     })
     .join('');
-  // 有秘书时，工人和电脑是次要入口：收在左栏下面（记住展开状态；正看着一个不属于事项的工人时自动展开）
+  // 仅在存在不属于任何事项的独立会话时默认露出「电脑和会话」，减少左栏噪音（⌘K 和设置照常可达）
   const looseCur = cur && !taskOfSession(cur) ? cur : null;
-  // 用户正看着这个工人时手动收起过（S.sideWorkersShut），就不再强制展开；换到别的工人再自动展开
+  const looseCount = all.filter((s) => !taskOfSession(s.id)).length;
+  const showWorkers = !S.supervisor || looseCount > 0 || !!looseCur || storage.get('rc_side_workers') === '1';
   const workersOpen = !S.supervisor || storage.get('rc_side_workers') === '1' || (!!looseCur && S.sideWorkersShut !== looseCur);
-  const workersFold = S.supervisor
+  const workersFold = S.supervisor && showWorkers
     ? `<button class="side-fold" data-action="side-fold" aria-expanded="${workersOpen}"${looseCur ? ` data-cur="${esc(looseCur)}"` : ''}><span class="chev${workersOpen ? ' open' : ''}">${ic('right')}</span>电脑和会话<b class="side-fsum" title="${all.length} 个会话">${AwenSide.foldSum(nWait, all.filter((s) => sessStatus(s) === 'run').length) || `${all.length} 个会话`}</b></button>`
     : '';
   const html = `
@@ -4360,7 +4622,7 @@ function renderSide() {
     <div class="side-nav">
       ${S.supervisor
         ? `<a class="side-link${isSupView() ? ' active' : ''}" href="#/" data-sup-ent title="右键：全部标为已读">${ic('chat')}<span>Awen</span>${awenSupRead.allReadBtn()}${awenSupRead.badge('side-dot')}${
-            !S.supervisor.online ? '<small>离线</small>' : S.supervisor.running ? '<span class="sdot st-run" title="正在看事项进展"></span>' : ''}</a>${window.AwenAskTab ? AwenAskTab.sideLink(r.name === 'needs', needsCount()) : ''}${window.AwenTodo ? AwenTodo.sideLink(r.name === 'todo') : ''}${window.AwenInbox ? AwenInbox.sideLink(r.name === 'inbox' || r.name === 'ibx') : ''}`
+            !S.supervisor.online ? '<small>离线</small>' : S.supervisor.running ? '<span class="sdot st-run" title="正在看事项进展"></span>' : ''}</a>${window.AwenAskTab ? AwenAskTab.sideLink(r.name === 'needs', needsCount()) : ''}${window.AwenTodo ? AwenTodo.sideLink(r.name === 'todo') : ''}${window.AwenInbox ? AwenInbox.sideLink(r.name === 'inbox' || r.name === 'ibx') : ''}${window.AwenQuickFeedback ? AwenQuickFeedback.sideLink(r.name === 'fbpool' || r.name === 'fbpool_item') : ''}`
         : `<a class="side-link${r.name === 'home' ? ' active' : ''}" href="#/" title="电脑上的 Awen 程序更新后就能用">${ic('chat')}<span>Awen</span><small>需要更新</small></a>
           <a class="side-link${r.name === 'workers' ? ' active' : ''}" href="#/w" data-action="side-wait">${ic('bell')}<span>等你</span>${nWait ? `<b class="side-count">${nWait}</b>` : ''}</a>`}
     </div>
@@ -4459,7 +4721,7 @@ function renderRail() {
           tab === 'term'
             ? termPanelHtml(s.id)
             : removed
-            ? '<p class="muted small pad rail-note">这个执行 AI 的工作目录已清理（归档时）。继续对话会按分支重新建好。</p>'
+            ? '<p class="muted small pad rail-note">这个事项的工作目录已清理（归档时）。继续对话会按分支重新建好。</p>'
             : S.rail.tab === 'files'
             ? filesOk === false
               ? '<p class="muted small pad">这台电脑上的 Awen 程序是旧版本，重启后才能浏览文件</p>'
@@ -4601,7 +4863,7 @@ function termPaint(sid) {
     if (!st?.loaded) body = st?.error ? `<p class="err-text small pad">${esc(st.error)}</p>` : '<div class="tl-loading"><span class="spinner"></span>正在读取终端…</div>';
     else if (!tabs.length)
       body = st.available
-        ? `<div class="term-empty"><p class="muted small">在 ${esc(m?.name ?? '这台电脑')} 上这个执行 AI 的目录里开一个终端，跑测试、启动服务、查日志。</p>
+        ? `<div class="term-empty"><p class="muted small">在 ${esc(m?.name ?? '这台电脑')} 上这个事项的工作目录里开一个终端，跑测试、启动服务、查日志。</p>
             <button class="small-btn" data-action="term-new">${ic('terminal')}打开终端</button></div>`
         : `<p class="muted small pad term-why">${esc(st.reason || '现在不能开终端')}</p>`;
     else {
@@ -4622,7 +4884,7 @@ function termPaint(sid) {
             <button data-action="term-paste">粘贴</button></div>
             <form class="term-line" data-sid="${esc(sid)}"><input name="line" placeholder="输入命令" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" />
             <button class="small-btn" type="submit">发送</button></form>` : ''}
-        <p class="muted small term-foot">运行在 ${esc(m?.name ?? '电脑')} 上这个执行 AI 的目录里。关掉网页，进程会继续跑；结束终端时里面的程序一起结束，但用 nohup / disown 放到后台的不会。${phone ? '' : '选中文字后 ⌘C / Ctrl+Shift+C 复制，⌘V / Ctrl+Shift+V 粘贴。'}</p>`;
+        <p class="muted small term-foot">运行在 ${esc(m?.name ?? '电脑')} 上这个事项的工作目录里。关掉网页，进程会继续跑；结束终端时里面的程序一起结束，但用 nohup / disown 放到后台的不会。${phone ? '' : '选中文字后 ⌘C / Ctrl+Shift+C 复制，⌘V / Ctrl+Shift+V 粘贴。'}</p>`;
     }
     const tabsHtml =
       tabs.length || st?.available
@@ -4993,7 +5255,7 @@ function paintDiff(sid) {
     const s = S.sessions.get(sid);
     if (!d) el.innerHTML = '<div class="tl-loading"><span class="spinner"></span>正在读取改动…</div>';
     else if (d.error) el.innerHTML = `<p class="err-text small pad">${esc(d.error)}</p>`;
-    else if (!d.files.length) el.innerHTML = '<p class="muted small pad">这个执行 AI 还没有改动</p>';
+    else if (!d.files.length) el.innerHTML = '<p class="muted small pad">这个事项还没有改动</p>';
     else {
       const t = diffTotals(d.files);
       el.innerHTML = `<p class="muted small pad">共 ${d.files.length} 个文件 <b class="add">+${t.add}</b> <b class="del">−${t.del}</b></p>
@@ -5001,7 +5263,7 @@ function paintDiff(sid) {
           .map(
             (f) => `<details class="file" data-path="${esc(f.path)}"${open.has(f.path) ? ' open' : ''}><summary><span class="fstatus f-${f.status}">${f.status}</span>
               <span class="fpath">${esc(f.path)}</span><span class="stat"><b class="add">+${f.additions}</b> <b class="del">−${f.deletions}</b></span></summary>
-              ${f.status !== 'D' && !mediaKind(f.path) ? `<button class="link small open-file" data-action="open-path" data-path="${esc(f.path)}">${ic('read')}在文件面板里打开</button>` : ''}
+              ${f.status !== 'D' ? `<button class="link small open-file" data-action="open-path" data-path="${esc(f.path)}">${ic('read')}在文件面板里打开</button>` : ''}
               ${mediaKind(f.path) && f.status !== 'D'
                 ? `<div class="patch">${mediaPreview(s?.projectId, f.path)}</div>`
                 : `<div class="patch">${renderPatch(f.patch)}${f.truncated ? '<div class="muted small">…内容过长，已截断</div>' : ''}</div>`}</details>`,
@@ -5023,7 +5285,7 @@ function gitBarHtml(sid) {
   const line = `${ic('git')}<code>${esc(i.branch ?? '（没有分支）')}</code>${wt && i.base ? `<span class="muted">← ${esc(i.base)}</span>` : ''}
     <span class="muted">· ${i.dirty ? `${i.dirty} 处没提交` : '没有未提交的改动'}${i.ahead ? ` · ${i.ahead} 个提交` : ''}</span>`;
   const why = [];
-  if (running) why.push('执行 AI 正在运行，等它停下再操作');
+  if (running) why.push('Awen 正在处理中，等停下再操作');
   if (!i.remote) why.push('推送、开 PR：项目没有远程仓库');
   else if (!i.gh) why.push(`开 PR：${i.ghReason ?? 'gh 不可用'}`);
   if (wt && i.mergeBlocked) why.push(`合并：${i.mergeBlocked}`);
@@ -5084,7 +5346,7 @@ async function gitAction(sid, op, extra = {}) {
       const remote = op === 'ship' ? WSD.info.get(sid)?.remote : undefined;
       const refs = remote ? `${remote}/${base} 和本地的 ${base}` : `${base} 分支`;
       const cmd = remote ? `git fetch ${remote} ${base} && git merge ${remote}/${base}，再 git merge ${base}` : `git merge ${base}`;
-      if (confirm(`${err.message}\n\n交给这个执行 AI 处理冲突？它会把 ${refs}合并进自己的分支、解决冲突并提交${op === 'ship' ? '；之后你再点一次“提交、合并并推送”' : ''}。`))
+      if (confirm(`${err.message}\n\n交给 Awen 处理冲突？它会把 ${refs}合并进当前分支、解决冲突并提交${op === 'ship' ? '；之后你再点一次“提交、合并并推送”' : ''}。`))
         wsSend({ t: 'send', sessionId: sid, text: `把 ${refs}合并进你现在的分支（${cmd}），解决冲突后提交（不要推送），然后告诉我结果。` });
     } else toast(err.message, 'err');
   }
@@ -5101,8 +5363,8 @@ function openCommit(sid) {
   const s = S.sessions.get(sid);
   if (!s || isChatSession(s)) return toast('普通对话没有项目，不能提交', 'err');
   const msg = lastReport(s) || shortTitle(s.title);
-  const where = s.workspace?.branch ? `提交到执行 AI 的分支 ${s.workspace.branch}` : '提交到项目目录当前的分支';
-  modal('提交改动', `<p class="muted small">${esc(where)}。提交信息先用执行 AI 最后的总结，可以改。</p>
+  const where = s.workspace?.branch ? `提交到事项分支 ${s.workspace.branch}` : '提交到项目目录当前的分支';
+  modal('提交改动', `<p class="muted small">${esc(where)}。提交信息先用最后的总结，可以改。</p>
     <textarea name="msg" rows="4" required>${esc(msg)}</textarea>`, '提交', (d) => gitAction(sid, 'commit', { message: d.querySelector('textarea').value }));
 }
 
@@ -5132,7 +5394,7 @@ async function openShip(sid) {
     }
   }
   if (!i.ship) return toast(`${machineOf(s.projectId)?.name ?? '这台电脑'} 上的 Awen 版本太旧，更新后才能一键提交合并推送`, 'err');
-  if (i.mode !== 'worktree') return toast('只有在独立分支里干活的执行 AI 才能合并', 'err');
+  if (i.mode !== 'worktree') return toast('只有在独立分支里运行的事项才能合并', 'err');
   if (i.shipBlocked) return toast(`不能合并：${i.shipBlocked}`, 'err');
   if (!i.dirty && !i.ahead) return toast(`${i.branch} 上没有要合并的改动`, 'err');
   const base = i.base ?? '主分支';
@@ -5144,8 +5406,8 @@ async function openShip(sid) {
   ].filter(Boolean);
   modal(
     `提交、合并并推送到 ${base}`,
-    `<p class="muted small">依次：${plan.map(esc).join(' → ')}。哪一步有冲突就停在那里（那次合并会取消，不会强推），可以交给执行 AI 解决后再点一次。</p>
-    ${i.dirty ? `<p class="muted small">提交信息先用执行 AI 最后的总结，可以改。</p><textarea name="msg" rows="4" required>${esc(lastReport(s) || shortTitle(s.title))}</textarea>` : ''}`,
+    `<p class="muted small">依次：${plan.map(esc).join(' → ')}。哪一步有冲突就停在那里（那次合并会取消，不会强推），可以交给 Awen 解决后再点一次。</p>
+    ${i.dirty ? `<p class="muted small">提交信息先用最后的总结，可以改。</p><textarea name="msg" rows="4" required>${esc(lastReport(s) || shortTitle(s.title))}</textarea>` : ''}`,
     '确认',
     (d) => gitAction(sid, 'ship', { message: d.querySelector('textarea')?.value ?? '' }),
   );
@@ -5189,11 +5451,13 @@ async function fpLoadDir(sid, dir) {
   paintFiles(sid);
 }
 
-async function fpOpenFile(sid, p, { quiet = false } = {}) {
+async function fpOpenFile(sid, p, { quiet = false, line = 0, endLine = 0 } = {}) {
   const st = fpState(sid);
-  const rel = String(p).replace(/^\.\//, '');
+  const parsed = window.AwenPathRef?.parsePathRef ? window.AwenPathRef.parsePathRef(p) : { path: String(p ?? ''), line: 0, endLine: 0 };
+  const targetLine = Number(line) || parsed.line || 0;
+  const targetEndLine = Number(endLine) || parsed.endLine || 0;
+  const rel = String(parsed.path || p).replace(/^\.\//, '');
   st.sel = rel;
-  if (!quiet) st.file = { path: rel, loading: true };
   // 展开它所在的文件夹
   const parts = rel.split('/');
   for (let i = 1; i < parts.length; i++) {
@@ -5201,18 +5465,39 @@ async function fpOpenFile(sid, p, { quiet = false } = {}) {
     st.open.add(d);
     if (!st.dirs.has(d)) fpLoadDir(sid, d);
   }
+  // 图片 / 视频 / 音频 / PDF 直接内联预览，不再按文本 fs.read 报错
+  const mk = mediaKind(rel);
+  const s = S.sessions.get(sid);
+  if (mk && s?.projectId) {
+    const url = `/api/file?project=${encodeURIComponent(s.projectId)}&path=${encodeURIComponent(rel)}&session=${encodeURIComponent(sid)}&token=${encodeURIComponent(S.token)}`;
+    if (mk === 'ppt') {
+      if (!quiet) window.awenImageViewer.slides({ name: rel, url });
+      return;
+    }
+    const previewUrl = mk === 'image' || mk === 'video' ? url + '&v=preview' : url;
+    st.file = { path: rel, mediaKind: mk, url, previewUrl };
+    paintFiles(sid);
+    return;
+  }
+  if (!quiet) st.file = { path: rel, loading: true, line: targetLine, endLine: targetEndLine };
   paintFiles(sid);
   try {
     if (!S.connected) await waitConnected();
     const r = await request({ t: 'fs', sessionId: sid, op: 'read', path: rel });
-    st.file = r;
+    const prevMode = quiet && st.file?.path === r.path ? st.file.mode : undefined;
+    st.file = { ...r, line: targetLine, endLine: targetEndLine, ...(prevMode ? { mode: prevMode } : {}) };
     st.sel = r.path;
   } catch (err) {
     st.file = { path: rel, error: err.message };
   }
   paintFiles(sid);
-  const v = document.querySelector(`[data-files="${CSS.escape(sid)}"] .fv-code`);
-  if (v && !quiet) v.scrollTop = 0;
+  const panel = document.querySelector(`[data-files="${CSS.escape(sid)}"]`);
+  if (targetLine > 0 && window.AwenMdView?.scrollToLine) {
+    window.AwenMdView.scrollToLine(panel, targetLine);
+  } else if (!quiet) {
+    const v = panel?.querySelector('.fv-lines, .fv-code, .fv-md-scroll');
+    if (v) v.scrollTop = 0;
+  }
 }
 
 function filesHtml(sid) {
@@ -5235,17 +5520,29 @@ function filesHtml(sid) {
       })
       .join('');
   };
-  const f = st.file;
+  const s = S.sessions.get(sid);
+  const rootPath = (!s?.workspace?.removed && s?.workspace?.path) || (s && projectOf(s)?.path) || '';
+  const resolveAsset = s?.projectId
+    ? (rel) => {
+        const base = `/api/file?project=${encodeURIComponent(s.projectId)}&path=${encodeURIComponent(rel)}&session=${encodeURIComponent(sid)}&token=${encodeURIComponent(S.token)}`;
+        return { src: base + '&v=preview', full: base };
+      }
+    : undefined;
   let viewer;
-  if (!f) viewer = '<div class="fv-empty muted small">选一个文件查看。会话里提到的文件路径，点一下也会在这里打开。</div>';
-  else if (f.loading) viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span></div><div class="tl-loading"><span class="spinner"></span>正在读取…</div>`;
-  else if (f.error) viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span></div><p class="err-text small pad">${esc(f.error)}</p>`;
-  else {
-    const lines = f.text.split('\n');
-    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-    viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span><span class="tag">只读</span>${f.truncated ? '<span class="muted small">只显示前 512KB</span>' : ''}</div>
-      <div class="fv-code"><pre class="ln" aria-hidden="true">${lines.map((_, i) => i + 1).join('\n')}</pre><pre class="code hl"><code>${highlight(lines.join('\n'), f.path)}</code></pre></div>
-      <div class="fv-foot muted small">想改这个文件？直接在对话里跟执行 AI 说。</div>`;
+  if (window.AwenMdView?.renderFilePanelViewer) {
+    viewer = window.AwenMdView.renderFilePanelViewer(sid, st, { rootPath, resolveAsset });
+  } else {
+    const f = st.file;
+    if (!f) viewer = '<div class="fv-empty muted small">选一个文件查看。会话里提到的文件路径，点一下也会在这里打开。</div>';
+    else if (f.loading) viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span></div><div class="tl-loading"><span class="spinner"></span>正在读取…</div>`;
+    else if (f.error) viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span></div><p class="err-text small pad">${esc(f.error)}</p>`;
+    else {
+      const lines = f.text.split('\n');
+      if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+      viewer = `<div class="fv-head"><span class="fv-path">${esc(f.path)}</span><span class="tag">只读</span>${f.truncated ? '<span class="muted small">只显示前 512KB</span>' : ''}</div>
+        <div class="fv-code"><pre class="ln" aria-hidden="true">${lines.map((_, i) => i + 1).join('\n')}</pre><pre class="code hl"><code>${highlight(lines.join('\n'), f.path)}</code></pre></div>
+        <div class="fv-foot muted small">想改这个文件？直接在对话里跟 Awen 说。</div>`;
+    }
   }
   return `<div class="ft">${dirHtml('', 0)}</div><div class="splitter" data-split="ftree"></div><div class="fv">${viewer}</div>`;
 }
@@ -5253,10 +5550,12 @@ function filesHtml(sid) {
 function paintFiles(sid) {
   for (const el of document.querySelectorAll(`[data-files="${CSS.escape(sid)}"]`)) {
     const ft = el.querySelector('.ft')?.scrollTop ?? 0;
-    const fv = el.querySelector('.fv-code')?.scrollTop ?? 0;
+    const sc = el.querySelector('.fv-lines, .fv-code, .fv-md-scroll');
+    const fv = sc?.scrollTop ?? 0;
     el.innerHTML = filesHtml(sid);
     if (el.querySelector('.ft')) el.querySelector('.ft').scrollTop = ft;
-    if (el.querySelector('.fv-code')) el.querySelector('.fv-code').scrollTop = fv;
+    const sc2 = el.querySelector('.fv-lines, .fv-code, .fv-md-scroll');
+    if (sc2) sc2.scrollTop = fv;
   }
 }
 
@@ -5275,12 +5574,14 @@ function renderFilesPage(id) {
   if (st.pending) {
     const p = st.pending;
     st.pending = null;
-    fpOpenFile(id, p);
+    if (typeof p === 'object' && p.path) fpOpenFile(id, p.path, { line: p.line, endLine: p.endLine });
+    else fpOpenFile(id, p);
   }
 }
 
-/** 会话里点了文件路径：换成工作目录内的相对路径，在文件面板里打开 */
-function openPath(p) {
+/** 全场景点了文件路径：保留行号并按上下文打开（见 pathref.js） */
+function openPath(p, el) {
+  if (window.AwenPathRef?.openPath) return window.AwenPathRef.openPath(p, el);
   const s = curSession();
   if (!s || isChatSession(s)) return;
   let rel = String(p).trim().replace(/\\/g, '/');
@@ -5348,7 +5649,7 @@ const COMMANDS = [
   { cmd: '/rollback', desc: '回滚到这一轮开始前', git: true, run: (sid) => rollbackLast(sid) },
   { cmd: '/model', desc: '换模型', any: true, run: () => pickModel() },
   { cmd: '/compact', desc: '压缩上下文（交给 Claude 执行）', passThrough: true },
-  { cmd: '/stop', desc: '停止这个执行 AI', run: (sid) => stopSession(sid) },
+  { cmd: '/stop', desc: '停止这个事项', run: (sid) => stopSession(sid) },
 ];
 
 function commandsHere() {
@@ -5382,6 +5683,7 @@ function pickConvModel() {
   const sel = $('#s-model-sel') ?? $('#new-model');
   if (!sel) return;
   const r = route();
+  if (r.name === 'session' && AwenPeerSwitch.on(S.sessions.get(r.id))) return AwenPeerSwitch.open(r.id); // 有别人共享的型号可选（peerswitch.js）
   const pid = r.name === 'session' ? S.sessions.get(r.id)?.projectId : $('#new-project')?.value;
   pickSessionModel(sel.value, machineOf(pid)?.name, (id) => {
     // 新型号不支持现在的思考强度：降到它能用的档（不能调就清掉）
@@ -5455,7 +5757,7 @@ function bindComposer(ta) {
   };
   const paint = () => {
     if (!items.length) return close();
-    box.innerHTML = `<div class="suggest-head">${kind === 'cmd' ? '命令' : '文件'}</div>${items
+    box.innerHTML = `<div class="suggest-head">${kind === 'cmd' ? '命令' : '文件和目录'}</div>${items
       .map((it, i) => `<div class="suggest-item${i === sel ? ' sel' : ''}" role="option" aria-selected="${i === sel}" data-i="${i}">${it.html}</div>`)
       .join('')}`;
     box.hidden = false;
@@ -5484,37 +5786,44 @@ function bindComposer(ta) {
       sel = Math.min(sel, Math.max(0, items.length - 1));
       return paint();
     }
-    const m = /(^|\s)@([^\s@`]*)$/.exec(before);
-    if (!m) return close();
+    const trig = window.AwenAtMention?.matchTrigger ? window.AwenAtMention.matchTrigger(before) : (() => {
+      const m = /(^|\s)@([^\s@`]*)$/.exec(before);
+      return m ? { query: m[2], start: before.length - m[2].length - 1 } : null;
+    })();
+    if (!trig) return close();
     kind = 'file';
-    const q = m[2];
-    const start = before.length - q.length - 1;
+    const q = trig.query;
+    const start = trig.start;
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const my = ++seq;
-      const s = route().name === 'session' ? curSession() : null;
-      const projectId = s ? undefined : $('#new-project')?.value;
-      if ((!s && !projectId) || (s && isChatSession(s))) return close();
+      const target = window.AwenAtMention?.resolveTarget ? window.AwenAtMention.resolveTarget() : (() => {
+        const s = route().name === 'session' ? curSession() : null;
+        const projectId = s ? undefined : $('#new-project')?.value;
+        if ((!s && !projectId) || (s && isChatSession(s))) return null;
+        return s ? { sessionId: s.id } : { projectId };
+      })();
+      if (!target || (!target.sessionId && !target.projectId)) return close();
       try {
-        const { paths } = await request({ t: 'fs', op: 'search', query: q, ...(s ? { sessionId: s.id } : { projectId }) });
+        const resp = await request({ t: 'fs', op: 'search', query: q, ...(target.sessionId ? { sessionId: target.sessionId } : { projectId: target.projectId }) });
         if (my !== seq || kind !== 'file') return;
-        items = paths.slice(0, 12).map((p) => ({
-          html: `${ic('read')}<span>${esc(p)}</span>`,
-          pick: () => {
-            const after = ta.value.slice(start + q.length + 1);
-            ta.value = `${ta.value.slice(0, start)}@${p} ${after.replace(/^\s+/, '')}`;
-            const pos = start + p.length + 2;
-            ta.setSelectionRange(pos, pos);
-            ta.dispatchEvent(new Event('input'));
-            ta.focus();
-          },
-        }));
+        const pick = (p) => {
+          const after = ta.value.slice(start + q.length + 1);
+          ta.value = `${ta.value.slice(0, start)}@${p} ${after.replace(/^\s+/, '')}`;
+          const pos = start + p.length + 2;
+          ta.setSelectionRange(pos, pos);
+          ta.dispatchEvent(new Event('input'));
+          ta.focus();
+        };
+        items = window.AwenAtMention?.buildItems
+          ? window.AwenAtMention.buildItems(resp, q, pick)
+          : (resp.paths ?? []).slice(0, 12).map((p) => ({ html: `${ic('read')}<span>${esc(p)}</span>`, pick: () => pick(p) }));
         sel = 0;
         paint();
       } catch {
         close();
       }
-    }, 150);
+    }, 140);
   };
   ta.addEventListener('input', update);
   ta.addEventListener('click', update);
@@ -5535,13 +5844,13 @@ function bindComposer(ta) {
     },
     true,
   );
-  box.addEventListener('mousedown', (e) => {
+  box.addEventListener('pointerdown', (e) => {
     const it = e.target.closest('.suggest-item');
     if (!it) return;
     e.preventDefault();
     choose(+it.dataset.i);
   });
-  // 拖进来的图片、视频和文件
+  // 拖进来的图片、视频和文件（桌面端拖入项目内文件优先智能引用路径）
   const zone = ta.closest('.composer');
   zone?.addEventListener('dragover', (e) => {
     if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
@@ -5556,6 +5865,7 @@ function bindComposer(ta) {
     const files = [...(e.dataTransfer?.files ?? [])];
     if (!files.length) return;
     e.preventDefault();
+    if (window.AwenAtMention?.handleDrop?.(e, ta, files)) return;
     addFiles(files);
   });
 }
@@ -5563,10 +5873,10 @@ function bindComposer(ta) {
 // ---------- 新会话页的提示 ----------
 
 function isolationHint(p, m) {
-  if (!m.worktree) return `${m.name} 上的 Awen 程序是旧版本：执行 AI 在项目目录里干活，同时开多个可能互相干扰`;
-  if (!p.isGit && p.multiRepo) return '项目目录下有多个 git 子仓库：执行 AI 并行干活，要改哪个子仓库就给它开自己的 worktree';
-  if (!p.isGit) return '这个项目不是 git 仓库，没有隔离：执行 AI 在项目目录里干活，同一时间只跑一个，其他的排队';
-  if (p.isolation === 'shared') return '共用目录：执行 AI 在项目目录里干活，同一时间只跑一个，其他的排队';
+  if (!m.worktree) return `${m.name} 上的 Awen 程序是旧版本：事项直接在项目目录里运行，同时开多个可能互相干扰`;
+  if (!p.isGit && p.multiRepo) return '项目目录下有多个 git 子仓库：多个事项并行处理，要改哪个子仓库就开各自的 worktree';
+  if (!p.isGit) return '这个项目不是 git 仓库，没有隔离：事项在项目目录里运行，同一时间只跑一个，其他的排队';
+  if (p.isolation === 'shared') return '共用目录：事项在项目目录里运行，同一时间只跑一个，其他的排队';
   return '回车发出就开始干活，在新分支里做，不影响主目录';
 }
 
@@ -5582,7 +5892,7 @@ async function updateDirtyHint(p, m) {
   let text = '';
   try {
     const r = await request({ t: 'project_info', projectId: p.id });
-    text = r.dirty ? `主目录有 ${r.dirty} 处没提交的改动，执行 AI 看不到` : '';
+    text = r.dirty ? `主目录有 ${r.dirty} 处没提交的改动，新事项里看不到` : '';
   } catch {}
   dirtyCache.set(p.id, { at: Date.now(), text });
   if ($('#new-project')?.value === p.id && $('#new-dirty')) $('#new-dirty').textContent = text;
@@ -5838,14 +6148,14 @@ const WORK_ACTIONS = {
   'ft-file': (el) => fpOpenFile(el.closest('[data-files]')?.dataset.files, el.dataset.path),
   'open-path': (el, e) => {
     e.preventDefault();
-    openPath(el.dataset.path);
+    openPath(el.dataset.path, el);
   },
   'plus-menu': () => plusMenu(),
 };
 
 // 行内代码里的路径用键盘也能打开
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches?.('.path-link')) openPath(e.target.dataset.path);
+  if (e.key === 'Enter' && e.target.matches?.('.path-link')) openPath(e.target.dataset.path, e.target);
 });
 
 // ============ 推送通知 ============
@@ -5889,10 +6199,13 @@ async function testPush() {
 // 手机上总管离线时首页退回工人列表（#/w 一直是工人列表）；电脑上中栏照常显示聊天，带离线提示。
 
 const SUP_OPTION_TTL = 24 * 3600_000; // 总管消息上的按钮 24 小时后过期（服务器也会拒绝）
+const NEXT_OPTION_TTL = 7 * 24 * 3600_000; // 建议下一步的按钮
 
 /** 秘书 / 负责 AI 不设时用的（relay 的 SEC.defaultModel / LEAD_DEFAULT_MODEL）；显示时换成型号列表里最新的原始 ID */
-const SEC_DEFAULT_MODEL = 'opus';
-const LEAD_DEFAULT_MODEL = 'sonnet';
+// 只接了 ChatGPT / Gemini 的账号，默认是那家的型号（supervisor 信息里的 defaultModel / defaultLead，收到时更新）
+let SEC_DEFAULT_MODEL = 'opus';
+let LEAD_DEFAULT_MODEL = 'sonnet';
+const noteDefaults = () => { SEC_DEFAULT_MODEL = S.supervisor?.defaultModel || 'opus'; LEAD_DEFAULT_MODEL = S.supervisor?.defaultLead || 'sonnet'; };
 
 /**
  * 秘书可以在其他支持对应型号的在线电脑上跑，和当前项目所在的电脑分别选择。
@@ -6067,9 +6380,9 @@ function machineNeedState(m) {
   if (u && UPDATE_BUSY.includes(u.phase)) return { dot: 'run', text: `正在更新：${u.text || ''}` };
   if (outdatedMachines().includes(m)) return { dot: 'wait', warn: true, text: `落后${m.version?.behind ? ` ${m.version.behind} 个提交` : ''}，点开去更新` };
   if (netBad(m)) return { dot: 'failed', warn: true, text: `${netBadText(m)}，按离线处理（先不在这台电脑上开新事项）` };
-  if (m.online && m.disk && m.disk.level !== 'ok') return { dot: m.disk.level === 'critical' ? 'failed' : 'wait', warn: true, text: `${m.disk.level === 'critical' ? '磁盘快写满了，新开的执行 AI 排队、自动回收中' : '磁盘空间偏紧'}：${m.disk.text}` };
+  if (m.online && m.disk && m.disk.level !== 'ok') return { dot: m.disk.level === 'critical' ? 'failed' : 'wait', warn: true, text: `${m.disk.level === 'critical' ? '磁盘快写满了，新开的事项排队、自动回收中' : '磁盘空间偏紧'}：${m.disk.text}` };
   const mlv = m.online && m.mem?.level;
-  if (mlv === 'critical' || mlv === 'pause') return { dot: mlv === 'critical' ? 'failed' : 'wait', warn: true, text: `内存快耗尽，新开的执行 AI 排队、自动关空闲 Unity：可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}` };
+  if (mlv === 'critical' || mlv === 'pause') return { dot: mlv === 'critical' ? 'failed' : 'wait', warn: true, text: `内存快耗尽，新开的事项排队、自动关空闲 Unity：可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}` };
   if (!m.online) return { dot: 'idle', text: '不在线' };
   return { dot: 'done', text: '已是最新' };
 }
@@ -6104,6 +6417,7 @@ function supBody(ev) {
 /** 秘书带按钮问你的事（按钮发给秘书、不是发给工人的）：还没点、没过期、你后来也没回话，就还算“需要你” */
 function supQuestionOpen(ev) {
   if (ev.kind !== 'sup_msg' || ev.plan || ev.ask || ev.confirm || !ev.options?.length) return false;
+  if (ev.options.some((o) => o.together)) return false; // 一起过规矩（together.js）：是聊天，不算要你处理
   if (ev.firstRun) return false; // 新用户报到时问的两句（firstrun.ts）：是聊天，不算要你处理
   if (ev.quick && ev.quick.state !== 'needs_task' && !ev.options.some((o) => o.next)) return false; // 快速查询：只有“要改东西，开不开事项”、带建议下一步的算要你处理
   if (ev.options.some((o) => o.sessionId || o.sessionIds?.length)) return false; // 发给执行 AI 的按钮：算在那个执行 AI 的待处理里
@@ -6250,6 +6564,9 @@ function supMsgOpen(ev) {
 
 /** 一条秘书消息：整条正文（Markdown，完整显示一次）+ 工人卡片 + 按钮。以前的计划卡片、问题卡片、确认卡片都按普通消息显示 */
 function supMsgHtml(ev, { inTask = false } = {}) {
+  if (!inTask && ev.uask && window.AwenChatAsk) return AwenChatAsk.html(ev); // 聊天里的确认卡（chatask.js）
+  const pastHtml = !inTask && ev.together && window.AwenTogether?.past(ev); // 答过的收成一行（together.js）
+  if (pastHtml) return pastHtml;
   if (!inTask && isTaskRemind(ev)) return remindHtml(ev);
   // 旧版离线时发过的单工人提醒（没有事项 asks），不能让历史消息继续要求用户代答。
   if (!inTask && ev.alert && ev.needsYou && !ev.urgent && !ev.quick && ev.cards?.length === 1 && !ev.taskCards?.length &&
@@ -6257,7 +6574,7 @@ function supMsgHtml(ev, { inTask = false } = {}) {
     const s = S.sessions.get(ev.cards[0]);
     const owner = s && taskOfSession(s.id);
     if (owner?.leadId && !s.pending && /^帮「.*」做个决定$/.test(ev.title ?? ''))
-      return `<div class="sup-old" data-seq="${ev.seq}"><a href="#/t/${esc(owner.id)}">执行 AI 的问题已交事项负责 AI 处理</a></div>`;
+      return `<div class="sup-old" data-seq="${ev.seq}"><a href="#/t/${esc(owner.id)}">这个问题已交给 Awen 处理</a></div>`;
   }
   // relay 发的“在等你”提醒：每件在等什么卡片上有（还是最新的），正文只留开头一句
   // 定时汇报：每个事项那一行下面紧跟它的卡片（不再统一放末尾），正文只留开头一句
@@ -6279,17 +6596,24 @@ function supMsgHtml(ev, { inTask = false } = {}) {
   const cw = !inTask && !qk && !rows && !ev.remind && window.AwenWeight; // 聊天分轻重（chatweight.js）
   const bodyHtml = !cw ? `<div class="md-body sup-body">${markdown(body)}</div>` : ev.result ? cw.resultBodyHtml(ev, body, markdown) : `<div class="md-body sup-body">${markdown(body)}</div>`;
   const decide = cw && open;
-  return `<div class="msg assistant md sup-msg${qk ? ' sup-quick' : ''}${decide ? ' sup-decide' : ''}${cw && ev.result ? ' sup-result' : ''}" data-seq="${ev.seq}"><div class="sup-who">${ic('mark')}<span>Awen</span><time>${fmtClock(ev.ts)}</time>${taskLink}${tag}</div>
-    ${qk ? qk.head(ev, supList) : ''}
+  const qline = !!(qk && qk.hideBody?.(ev));
+  return `<div class="msg assistant md sup-msg${qk ? ' sup-quick' : ''}${decide ? ' sup-decide' : ''}${cw && ev.result ? ' sup-result' : ''}" data-seq="${ev.seq}"${ev.together ? ` data-tg="${ev.seq}"` : ''}${qline ? ' data-no-qa="1"' : ''}><div class="sup-who">${ic('mark')}<span>Awen</span><time>${fmtClock(ev.ts)}</time>${taskLink}${tag}</div>
+    ${qk ? qk.head(ev, supList) : ''}${!inTask && ev.together ? window.AwenTogether?.head(ev) ?? '' : ''}
+    ${!inTask && ev.replyTo ? window.AwenQuote?.block(ev.replyTo, { time: true }) ?? '' : ''}
     ${body && !(qk && qk.hideBody?.(ev)) ? bodyHtml : ''}
+    ${!inTask && ev.askCard ? window.AwenChatAsk?.linkHtml(ev) ?? '' : ''}
     ${awenViaHtml(ev)}
     ${rows ? reportRowsHtml(rows) : ''}
     ${window.awenAccept?.html(ev) ?? ''}
+    ${!inTask && ev.decided ? window.AwenMine?.resultHtml(ev) ?? '' : ''}
     ${!inTask && ev.firstRun ? window.AwenOnboard?.html(ev) ?? '' : ''}
     ${!inTask && ev.todoCards?.length ? window.AwenTodo?.cardsHtml(ev) ?? '' : ''}
+    ${!inTask && ev.inboxCards?.length ? window.AwenInbox?.cardsHtml(ev) ?? '' : ''}
+    ${ev.learned?.length ? window.AwenLearned?.html(ev) ?? '' : ''}
     ${cw && !ev.options?.length && !ev.confirmId ? (ev.cards ?? []).map((sid) => cw.pendOptsHtml(sid, S.sessions.get(sid))).join('') : ''}
     ${tcards.length || cards?.length || ev.machineCards?.length ? `<div class="wcards">${tcards.map(taskCard).join('')}${(cards ?? []).map(workerCard).join('')}${(ev.machineCards ?? []).map(machineCard).join('')}</div>` : ''}
     ${ev.plan || ev.ask || ev.confirm || inTask || (qk && qk.hideOptions(ev, supList)) ? '' : supOptionsHtml(ev)}
+    ${ev.watches && !inTask ? watchHtml(ev) : ''}
     ${ev.confirmId && !inTask ? `<div class="sup-cacts" data-confirm="${esc(ev.confirmId)}">${supConfirmActs(ev.confirmId)}</div>` : ''}</div>`;
 }
 
@@ -6300,12 +6624,11 @@ function reportRowsHtml(rows) {
     .join('')}</div>`;
 }
 
-/** 秘书请你确认的动电脑操作（添加项目、更新 / 重启电脑端、切换 Claude 账号）：按钮就在那条消息里（随聊天滚动，不盖住别的消息）；
- * 你回“同意”才执行，打字回答也行。已经处理过的（同意 / 不用了 / 过期）不再有按钮 */
+/** 秘书请你确认的操作（添加项目、严谨档位拦截的配置/账号/目标调整等）：按钮就在那条消息里，点一下直接执行，也兼容聊天回“同意” */
 function supConfirmActs(id) {
   const c = S.supervisor?.confirm;
   if (!c || c.id !== id) return '';
-  return `<div class="lead-ask-acts"><button class="small-btn" data-action="sup-reply" data-text="同意">同意，执行</button><button class="small-btn ghost" data-action="sup-reply" data-text="不用了">不用了</button><span class="muted small">也可以在下面打字说别的</span></div>`;
+  return `<div class="lead-ask-acts"><button type="button" class="small-btn" data-action="sup-confirm" data-id="${esc(id)}" data-act="approve">同意，执行</button><button type="button" class="small-btn ghost" data-action="sup-confirm" data-id="${esc(id)}" data-act="reject">不用了</button><span class="muted small">也可以在下面直接回“同意”或“不用了”</span></div>`;
 }
 
 /**
@@ -6329,9 +6652,9 @@ function pinHtml(id, text) {
 }
 
 /** 已经点过的按钮：这条消息的哪个（-1 表示还没点） */
-function supChoice(seq) {
+function supChoice(seq, watchTask) {
   const list = S.events.get(S.supervisor?.id) ?? [];
-  const c = list.find((e) => e.kind === 'sup_choice' && e.of === seq);
+  const c = list.find((e) => e.kind === 'sup_choice' && e.of === seq && e.watchTask === watchTask);
   return c ? c.index : -1;
 }
 
@@ -6340,12 +6663,40 @@ function otherTaskSession(taskId, sid) {
   return S.tasks.some((x) => x.id !== taskId && x.sessionIds.includes(sid));
 }
 
+function watchHtml(ev) {
+  return `<div data-watch="${ev.seq}">${ev.watches.map(w => watchRow(ev, w)).join('')}</div>`;
+}
+
+function watchRow(ev, w) {
+  const chosen = supChoice(ev.seq, w.taskId);
+  const wrap = body => `<div class="sup-opts" data-watch-task="${esc(w.taskId)}">${body}</div>`;
+  const title = ev.watches.length > 1 ? (S.tasks.find(t => t.id === w.taskId)?.title || '') + ' · ' : '';
+  if (w.failed) return wrap(`<span class="muted small">${esc(title + w.line)}</span>`);
+  if (chosen === 1 || Date.now() >= w.at) return '';
+  const active = (S.todoMeta?.wakes ?? []).some(x => x.kind === 'watch' && x.taskId === w.taskId &&
+    (w.wakeId ? x.id === w.wakeId : x.at === w.at));
+  if (w.wakeId || chosen === 0) {
+    if (!active || (w.wakeId && chosen === 0)) return '';
+    if (!w.wakeId) return wrap('<a class="muted small" href="#/settings/wakes">已安排复查 ›</a>');
+  }
+  const btn = (i, label) => `<button class="small-btn${w.wakeId || i ? ' ghost' : ''}" data-action="sup-opt" data-seq="${ev.seq}" data-i="${i}">${label}</button>`;
+  return wrap(`<span class="muted small">${esc(title + w.line)}</span>` +
+    (w.wakeId ? btn(0, '不用盯了') : btn(0, '定时复查') + btn(1, '不用')));
+}
+
+function paintWatches() {
+  const events = S.events.get(S.supervisor?.id) ?? [];
+  for (const el of document.querySelectorAll('#timeline [data-watch]')) {
+    const msg = events.find(e => e.seq === +el.dataset.watch);
+    if (msg?.watches) el.outerHTML = watchHtml(msg);
+  }
+}
+
 function supOptionsHtml(ev, inTask = false) {
   if (!ev.options?.length) return '';
   const chosen = supChoice(ev.seq);
-  // 每日复盘提案的按钮有效期长一些（7 天）
   // 建议下一步的按钮也是 7 天（结果卡片可能过几天才回来看）
-  const old = Date.now() - ev.ts > (ev.options.some((o) => o.review || o.next) ? REVIEW_OPTION_TTL : SUP_OPTION_TTL);
+  const old = Date.now() - ev.ts > (ev.options.some((o) => o.next) ? NEXT_OPTION_TTL : SUP_OPTION_TTL);
   let anyExpired = false;
   const html = ev.options
     .map((o, i) => {
@@ -6353,30 +6704,37 @@ function supOptionsHtml(ev, inTask = false) {
       if (inTask && o.sessionId && otherTaskSession(ev.taskId, o.sessionId)) return '';
       const to = o.sessionId ? S.sessions.get(o.sessionId) : null;
       const many = o.sessionIds?.length ? o.sessionIds : null;
+      const wakePast = !!(o.wake?.at && Date.now() >= o.wake.at);
       const expired =
         chosen < 0 &&
-        (old || (o.sessionId && to?.pending?.since !== o.pendingSince) || (many && !many.some((sid, k) => S.sessions.get(sid)?.pending?.since === o.pendingSinces?.[k])));
+        (old || wakePast || (o.sessionId && to?.pending?.since !== o.pendingSince) || (many && !many.some((sid, k) => S.sessions.get(sid)?.pending?.since === o.pendingSinces?.[k])));
       if (expired) anyExpired = true;
       const tip = expired
         ? '已过期'
         : many
-          ? `把“${o.label}”作为你的回复发给这 ${many.length} 个执行 AI`
-          : o.quick && window.awenQuick
+          ? `把“${o.label}”作为你的回复发给这 ${many.length} 个事项`
+          : o.wake
+            ? `确认设为用户定时：${o.wake.when} · ${o.wake.note}`
+            : o.quick && window.awenQuick
             ? window.awenQuick.tip(o)
             : o.next
             ? o.next.act === 'open' ? `开一个事项去做：${o.next.goal ?? ''}（带上原来的结果）` : '不做，收起这些按钮'
-            : o.review
-            ? o.review.act === 'open' ? '开一个事项处理这条建议' : o.review.act === 'rule' ? '把建议记进 Awen 规则（不开事项）' : '忽略这条提案（近期不再提）'
             : o.sessionId
-              ? `把“${o.label}”作为你的回复发给「${shortTitle(to?.title ?? '执行 AI')}」`
+              ? `把“${o.label}”作为你的回复发给「${shortTitle(to?.title ?? '事项')}」`
               : '作为你的消息发给 Awen';
-      if (o.href && /^#\//.test(o.href)) return `<a class="small-btn${i === 0 ? '' : ' ghost'}" href="${esc(o.href)}">${esc(o.label)}</a>`; // 系统通知里的链接按钮（跨账号授权后“用它开个事项”）
-      return `<button class="small-btn${i === 0 ? '' : ' ghost'}${chosen === i ? ' chosen' : ''}" data-action="sup-opt" data-seq="${ev.seq}" data-i="${i}"
-        title="${esc(tip)}"${chosen >= 0 || expired ? ' disabled' : ''}>${chosen === i ? ic('ok') : ''}${esc(o.label)}</button>`;
+      if (o.href && /^#\//.test(o.href)) return `<a class="small-btn${i === 0 ? '' : ' ghost'}" href="${esc(o.href)}">${esc(AwenCardMd.plain(o.label))}</a>`; // 系统通知里的链接按钮（跨账号授权后“用它开个事项”）
+      return `<button class="small-btn${i === 0 && !['undo', 'gap'].includes(o.together?.act) ? '' : ' ghost'}${chosen === i ? ' chosen' : ''}" data-action="sup-opt" data-seq="${ev.seq}" data-i="${i}"
+        title="${esc(tip)}"${chosen >= 0 || expired ? ' disabled' : ''}>${chosen === i ? ic('ok') : ''}${esc(AwenCardMd.plain(o.label))}</button>`;
     })
     .join('');
   if (!html) return '';
-  return `<div class="sup-opts" data-opts="${ev.seq}">${html}${anyExpired ? '<span class="muted small sup-expired">已过期，打开会话处理</span>' : ''}</div>`;
+  const wakeOpts = ev.options.filter((o) => o.wake);
+  const wakePrev = wakeOpts.length
+    ? `<div class="sup-wake-prev">${wakeOpts
+        .map((o) => `<div><b>${wakeOpts.length > 1 ? esc(AwenCardMd.plain(o.label)) + '：' : '将设定时：'}</b><span>${esc(o.wake.when)}</span> · ${esc(o.wake.note)}</div>`)
+        .join('')}</div>`
+    : '';
+  return `${wakePrev}<div class="sup-opts" data-opts="${ev.seq}">${html}${anyExpired ? '<span class="muted small sup-expired">已过期，打开会话处理</span>' : ''}</div>`;
 }
 
 /** 你发给总管的一条消息（带附件缩略图）；总管聊天和事项页共用 */
@@ -6388,7 +6746,7 @@ function supUserHtml(ev) {
   const vo = window.AwenVoice?.userHtml(ev, body, window.AwenQuote?.block(ev.replyTo) ?? ''); // 语音消息：语音气泡 + 转出来的文字（voice.js）
   if (vo) return vo;
   const notes = artifactImplHtml(body) ?? artifactNotesHtml(body);
-  return `<div class="msg user${atts ? ' has-atts' : ''}">${window.AwenQuote?.block(ev.replyTo) ?? ''}${ev.todo ? window.AwenTodo?.refHtml(ev.todo) ?? '' : ''}${atts}${notes ?? esc(body)}<div class="msg-time">${fmtClock(ev.ts)}</div></div>`;
+  return `<div class="msg user${atts ? ' has-atts' : ''}">${window.AwenQuote?.block(ev.replyTo) ?? ''}${ev.todo ? window.AwenTodo?.refHtml(ev.todo) ?? '' : ''}${ev.inbox ? window.AwenInbox?.refHtml(ev.inbox) ?? '' : ''}${atts}${notes ?? esc(body)}<div class="msg-time">${fmtClock(ev.ts)}</div></div>`;
 }
 
 function renderSupEvent(tl, ev) {
@@ -6418,8 +6776,17 @@ function renderSupEvent(tl, ev) {
     case 'user':
       return add(supUserHtml(ev));
     case 'sup_msg':
-      return add(awenSupRead.before(ev) + supMsgHtml(ev));
+      add(awenSupRead.before(ev) + supMsgHtml(ev));
+      window.awenQuick?.mergeTail?.(tl);
+      if (ev.together) window.AwenTogether?.repaint();
+      return;
+    case 'uask_done':
+      return void window.AwenChatAsk?.paint();
+    case 'sup_ack':
+      return void (ev.echo && add(AwenEcho.mention(ev))); // 事项页说的话有回音了（pageecho.js）
     case 'sup_choice': {
+      if (ev.watchTask) return paintWatches();
+      if (ev.said) window.AwenTogether?.repaint();
       // 按钮点过了：那条消息的按钮变成已选
       const box = tl.querySelector(`[data-opts="${ev.of}"]`);
       const msg = (S.events.get(S.supervisor?.id) ?? []).find((e) => e.seq === ev.of);
@@ -6436,7 +6803,7 @@ function supWorking() {
   const tl = $('#timeline');
   if (!tl || !isSupView()) return;
   let w = tl.querySelector('#working');
-  if (!S.supervisor?.running) return void w?.remove();
+  if (!(S.supervisor?.replyingUser ?? S.supervisor?.running)) return void w?.remove();
   if (!w) {
     const stick = isNearBottom(tl);
     tl.insertAdjacentHTML('beforeend', `<div id="working" class="working" role="status"><span class="working-mark" aria-hidden="true">✻</span><span class="working-text">Awen 在想…</span></div>`);
@@ -6447,7 +6814,7 @@ function supWorking() {
 function supEmpty() {
   return `<div class="sup-empty">
     <div class="sup-empty-mark">${ic('mark')}</div>
-    <p><b>我是 Awen。</b>告诉我要做什么，我会在对应项目开一个事项。你可以点进事项直接和执行 AI 聊，也可以让我查进度、转达要求。</p>
+    <p><b>我是 Awen。</b>告诉我要做什么，我会在对应项目开一个事项。你可以点进事项跟我单线深聊这件事，退回这里后我会在后台继续推进。</p>
     <p class="muted small">可以这样说：</p>
     <div class="sup-try">
       <button class="chip" data-action="sup-try">今天还有啥没弄完？</button>
@@ -6478,10 +6845,11 @@ function supAppend(events, initial = false, reopen = false) {
     window.AwenQuote?.stamp(tl, prev, ev); // 气泡标上编号，能长按 / 悬停引用（quote.js）
   }
   paintReminds();
+  window.AwenChatAsk?.paint();
   supWorking();
   if (nearBottom) tl.scrollTop = tl.scrollHeight;
-  else if (events.some((e) => e.kind === 'sup_msg')) $('#to-bottom').hidden = false;
-  awenSupRead.afterAppend(reopen); // 有没读的先滚到第一条没读的，看到了才算读；打开前没读的插“以下为新消息”
+  if (route().source) AwenAskTab.showSource(tl, list, route().source), awenSupRead.afterAppend(false, true);
+  else awenSupRead.afterAppend(reopen); // 有没读的先滚到第一条没读的，看到了才算读；打开前没读的插“以下为新消息”
 }
 
 async function supEarlier(btn) {
@@ -6513,7 +6881,7 @@ function supChrome() {
   const sup = S.supervisor;
   const none = !S.machines.length; // 一台电脑都没接（新账号）
   const modelDown = !sup.online && S.machines.some(m => m.online && m.supervisor);
-  const sub = modelDown && !sup.outdated ? 'Awen 模型暂不可用' : sup.outdated ? `${supMachineName()} 上的 Awen 要更新` : !sup.online ? (none ? '还没有接入电脑' : `${supMachineName() || '能跑 Awen 的电脑'} 不在线`) : sup.running ? (awenPeerSub(sup) ? `正在回复…（${awenPeerSub(sup)}）` : '正在回复…') : awenPeerSub(sup) ? awenPeerSub(sup) : sup.fallbackModel ? `首选模型暂不可用，暂用 ${sup.fallbackModel}` : '';
+  const sub = modelDown && !sup.outdated ? 'Awen 模型暂不可用' : sup.outdated ? `${supMachineName()} 上的 Awen 要更新` : !sup.online ? (none ? '还没有接入电脑' : `${supMachineName() || '能跑 Awen 的电脑'} 不在线`) : (sup.replyingUser ?? sup.running) ? (awenPeerSub(sup) ? `正在回复…（${awenPeerSub(sup)}）` : '正在回复…') : awenPeerSub(sup) ? awenPeerSub(sup) : sup.fallbackModel ? `首选模型暂不可用，暂用 ${sup.fallbackModel}` : '';
   for (const el of document.querySelectorAll('.sup-sub')) {
     el.textContent = sub;
     el.classList.toggle('off', !sup.online);
@@ -6531,7 +6899,7 @@ function supChrome() {
   off.innerHTML = sup.online
     ? ''
     : none
-      ? `${ic('alert')}<span>还没有接入电脑：Awen 和执行 AI 都在你自己的电脑上运行，先装好 Awen 电脑端。</span><a class="link small" href="#/settings/add">去添加电脑</a>`
+      ? `${ic('alert')}<span>还没有接入电脑：Awen 和事项都在你自己的电脑上运行，先装好 Awen 电脑端。</span><a class="link small" href="#/settings/add">去添加电脑</a>`
     : sup.outdated
       ? `${ic('alert')}<span>${esc(supMachineName())} 上的 Awen 电脑端是旧版，Awen 跑不起来（开事项、转话给事项都要新版）。更新后 Awen 就能回复你。</span><a class="link small" href="${S.supervisor?.machineId ? `#/settings/m/${encodeURIComponent(S.supervisor.machineId)}` : '#/settings/pcs'}">去更新</a>`
     : modelDown
@@ -6558,6 +6926,7 @@ function supChrome() {
     if (msg && el.isConnected) el.outerHTML = supOptionsHtml(msg);
   }
   paintReminds();
+  window.AwenChatAsk?.paint();
   boardPaint();
   // “要你处理”跟着现在的情况变（按钮点了、工人被回复了）
   for (const el of document.querySelectorAll('#timeline .sup-msg[data-seq] .sup-flag')) {
@@ -6674,71 +7043,29 @@ function boardProjHtml(t) {
 }
 
 function boardRowHtml(x) {
-  const isNew = S.boardFresh?.has(x.id);
-  return `<a class="brow t-${x.g}${isNew ? ' new' : ''}" href="#/t/${esc(x.id)}">
-    <span class="brow-main"><span class="brow-top">${tnoHtml(x.t)}${boardProjHtml(x.t)}<b class="brow-t">${esc(x.t.title)}</b>${isNew ? '<i class="bnew" title="上次看之后有变化" aria-label="有变化"></i>' : ''}</span>${x.line ? `<span class="brow-line">${esc(x.line)}</span>` : ''}</span>
+  // 首页红点减法（homecalm.js）：不标“新”，不写状态字（列的都是在跑的）
+  return `<a class="brow t-${x.g}" href="#/t/${esc(x.id)}">
+    <span class="brow-main"><span class="brow-top">${tnoHtml(x.t)}${boardProjHtml(x.t)}<b class="brow-t">${esc(x.t.title)}</b>${window.AwenDelegates?.tag(x.t) ?? ''}</span>${x.line ? `<span class="brow-line">${esc(x.line)}</span>` : ''}</span>
     <span class="brow-go">${ic('right')}</span></a>`;
 }
 
-/** 画看板（秘书聊天里每次数据变了都会叫；内容没变就不动 DOM） */
+/** 画聊天上方的进度条（秘书聊天里每次数据变了都会叫；内容没变就不动 DOM）。
+ *  首页红点减法（方案 A，homecalm.js）：只剩一行“N 件在跑”，没有在跑的整条隐身；点开是在跑的那几件 */
 function boardPaint() {
   const el = $('#board');
   if (!el) return;
-  const items = boardItems();
-  const open = S.boardUi.open;
-  let seen = AwenBoard.load(storage.get(BOARD_SEEN_KEY));
-  if (!seen) {
-    // 第一次用：现在的全部算看过（不一上来就满屏“新”）
-    seen = AwenBoard.baseline(items);
-    storage.set(BOARD_SEEN_KEY, JSON.stringify(seen));
-  }
-  S.boardFresh ??= new Set();
-  for (const id of AwenBoard.fresh(seen, items)) S.boardFresh.add(id);
-  for (const id of [...S.boardFresh]) if (!items.some((x) => x.id === id)) S.boardFresh.delete(id);
-  const by = Object.fromEntries(AwenBoard.GROUPS.map((g) => [g.key, items.filter((x) => x.g === g.key)]));
-  const groups = AwenBoard.GROUPS.filter((g) => by[g.key].length);
-  const nFresh = S.boardFresh.size;
-  const nAsk = by.ask.length;
-  // 折叠条：等你回答用小标签，其余（已停、在干活、在等……）都是普通的色点 + 数字
-  const counts = groups
-    .map((g) =>
-      g.key === 'ask'
-        ? `<span class="bpill" data-action="board-only" data-g="ask" title="看是哪几件">${nAsk} 件等你</span>`
-        : `<span class="bcount t-${g.key}" data-action="board-only" data-g="${g.key}" title="${g.label}：点开看是哪几件"><i></i>${BOARD_SHORT[g.key]}<b>${by[g.key].length}</b></span>`,
-    )
-    .join('');
-  const bar = `<button class="board-bar${nAsk ? ' has-ask' : ''}" data-action="board-toggle" aria-expanded="${open}" aria-controls="board-body">
-      <span class="board-title">事项</span>
-      <span class="board-counts">${counts || '<span class="board-none">没有在办的</span>'}</span>
-      ${nFresh ? `<span class="board-chg" title="距你上次看：${nFresh} 件有变化"><i class="bnew"></i>${nFresh} 新</span>` : ''}
-      <span class="chev${open ? ' open' : ''}">${ic('right')}</span></button>`;
-  let body = '';
-  if (open && groups.length) {
-    body = `<div class="board-body" id="board-body">${nFresh ? `<div class="board-since"><i class="bnew"></i>距你上次看：${nFresh} 件有变化</div>` : ''}${groups
-      .map((g) => {
-        const list = by[g.key];
-        const gopen = boardGroupOpen(g);
-        const fresh = list.filter((x) => S.boardFresh.has(x.id)).length;
-        return `<section class="bgroup t-${g.key}${gopen ? ' open' : ''}">
-          <button class="bgroup-head" data-action="board-group" data-g="${g.key}" aria-expanded="${gopen}"><i class="bgdot"></i><span>${g.label}</span><span class="bgroup-n">${list.length}</span>${!gopen && fresh ? `<i class="bnew" aria-label="${fresh} 件有变化"></i>` : ''}<span class="chev${gopen ? ' open' : ''}">${ic('right')}</span></button>
-          ${gopen ? `<div class="bgroup-list">${list.map(boardRowHtml).join('')}</div>` : ''}</section>`;
-      })
-      .join('')}</div>`;
-  }
-  const html = `${bar}${body}`;
-  el.hidden = false;
-  el.classList.toggle('open', open);
-  // 展开的看板列表：事项换组、分组出现 / 消失时按视野里的锚点保持位置，不跳回最顶（scrollkeep.js）
-  if (el.__html !== html) AwenScroll.keep(() => el.querySelector('.board-body'), () => (el.innerHTML = el.__html = html));
-  // 展开着的看板里、展开着的组里的事项算看过（“新”留到下次进来才消失）
-  if (open && document.visibilityState !== 'hidden')
-    boardMark(
-      items,
-      items.filter((x) => boardGroupOpen(AwenBoard.GROUPS.find((g) => g.key === x.g))).map((x) => x.id),
-    );
+  const html = AwenCalm.html(boardItems().filter((x) => x.t.board || AwenQuiet.of(x.t) === 'run'), S.boardUi.open, boardRowHtml);
+  el.hidden = !html;
+  el.classList.add('calm');
+  el.classList.toggle('open', !!html && S.boardUi.open);
+  AwenCalm.paint(el, html); // 原地更新：不重放淡入、不丢滚动和悬停
 }
 // “都停了 N 分钟没动静”跟着时间变：秘书聊天开着时每分钟看一次
-setInterval(() => isSupView() && boardPaint(), 60_000);
+setInterval(() => {
+  if (!isSupView()) return;
+  boardPaint();
+  paintWatches();
+}, 60_000);
 
 const BOARD_ACTIONS = {
   'board-toggle': (el, e) => {
@@ -6786,6 +7113,93 @@ function supConfirmMsgEl() {
   return id ? $(`#timeline .sup-cacts[data-confirm="${CSS.escape(id)}"]`)?.closest('.sup-msg') : null;
 }
 
+// 只读历史片段与实时列表分开，避免跨很长时间跳转时加载中间全部消息或误改已读位置。
+function openChatSearch() {
+  const tl = $('#timeline');
+  const sessionId = S.supervisor.id;
+  const d = document.createElement('dialog');
+  d.className = 'chat-search';
+  d.setAttribute('aria-label', '搜索聊天记录');
+  d.innerHTML = `<div class="pal-q">${ic('search')}<input type="search" maxlength="120" placeholder="搜索聊天记录" aria-label="关键词" autofocus><button class="ghost">取消</button></div>
+    <div class="search-list"></div>
+    <div class="search-context" hidden>
+      <div class="pal-q"><button class="ghost">${ic('back')}搜索结果</button><b>聊天记录</b></div>
+      <div class="timeline"></div>
+      <div class="search-foot"><button>${ic('down')}回到底部</button></div>
+    </div>`;
+  $('#sup-chat').append(d);
+  const input = $('input', d), list = $('.search-list', d), context = $('.search-context', d);
+  const bar = input.parentElement, history = $('.timeline', context);
+  const hint = text => `<div class="pal-empty muted small" role="status">${esc(text)}</div>`;
+  let timer, revision = 0, contextRevision = 0, scroll = 0;
+  const marked = text => {
+    const words = input.value.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return String(text ?? '').split(new RegExp('(' + words.join('|') + ')', 'ig'))
+      .map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
+  };
+  async function search(before) {
+    const rev = ++revision;
+    const status = document.createElement('div');
+    status.innerHTML = hint('搜索中…');
+    list.append(status);
+    try {
+      const page = await api('/api/chat/search', { query: input.value.trim(), before });
+      if (rev !== revision || !d.open) return;
+      status.remove();
+      if (!page.lines.length) return list.insertAdjacentHTML('beforeend', hint(before ? '没有更早的结果了' : '没有找到相关消息'));
+      for (const line of page.lines) {
+        const row = document.createElement('button');
+        row.className = 'search-hit';
+        row.innerHTML = `<small>${line.from} · ${fmtClock(Number(line.time))}</small><span>${marked(line.text)}</span>`;
+        row.onclick = () => showContext(line.seq);
+        list.append(row);
+      }
+      if (page.before) {
+        const more = document.createElement('button');
+        more.className = 'load-earlier';
+        more.textContent = '显示更早的结果';
+        more.onclick = () => { more.remove(); search(page.before); };
+        list.append(more);
+      }
+    } catch (err) { status.innerHTML = hint(err.message); }
+  }
+  async function showContext(seq) {
+    scroll = list.scrollTop;
+    list.hidden = bar.hidden = true;
+    context.hidden = false;
+    history.innerHTML = hint('加载中…');
+    const rev = ++contextRevision;
+    try {
+      const { events } = await request({ t: 'history', sessionId, beforeSeq: seq + 21, limit: 60 }, 15000);
+      if (rev !== contextRevision || !d.open) return;
+      history.innerHTML = events.filter(e => ['user', 'sup_msg'].includes(e.kind)).map(e =>
+        `<div class="msg ${e.kind === 'user' ? 'user' : 'assistant'}${e.seq === seq ? ' search-target' : ''}" data-seq="${e.seq}">${e.seq === seq ? marked(e.text) : esc(e.text)}<div class="msg-time">${fmtClock(e.ts)}</div></div>`).join('');
+      const target = $('.search-target', history);
+      if (!target) history.innerHTML = hint('找不到这条消息了');
+      else ($('mark', target) || target).scrollIntoView({ block: 'center' });
+    } catch (err) { if (rev === contextRevision) history.innerHTML = hint(err.message); }
+  }
+  function back() {
+    contextRevision++;
+    context.hidden = true;
+    list.hidden = bar.hidden = false;
+    list.scrollTop = scroll;
+  }
+  $('button', bar).onclick = () => d.close();
+  $('button', context).onclick = back;
+  $('.search-foot button', d).onclick = () => { d.close(); returnToBottom(tl); };
+  d.oncancel = e => { if (!context.hidden) { e.preventDefault(); back(); } };
+  d.onclose = () => { clearTimeout(timer); d.remove(); };
+  input.oncompositionend = () => input.oninput({});
+  input.oninput = e => {
+    clearTimeout(timer);
+    revision++;
+    list.replaceChildren();
+    if (!e.isComposing && input.value.trim()) timer = setTimeout(search, 220);
+  };
+  d.showModal();
+}
+
 function renderSup() {
   const sup = S.supervisor;
   // 同一页面再画一次（列表数据变了）：只更新顶栏和卡片，不打断输入和滚动
@@ -6797,6 +7211,7 @@ function renderSup() {
       <header class="bar main-bar">
         ${AwenDrawer.btn()}${isDesk() ? '' : curMachineBar()}
         <div class="title sup-title wide-only"><span class="sup-mark">${ic('mark')}</span><span>Awen<small class="sup-sub"></small></span></div>
+        <button class="icon-btn" data-action="chat-search" aria-label="搜索聊天记录" title="搜索聊天记录">${ic('search')}</button>
         <button class="icon-btn narrow-only" data-action="settings" aria-label="设置">${ic('settings')}</button>
         <button class="icon-btn narrow-only" data-action="main-more" aria-label="更多：全部会话、设置">${ic('more')}</button>
       </header>
@@ -6808,7 +7223,7 @@ function renderSup() {
       <section class="board" id="board" aria-label="事项看板" hidden></section>
       <div class="timeline-wrap">
         <main class="timeline" id="timeline">${list ? '' : '<div class="tl-loading"><span class="spinner"></span>正在加载…</div>'}</main>
-        <button class="to-bottom" id="to-bottom" data-action="to-bottom" hidden>${ic('down')}新消息</button>
+        <button class="to-bottom" id="to-bottom" data-action="to-bottom" aria-label="回到底部" title="回到底部" hidden>${ic('down')}</button>
       </div>
       ${pinHtml('sup-pin', '')}
       <footer class="composer">
@@ -6841,7 +7256,7 @@ function renderSup() {
   tl.addEventListener('scroll', () => {
     stick = isNearBottom(tl);
     if (!tl.isConnected) return; // 已经换页了（平滑滚动还没停）
-    if (stick) $('#to-bottom').hidden = true;
+    syncBottomButton(tl);
     if (S.supervisor?.confirm) pinSync(tl, supConfirmMsgEl(), $('#sup-pin'));
   }, { passive: true });
   const ro = new ResizeObserver(() => {
@@ -6878,9 +7293,10 @@ function sendSup() {
     const replyTo = window.AwenQuote?.peek('sup') ? { seq: window.AwenQuote.peek('sup').seq } : undefined; // 引用回复（quote.js）
     const todo = window.AwenTodo?.talkPeek(); // 在待办上点了“和 Awen 聊这条”（todos.js）
     const baseSeq = taskId ? undefined : window.AwenTypeBase?.peek(); // 开始打字时画面里最新那条（typebase.js）
-    if (!wsSend({ t: 'sup_send', text, ...(shared ? { source: 'share' } : {}), project: supProject() ?? null, ...(replyTo ? { replyTo } : {}), ...(todo ? { todo } : {}), ...(baseSeq ? { baseSeq } : {}) })) return toast('未连接到服务器', 'err');
+    if (!wsSend({ t: 'sup_send', text, ...(shared ? { source: 'share' } : {}), project: supProject() ?? null, ...(replyTo ? { replyTo } : {}), ...(todo ? { todo } : {}), ...(window.AwenInbox?.talkPeek() ?? {}), ...(baseSeq ? { baseSeq } : {}) })) return toast('未连接到服务器', 'err');
     window.AwenQuote?.take('sup');
     window.AwenTodo?.talkTake();
+    window.AwenInbox?.talkTake();
   }
   S.sharedText = null;
   ta.value = '';
@@ -6903,12 +7319,13 @@ async function supOpt(el) {
   const box = el.closest('.sup-opts');
   for (const b of box?.querySelectorAll('button') ?? []) b.disabled = true;
   try {
-    const r = await request({ t: 'sup_option', seq, index: i });
+    const r = await request({ t: 'sup_option', seq, index: i, watchTask: box?.dataset.watchTask });
     const msg = (S.events.get(S.supervisor?.id) ?? []).find((e) => e.seq === seq);
     const o = msg?.options?.[i];
-    if (r?.to === 'worker' && o) toast(`已发给「${shortTitle(S.sessions.get(o.sessionId)?.title ?? '执行 AI')}」：${o.text ?? o.label}`);
-    if ((r?.to === 'review' || r?.to === 'pref' || r?.to === 'next') && r.note) toast(r.note);
-    if (r?.to === 'workers' && o) toast(`已发给 ${r.sent.length} 个执行 AI：${o.label}${r.skipped?.length ? `（${r.skipped.length} 个已经回答过，跳过）` : ''}`);
+    if (r?.to === 'worker' && o) toast(`已发给「${shortTitle(S.sessions.get(o.sessionId)?.title ?? '事项')}」：${o.text ?? o.label}`);
+    if (['pref', 'next', 'quick', 'together', 'wake'].includes(r?.to) && r.note) toast(r.note);
+    if (r?.to === 'together') window.AwenTogether?.repaint();
+    if (r?.to === 'workers' && o) toast(`已发给 ${r.sent.length} 个事项：${o.label}${r.skipped?.length ? `（${r.skipped.length} 个已经回答过，跳过）` : ''}`);
   } catch (err) {
     toast(err.message, 'err');
     for (const b of box?.querySelectorAll('button') ?? []) b.disabled = false;
@@ -6931,44 +7348,12 @@ function supPresenceSync(force = false) {
   if (wsSend({ t: 'sup_presence', present })) S.supPresent = present;
 }
 
-/** 每日复盘提案的间隔（天；和服务器 review.ts 的 REVIEW_CHOICES / DEFAULT_REVIEW_DAYS 一致）：读摩擦记录，在秘书聊天里发改进提案 */
-const REVIEW_EVERY = [
-  [0, '不发'],
-  [1, '每天（默认）'],
-  [2, '每 2 天'],
-  [3, '每 3 天'],
-  [7, '每周'],
-];
-const REVIEW_DEFAULT_DAYS = 0; // 默认不发改进提案（Awen 聊天只留五类话），设置里能打开
-/** 复盘提案按钮的有效期（和服务器 REVIEW.optionTtlMs 一致） */
-const REVIEW_OPTION_TTL = 7 * 24 * 3600_000;
-
 function bindSupSettings() {
   const m = $('#sup-machine');
   if (m)
     m.onchange = () => {
       if (!wsSend({ t: 'set_supervisor', machineId: m.value })) toast('未连接到服务器', 'err');
       else toast('已保存');
-    };
-  const rv = $('#sup-review-set');
-  if (rv)
-    rv.onchange = () => {
-      const n = Number(rv.value);
-      if (!wsSend({ t: 'set_supervisor', reviewEveryDays: n })) toast('未连接到服务器', 'err');
-      else toast(n ? '已保存：按这个间隔读摩擦记录，在 Awen 聊天里发改进提案（数据不够不发）' : '已关掉每日复盘提案');
-    };
-  const rn = $('#sup-review-now');
-  if (rn)
-    rn.onclick = async () => {
-      rn.disabled = true;
-      try {
-        const r = await request({ t: 'review_run' });
-        toast(r.proposals || r.trends ? `复盘完了：${r.proposals} 条提案${r.trends ? `，${r.trends} 条变化追踪` : ''}，到 Awen 聊天里看` : '复盘完了：这次没有提案（原因见 Awen 聊天）');
-      } catch (err) {
-        toast(err.message, 'err');
-      } finally {
-        rn.disabled = false;
-      }
     };
   const sa = $('#ship-ask-set');
   if (sa)
@@ -7194,7 +7579,7 @@ const taskPending = (t) => taskSessions(t).filter((s) => s.pending && !s.archive
 function taskState(t) {
   if (t.status === 'closed') return { dot: 'done', text: '已完成' };
   // 工人的问题直接要你处理
-  const act = taskPending(t).filter((s) => !sysWaiting(s));
+  const act = taskPending(t).filter((s) => !sysWaiting(s) && !s.pending.held);
   if (act.length) {
     const p = act[0].pending;
     return { dot: 'wait', warn: true, text: `${act.length > 1 ? `${act.length} 件等你 · ` : ''}${PENDING_SHORT[p.kind] ?? '需要你'}：${p.text.split('\n')[0]}` };
@@ -7203,19 +7588,20 @@ function taskState(t) {
 }
 
 /** 首页 / 左栏的一行事项 */
-function taskLineHtml(t, { side = false, active = false } = {}) {
-  const st = taskState(t);
+function taskLineHtml(t, { side = false, active = false, as, proj = '' } = {}) {
+  const st = as ?? taskState(t); // as / proj：收起来的那几组的灰字、项目名（quietlist.js）
   const mn = !side && S.machines.length > 1 ? taskMachineName(t) : '';
   return `<a class="${side ? 'side-t' : 'tline'}${active ? ' active' : ''}" href="#/t/${esc(t.id)}">
     <span class="sdot st-${st.dot}"></span>
-    <span class="tline-main"><b>${tnoHtml(t)}${esc(t.title)}${AwenTaskRead.dot(t)}</b>${side ? '' : `<small class="${st.warn ? 'warn' : ''}">${mn ? `<span class="tline-m">${ic('monitor')}${esc(mn)}</span>` : ''}${esc(plainLine(st.text))}</small>`}</span>
-    <span class="tline-n">${side ? '' : ic('right')}</span></a>`;
+    <span class="tline-main"><b>${tnoHtml(t)}${esc(t.title)}${window.AwenDelegates?.tag(t) ?? ''}${AwenTaskRead.dot(t)}</b>${side ? '' : `<small class="${st.warn ? 'warn' : ''}">${mn ? `<span class="tline-m">${ic('monitor')}${esc(mn)}</span>` : ''}${proj ? `<span class="qt-p">${esc(proj)}</span> · ` : ''}${esc(plainLine(st.text))}</small>`}</span>
+    <span class="tline-n">${side ? esc(st.tag ?? '') : ic('right')}</span></a>`;
 }
 
 /**
  * “需要你”的唯一来源（首页横幅、需要你页、事项页顶部、角标都用它）：
  * 事项的负责 AI 在等你回答 / 请你确认 / 自动推进暂停；秘书请你确认的动电脑操作、秘书带按钮问你的事；
  * 电脑端要更新；工人自己的待处理只在它不属于事项、或者负责 AI 不在线时才算（负责 AI 在线时它决定要不要问你）
+ * Awen 的 list_asks 用同样的规则（relay/src/needslist.ts），改这里也要改那里
  */
 function needsItems() {
   const items = [];
@@ -7231,13 +7617,16 @@ function needsItems() {
     if (waiting.has(a.sessionId) && (a.by === 'awen' || a.by === 'direct') && !(a.code || a.url || a.expiresAt)) continue;
     items.push({ kind: 'uask', key: 'ua:' + a.id, a, taskId: a.taskId ?? '' });
   }
+  // 没开事项、在聊天里挂的那几件，卡片只在聊天里（chatask.js），这里不再列
+  if (window.AwenChatAsk) items.splice(0, items.length, ...items.filter((i) => !(i.s?.pending ?? i.a)?.chatKey));
+  items.push(...(window.AwenPeerNeeds?.items() ?? [])); // 借来的型号等你允许改文件、跑测试（peerneeds.js）
   if (S.supervisor?.confirm) items.push({ kind: 'sup-confirm', key: 'sc:' + S.supervisor.confirm.at, c: S.supervisor.confirm, taskId: '' });
   for (const ev of S.events.get(S.supervisor?.id) ?? []) if (supQuestionOpen(ev)) items.push({ kind: 'ask', key: 'q:' + ev.seq, ev, taskId: '' });
   // 电脑端的 Awen 落后了（一件：全部更新）；更新失败、要你手动重启的（每台一件）
   const behind = outdatedMachines();
   if (behind.length) items.push({ kind: 'update', key: 'u:all', ms: behind, taskId: '' });
   for (const m of S.machines) if (m.update && ['failed', 'manual_restart'].includes(m.update.phase) && !S.updateSeen.has(m.id + ':' + m.update.at)) items.push({ kind: 'update-fail', key: 'uf:' + m.id, m, taskId: '' });
-  return items;
+  return window.AwenNeedsOrder ? AwenNeedsOrder.sort(items) : items; // 按你规矩里的优先级（needsorder.js）
 }
 
 // ---- 电脑端的 Awen 版本和一键更新 ----
@@ -7259,7 +7648,7 @@ const curMachine = () => S.machines.find((m) => m.id === S.supervisor?.currentMa
 function curMachineChip() {
   if (!S.supervisor || !S.machines.length) return '';
   const m = curMachine();
-  return `<button class="cur-mchip${m && !m.online ? ' off' : ''}" data-action="cur-machine" title="之后新开的事项、新开的会话在这台电脑上；已经在跑的不迁移">${ic('monitor')}<span>当前电脑：<b>${esc(m?.name ?? '未选')}</b>${m && !m.online ? '（离线）' : netBad(m) ? '（网络不可用）' : ''}</span><span class="caret"></span></button>`;
+  return `<button class="cur-mchip${m && !m.online ? ' off' : ''}" data-action="cur-machine" title="之后新开的事项、新开的会话在这台电脑上；已经在跑的不迁移">${ic('monitor')}<span><i class="cm-pre">当前电脑：</i><b>${esc(m?.name ?? '未选')}</b>${m && !m.online ? '（离线）' : netBad(m) ? '（网络不可用）' : ''}</span><span class="caret"></span></button>`;
 }
 const curMachineBar = () => `<div class="cur-mbar" data-curm>${curMachineChip()}</div>`;
 
@@ -7300,7 +7689,7 @@ function supProjGuard() {
 function supProjChip() {
   supProjGuard();
   const p = supProject();
-  return `<button class="opt-pill sup-proj${p ? ' on' : ''}" data-action="sup-proj" title="不选就由 Awen 自己判断是哪个项目；选了她每次都带着这个项目的情况">${ic('folder')}<span class="opt-pill-t">${p ? esc(p) : '项目：Awen 判断'}</span><span class="caret"></span></button>`;
+  return `<button class="opt-pill sup-proj${p ? ' on' : ''}" data-action="sup-proj" title="不选就由 Awen 自己判断是哪个项目；选了她每次都带着这个项目的情况">${ic('folder')}<span class="opt-pill-t">${p ? esc(p) : '<i class="op-pre">项目：</i>Awen 判断'}</span><span class="caret"></span></button>`;
 }
 const supModelName = (id) => mpLabel(id ?? '', SEC_DEFAULT_MODEL);
 function supModelChip() {
@@ -7379,7 +7768,7 @@ function curMachineSync() {
 }
 
 function memSub(m) {
-  return [netLine(m) || (m.online ? '在线' : '离线'), m.online && m.mem ? `可用内存 ${fmtGB(m.mem.avail)} / ${fmtGB(m.mem.total)}` : '', m.resQueued ? `${m.resQueued} 个执行 AI 排队等资源` : '']
+  return [netLine(m) || (m.online ? '在线' : '离线'), m.online && m.mem ? `可用内存 ${fmtGB(m.mem.avail)} / ${fmtGB(m.mem.total)}` : '', m.resQueued ? `${m.resQueued} 个事项排队等资源` : '']
     .filter(Boolean)
     .join(' · ');
 }
@@ -7414,7 +7803,7 @@ function taskMachineName(t) {
 }
 
 /** 电脑设置里的内存一行：真实内存、谁在吃内存、排队情况（资源由系统自动管理，没有可设的上限） */
-const MEM_LEVEL_TEXT = { warn: '偏紧', pause: '快耗尽，新开的执行 AI 排队', critical: '快耗尽，新开的执行 AI 排队' };
+const MEM_LEVEL_TEXT = { warn: '偏紧', pause: '快耗尽，新开的事项排队', critical: '快耗尽，新开的事项排队' };
 
 function memHtml(m) {
   const lv = m.mem?.level && m.mem.level !== 'ok' ? m.mem.level : '';
@@ -7422,10 +7811,10 @@ function memHtml(m) {
   // 谁在吃内存：占用最多的程序、各工人（会话）占用（新版电脑端每分钟报）
   const top = m.mem?.top?.length ? `占内存最多：${m.mem.top.map((g) => `${esc(g.name)}${g.count > 1 ? `×${g.count}` : ''} ${fmtGB(g.bytes)}`).join('、')}` : '';
   const workers = m.mem?.workers?.length
-    ? `执行 AI 占用：${m.mem.workers.map((w) => `${esc(S.sessions.get(w.sessionId)?.title || w.label)} ${fmtGB(w.bytes)}`).join('、')}`
+    ? `事项占用：${m.mem.workers.map((w) => `${esc(S.sessions.get(w.sessionId)?.title || w.label)} ${fmtGB(w.bytes)}`).join('、')}`
     : '';
   const detail = [top, workers].filter(Boolean).map((x) => `<div class="muted small">${x}</div>`).join('');
-  return `<div class="mdisk${warn ? ' warn' : ''}">${warn ? ic('alert') : ''}<span>${m.mem ? `内存：可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}${lv ? `（${MEM_LEVEL_TEXT[lv]}）` : ''}` : '内存：未知'}${m.resQueued ? ` · ${m.resQueued} 个执行 AI 排队等资源` : ''} · 资源由系统自动管理</span></div>${detail}`;
+  return `<div class="mdisk${warn ? ' warn' : ''}">${warn ? ic('alert') : ''}<span>${m.mem ? `内存：可用 ${fmtGB(m.mem.avail)} / 共 ${fmtGB(m.mem.total)}${lv ? `（${MEM_LEVEL_TEXT[lv]}）` : ''}` : '内存：未知'}${m.resQueued ? ` · ${m.resQueued} 个事项排队等资源` : ''} · 资源由系统自动管理</span></div>${detail}`;
 }
 
 // ---- 磁盘保护：剩余空间、worktree 数、回收（先预演列出会删什么，你确认后再删） ----
@@ -7497,12 +7886,13 @@ function needsCount() {
 function needsItemHtml(it, { where = true } = {}) {
   if (it.kind === 'session') return decisionCard(it.s, { where });
   if (it.kind === 'uask') return AwenAskTab.itemHtml(it.a, { where });
+  if (it.kind === 'peer-review') return AwenPeerNeeds.itemHtml(it, { where });
   if (it.kind === 'sup-confirm')
     return `<div class="pcard p-decision need-item">
       <div class="pcard-head"><span class="ptag p-decision">Awen 请你确认</span>${where ? '<a class="pcard-where" href="#/">Awen 聊天</a>' : ''}<span class="pcard-time">${timeAgo(it.c.at)}</span></div>
-      <div class="pcard-text">${esc(it.c.label)}</div>
-      <div class="pcard-do"><b>要你做：</b>在 Awen 聊天里回“同意”就执行，回“不用了”就取消</div>
-      <div class="pcard-actions"><a class="small-btn" href="#/">去确认</a></div></div>`;
+      ${AwenCardMd.html(it.c.label)}${it.c.reason ? `<div class="muted small">原因：${esc(AwenCardMd.plain(it.c.reason))}</div>` : ''}
+      <div class="pcard-do"><b>要你做：</b>点按钮即可直接执行，不用回聊天传话</div>
+      <div class="pcard-actions"><button type="button" class="small-btn" data-action="sup-confirm" data-id="${esc(it.c.id)}" data-act="approve">同意，执行</button><button type="button" class="small-btn ghost" data-action="sup-confirm" data-id="${esc(it.c.id)}" data-act="reject">不用了</button>${where ? '<a class="small-btn ghost" href="#/">看上下文</a>' : ''}</div></div>`;
   if (it.kind === 'update') {
     const ms = it.ms;
     return `<div class="pcard p-decision need-item"><div class="pcard-head"><span class="ptag p-decision">电脑端要更新</span></div>
@@ -7524,7 +7914,7 @@ function needsItemHtml(it, { where = true } = {}) {
   const ev = it.ev;
   return `<div class="pcard p-decision need-item">
     <div class="pcard-head"><span class="ptag p-decision">Awen 问你</span>${where ? '<a class="pcard-where" href="#/">Awen 聊天</a>' : ''}<span class="pcard-time">${timeAgo(ev.ts)}</span></div>
-    <div class="md-body pcard-md">${markdown(supBody(ev))}</div><div class="pcard-do"><b>要你做：</b>点一个</div>
+    ${AwenCardMd.html(supBody(ev))}<div class="pcard-do"><b>要你做：</b>点一个</div>
     ${supOptionsHtml(ev)}</div>`;
 }
 
@@ -7532,32 +7922,20 @@ function needsItemHtml(it, { where = true } = {}) {
 function renderTaskHome() {
   updateBadge();
   const prevScroll = restoreScroll();
-  const g = { in_progress: [], waiting: [], stale: [], closed: [] };
-  // 需要你的留在进行中（排前面）；在等条件的、5 天没动静的各一组
-  for (const t of [...S.tasks].sort((a, b) => b.updatedAt - a.updatedAt)) {
-    const k = taskGroup(t);
-    g[k === 'needs' ? 'in_progress' : k].push(t);
-  }
-  // 需要你的排前面
-  const rank = (t) => (taskState(t).warn ? 0 : 1);
-  g.in_progress.sort((a, b) => rank(a) - rank(b));
-  const n = needsCount();
+  const g = AwenQuiet.groups(S.tasks); // 在跑的摊开，别的收起来（quietlist.js）
   const showClosed = S.taskOpen.has('g:closed');
-  // 每个事项右侧“N 个工人 ⌄ / 收起 ⌃”，点了在卡片里展开工人；刚看过的那行带竖条（sidetree.js）
-  const group = (label, list) => (list.length ? `<div class="tgroup-h">${label}${AwenSide.collapseAllBtn()}</div><div class="list tlines">${list.map((t) => AwenSide.taskItem(t)).join('')}</div>` : '');
-  const nRun = [...S.sessions.values()].filter((s) => s.state === 'running').length;
+  const nameOf = AwenQuiet.namer();
+  const closed = g.done.length ? `<button type="button" class="qt-fold" data-action="task-toggle" data-tid="g:closed" aria-expanded="${showClosed}"><span>已完成</span><i>${g.done.length}</i><span class="chev${showClosed ? ' open' : ''}">${ic('right')}</span></button>
+      ${showClosed ? `<div class="list tlines closed">${g.done.map((t) => taskLineHtml(t, { as: AwenQuiet.state(t, 'done'), proj: nameOf(t) })).join('')}</div>` : ''}` : '';
+  const nRun = g.run.length;
   const html = `
     <header class="bar main-bar">${AwenDrawer.btn()}${isDesk() ? '' : curMachineBar()}
-      <div class="title wide-only">事项<small>${nRun ? `${nRun} 个执行 AI 运行中` : S.machines.some((m) => m.online) ? '电脑在线' : '电脑都不在线'}</small></div>
+      <div class="title wide-only">事项<small>${nRun ? `${nRun} 件在跑` : S.machines.some((m) => m.online) ? '电脑在线' : '电脑都不在线'}</small></div>
       <button class="icon-btn" data-action="addp-plus" aria-label="新建：新事项、添加项目" title="新事项 / 添加项目">${ic('plus')}</button>
       <button class="icon-btn narrow-only" data-action="main-more" aria-label="更多：全部会话、设置">${ic('more')}</button>${addpTip()}</header>
     <main class="page home task-home">
       ${isDesk() ? curMachineBar() : ''}
-      ${group('进行中', g.in_progress)}
-      ${group('等待中', g.waiting)}
-      ${group('搁着 · 5 天没动静', g.stale)}
-      ${g.closed.length ? `<button class="small-btn ghost tclosed" data-action="task-toggle" data-tid="g:closed">已完成 ${g.closed.length}<span class="chev${showClosed ? ' open' : ''}">${ic('right')}</span></button>` : ''}
-      ${showClosed ? `<div class="list tlines closed">${g.closed.map((t) => taskLineHtml(t)).join('')}</div>` : ''}
+      ${AwenQuiet.listHtml(g, { tail: closed })}
       ${S.tasks.length ? '' : `<div class="empty-state">还没有事项。<br><a class="link" href="#/">跟 Awen 说</a>要做什么，或者直接新建事项。每个新事项都有一个会话，进度、问题和结果都在里面。</div>`}
       <a class="small-btn ghost all-sess" href="#/w">${ic('list')}全部会话${(() => {
         const loose = [...S.sessions.values()].filter((s) => !s.archivedAt && !taskOfSession(s.id)).length;
@@ -7579,14 +7957,14 @@ function briefHtml(s) {
   const open = S.briefOpen.has(s.id);
   const opts = s.pending.options ?? [];
   return `<div class="brief${open ? ' open' : ''}">
-    <button class="brief-sum" data-action="brief-toggle" data-sid="${esc(s.id)}" aria-expanded="${open}"><span>推荐「${esc(b.recommend)}」：${esc(b.why)}</span><b>${open ? '收起' : '展开'}</b></button>
+    <button class="brief-sum" data-action="brief-toggle" data-sid="${esc(s.id)}" aria-expanded="${open}"><span>推荐「${esc(AwenCardMd.plain(b.recommend))}」：${esc(AwenCardMd.plain(b.why))}</span><b>${open ? '收起' : '展开'}</b></button>
     ${open
-      ? `<div class="brief-body"><p class="brief-ctx">${esc(b.context)}</p>
+      ? `<div class="brief-body">${AwenCardMd.html(b.context)}
         <ul class="brief-opts">${opts
-          .map((o, i) => `<li class="${o === b.recommend ? 'rec' : ''}"><b>${esc(o)}${o === b.recommend ? '<span class="rec-tag">推荐</span>' : ''}</b><span>${esc(b.tradeoffs?.[i] ?? '')}</span></li>`)
+          .map((o, i) => `<li class="${o === b.recommend ? 'rec' : ''}"><b>${esc(AwenCardMd.plain(o))}${o === b.recommend ? '<span class="rec-tag">推荐</span>' : ''}</b>${AwenCardMd.html(b.tradeoffs?.[i] ?? '')}</li>`)
           .join('')}</ul>
-        ${b.files?.length ? `<div class="brief-files">${b.files.map((f) => `<code>${esc(f)}</code>`).join('')}</div>` : ''}
-        ${b.lastWords ? `<details class="brief-words"><summary>执行 AI 的原话</summary><div class="md-body">${markdown(b.lastWords)}</div></details>` : ''}</div>`
+        ${b.files?.length ? `<div class="brief-files">${b.files.map((f) => `<code class="path-link" data-action="open-path" data-path="${esc(f)}" role="link" tabindex="0">${esc(f)}</code>`).join('')}</div>` : ''}
+        ${b.lastWords ? `<details class="brief-words"><summary>事项里的原话</summary>${AwenCardMd.html(b.lastWords)}</details>` : ''}</div>`
       : ''}
   </div>`;
 }
@@ -7594,8 +7972,10 @@ function briefHtml(s) {
 /** 决策卡片：等你处理的会话（首页“需要你”、事项页、电脑中栏）。chat：显示“和它聊” */
 function decisionCard(s, { chat = true, where = true } = {}) {
   const base = pendingCard(s, !where);
-  const extra = `${briefHtml(s)}${chat ? `<div class="pcard-chat"><button class="small-btn ghost" data-action="chat-open" data-sid="${esc(s.id)}">${ic('chat')}和它聊</button>${where ? '' : `<a class="link small" href="#/s/${esc(s.id)}">打开会话</a>`}</div>` : ''}${S.chatOpen === s.id ? inlineChatHtml(s) : ''}`;
-  return base.replace(/<div class="pcard-actions">/, `${extra}<div class="pcard-actions">`).replace('<div class="pcard ', `<div data-dcard="${esc(s.id)}" class="pcard `);
+  const extra = `${briefHtml(s)}${S.chatOpen === s.id ? inlineChatHtml(s) : ''}`;
+  // 只留要点的按钮；说两句、看过程、不用管了收在下面一行小字里
+  const talk = chat ? `<button type="button" data-action="chat-open" data-sid="${esc(s.id)}">说两句</button>${where ? '' : `<a href="#/s/${esc(s.id)}">看过程</a>`}` : '';
+  return base.replace(/<div class="pcard-actions">/, `${extra}<div class="pcard-actions">`).replace('<div class="pcard-more">', `<div class="pcard-more">${talk}`).replace('<div class="pcard ', `<div data-dcard="${esc(s.id)}" class="pcard `);
 }
 
 /** 和它聊：在卡片下面展开（手机上是底部弹层），最近几条对话 + 输入框；回复就是你自己回复工人（会清掉待处理） */
@@ -7605,13 +7985,13 @@ function inlineChatHtml(s) {
     e.kind === 'user'
       ? `<div class="ic-msg me">${esc(e.text.slice(0, 600))}</div>`
       : e.kind === 'report'
-        ? `<div class="ic-msg rep">${esc(e.text)}</div>`
+        ? `<div class="ic-msg rep">${AwenCardMd.html(e.text)}</div>`
         : `<div class="ic-msg md-body">${markdown(e.text.slice(0, 2000))}</div>`;
   const draft = S.drafts['ic:' + s.id] ?? '';
   return `<div class="ichat" data-ichat="${esc(s.id)}">
     <div class="ichat-head"><b>${esc(shortTitle(s.title))}</b><small>${esc(projectLabel(s.projectId))}</small><button class="icon-btn" data-action="chat-close" aria-label="收起">${ic('down')}</button></div>
     <div class="ichat-log">${S.events.has(s.id) ? evs.map(line).join('') || '<div class="muted small">还没有对话</div>' : '<div class="muted small"><span class="spinner"></span>正在加载…</div>'}</div>
-    <div class="composer-card ichat-card"><textarea rows="2" data-ichat-ta="${esc(s.id)}" placeholder="直接回复这个执行 AI（算你回答）">${esc(draft)}</textarea>
+    <div class="composer-card ichat-card"><textarea rows="2" data-ichat-ta="${esc(s.id)}" placeholder="直接在这里回复 Awen（算你回答）">${esc(draft)}</textarea>
       <div class="composer-row"><span class="sp"></span><button class="send-btn" data-action="chat-send" data-sid="${esc(s.id)}" aria-label="发送">${ic('up')}</button></div></div>
   </div>`;
 }
@@ -7642,7 +8022,7 @@ function sendInlineChat(sid) {
   ta.value = '';
   if (s) s.pending = undefined;
   updateBadge();
-  toast(now ? '发送中…等待执行 AI 确认' : '消息已提交');
+  toast(now ? '发送中…等待 Awen 接收' : '消息已提交');
   refreshOrch();
 }
 
@@ -7671,15 +8051,16 @@ function refreshOrch() {
 function renderNeeds() {
   const typing = document.activeElement?.dataset?.ichatTa ?? document.activeElement?.dataset?.askIn;
   const prevScroll = restoreScroll();
-  // 和首页横幅同一个来源：按事项分组（不属于事项的放最后），每件都有“要你做什么”和能直接处理的按钮
+  // 和首页横幅同一个来源：按事项分组，每件都有“要你做什么”和能直接处理的按钮
   if (S.supervisor && !S.events.has(S.supervisor.id)) subscribe(S.supervisor.id); // 总管带按钮问你的事在总管聊天里
   const items = needsItems();
-  const byTask = new Map();
+  const nameOf = AwenQuiet.namer();
+  const key = route().id;
+  const groups = []; // 顺序在 needsItems 里排好了（同一事项的挨着），这里只把挨着的归成一组
   for (const it of items) {
-    if (!byTask.has(it.taskId)) byTask.set(it.taskId, []);
-    byTask.get(it.taskId).push(it);
+    if (groups.at(-1)?.[0] === it.taskId) groups.at(-1)[1].push(it);
+    else groups.push([it.taskId, [it]]);
   }
-  const groups = [...byTask].sort((a, b) => (a[0] === '') - (b[0] === ''));
   // 额度还没恢复的：只是状态，列在最后一行，不算件数
   const quota = pendingSessions().filter(sysWaiting);
   const html = `
@@ -7690,25 +8071,28 @@ function renderNeeds() {
       : `<header class="bar">${isDesk() ? '' : `<button class="back" data-action="back" aria-label="返回">${ic('back')}</button>`}
       <div class="title">待你处理<small>${items.length ? `${items.length} 件` : '都处理完了'}</small></div></header>`}
     <main class="page needs-page">
+      ${key ? AwenAskTab.focusHtml(key) : `
+      ${window.AwenTogether?.offers() ?? ''}
       ${items.length ? '<p class="muted small needs-sub">要你授权、拍板、动手、验收的都在这；处理一条消一条。</p>' : ''}
       ${groups
         .map(([tid, list]) => {
           const t = S.tasks.find((x) => x.id === tid);
-          return `<h2>${t ? `<a href="#/t/${esc(t.id)}">${tnoHtml(t)}${esc(t.title)}</a>` : '不属于事项'}</h2>${list.map((it) => needsItemHtml(it, { where: !t || it.kind === 'session' })).join('')}`;
+          return `<h2>${t ? `<a href="#/t/${esc(t.id)}">${tnoHtml(t)}${esc(t.title)}</a>${nameOf(t) ? `<small class="qt-np">${esc(nameOf(t))}</small>` : ''}` : '不属于事项'}</h2>${list.map((it) => needsItemHtml(it, { where: !t || it.kind === 'session' })).join('')}`;
         })
         .join('')}
       ${items.length ? '' : '<div class="empty-state">都处理完了，没有要你管的事 👌<br><small class="muted">新的一来会提醒你</small></div>'}
-      ${quota.length ? `<div class="needs-status muted small">${ic('clock')}${quota.length} 个执行 AI 被打断了，会自动继续或在等额度恢复（不用你管）：${quota.map((s) => `<a href="#/s/${esc(s.id)}">${esc(shortTitle(s.title))}</a><span class="ns-why">（${esc(sysText(s))}）</span>`).join('、')}</div>` : ''}
+      ${quota.length ? `<div class="needs-status muted small">${ic('clock')}${quota.length} 个事项被打断了，会自动继续或在等额度恢复（不用你管）：${quota.map((s) => `<a href="#/s/${esc(s.id)}">${esc(shortTitle(s.title))}</a><span class="ns-why">（${esc(sysText(s))}）</span>`).join('、')}</div>` : ''}
       ${S.machines
         .filter((m) => m.update && UPDATE_BUSY.includes(m.update.phase))
         .map((m) => `<div class="needs-status muted small"><span class="spinner"></span>${esc(m.name)}：${esc(m.update.text)}（不用你管）</div>`)
         .join('')}
+      `}
     </main>`;
-  if (typing && document.activeElement?.isConnected) return; // 正在“和它聊”或问题卡片里打字：先不重画
+  if (!key && typing && document.activeElement?.isConnected) return; // 正在“和它聊”或问题卡片里打字：先不重画
   if (view.__html === html) return;
   const tok = S.sameView ? AwenScroll.save($('.page')) : null;
   view.innerHTML = view.__html = html;
-  $('.page').scrollTop = prevScroll;
+  $('.page').scrollTop = key && !S.sameView ? 0 : prevScroll;
   if (tok?.key) AwenScroll.restore(tok, $('.page'));
 }
 
@@ -7758,7 +8142,7 @@ function renderTask(id, force = false) {
   if (S.taskEdit === id && t) return force || !$('#task-form') ? renderTaskForm(t) : undefined;
   if (!t) {
     view.__html = null;
-    view.innerHTML = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button><div class="title">事项</div></header>
+    view.innerHTML = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenCalm.exitBtn()}<div class="title">事项</div></header>
       <main class="page"><div class="empty-state">${S.connected ? '这个事项不存在了' : '正在加载…'}</div></main>`;
     return;
   }
@@ -7775,15 +8159,15 @@ function renderTask(id, force = false) {
         <h1 class="task-title">${tnoHtml(t)}${esc(t.title)}</h1>
         ${window.AwenTitles?.prevHtml(t) ?? ''}
         ${t.goal ? `<p class="task-goal">目标：${esc(t.goal)}</p>` : ''}
-        <div class="task-st"><span class="sdot st-done"></span><span>${t.status === 'closed' ? '已关闭' : '还没有负责 AI'}</span></div>
+        <div class="task-st"><span class="sdot st-done"></span><span>${t.status === 'closed' ? '已关闭' : '旧事项'}</span></div>
       </div>
       <p class="muted small">这是改版前的旧事项，下面是当时的记录（只读）。要接着做请新开一个事项。</p>
       ${legacyPlanHtml(t) ? `<h2>旧计划（只读）</h2><div class="card legacy-card">${legacyPlanHtml(t)}</div>` : ''}
-      ${ss.length ? `<h2>执行 AI <span class="h2-n">${ss.length}</span></h2><div class="wcards task-sess">${ss.map((s) => workerCard(s.id)).join('')}</div>` : ''}
+      ${ss.length ? `<h2>相关会话 <span class="h2-n">${ss.length}</span></h2><div class="wcards task-sess">${ss.map((s) => workerCard(s.id)).join('')}</div>` : ''}
       ${chat ? `<h2>当时和 Awen 的聊天</h2><div class="task-chat">${chat}</div>` : ''}`;
-  const head = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}
+  const head = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}${AwenCalm.exitBtn()}
       <div class="title">事项<small>${t.status === 'closed' ? '已完成' : '旧事项'}</small></div>
-      <button class="icon-btn" data-action="task-menu" data-tid="${esc(t.id)}" aria-label="更多" title="更多">${ic('more')}</button></header>`;
+      ${AwenCalm.splitBtn(`#/t/${t.id}`)}<button class="icon-btn" data-action="task-menu" data-tid="${esc(t.id)}" aria-label="更多" title="更多">${ic('more')}</button></header>`;
   const html = `${head}<main class="page task-page">${body}</main>`;
   if (!force && view.__html === html) return;
   view.innerHTML = view.__html = html;
@@ -7799,7 +8183,9 @@ function watchLabel(w) {
   return `观察中 · ${left} · 复发${w.relapses ?? 0}次`;
 }
 
+const takenText = (t) => `已由 ${t.takenOver.no ? '#' + t.takenOver.no : `「${t.takenOver.title}」`} 接手`;
 function leadTaskState(t) {
+  if (t.takenOver) return { dot: 'paused', text: takenText(t) };
   if (t.pauseState) return { dot: 'paused', text: '已暂停，等你恢复' };
   if (taskParked(t)) return { dot: 'paused', text: `先放着：${(taskAskGist(t) ?? '').split('\n')[0]}` };
   // relay 算的看板状态（和看板同一套分类）：等你 / 在等什么写明白
@@ -7817,7 +8203,7 @@ function leadTaskState(t) {
   if (run) return { dot: 'run', text: t.statusText?.trim() ? t.statusText.trim().split('\n')[0] : `正在：${shortTitle(run.title)}` };
   const off = ss.find((s) => s.pending && sysWaiting(s));
   if (off) return { dot: 'paused', text: `⚠ ${sysText(off)}` };
-  return { dot: 'idle', text: (t.statusText || t.goal || `${ss.length} 个执行 AI`).split('\n')[0] };
+  return { dot: 'idle', text: (t.statusText || t.goal || `${ss.length} 个会话`).split('\n')[0] };
 }
 
 /** leadfeed.js 没加载上（部署重启时正好打开页面）：照常显示，只是系统提示不分轻重、工人卡片没有进度条 */
@@ -7858,7 +8244,7 @@ function leadEventHtmlRaw(ev) {
   }
   if (ev.system) return `<div class="lead-sys${leadFeed().sysClass(ev.text)}">${ic('alert')}<div class="md-body">${markdown(ev.text)}</div><time>${fmtClock(ev.ts)}</time></div>`;
   // 负责 AI 替你回答了工人的问题：负责 AI → 工人。标签、“看工人”、时间在上面一行小字，正文通栏
-  if (ev.answered) return `<div class="msg lead-msg lead-ans role-lead" data-seq="${ev.seq}"><div class="sup-who">${roleTag('lead')}<a class="to-worker" href="#/s/${esc(ev.answered)}">${ic('tool')}看执行 AI</a><time>${fmtClock(ev.ts)}</time></div>
+  if (ev.answered) return `<div class="msg lead-msg lead-ans role-lead" data-seq="${ev.seq}"><div class="sup-who">${roleTag('lead')}<a class="to-worker" href="#/s/${esc(ev.answered)}">${ic('tool')}看详情</a><time>${fmtClock(ev.ts)}</time></div>
     <div class="lead-ans-body">${esc(ev.text)}</div></div>`;
   const flag = ev.confirm ? '<span class="sup-flag act">要你确认</span>' : ev.awaitUser ? '<span class="sup-flag act">等你回答</span>' : '';
   return `<div class="msg assistant md sup-msg lead-msg role-lead${ev.confirm || ev.awaitUser ? ' lead-ask' : ''}" data-seq="${ev.seq}"><div class="sup-who">${roleTag('lead')}<time>${fmtClock(ev.ts)}</time>${flag}</div>
@@ -7893,9 +8279,9 @@ function renderLeadTask(t, force = false) {
       </div>
       <p class="muted small lead-readonly">这是旧流程的事项，下面是当时的记录（只读）。要接着做请新开一个事项。</p>
       <div class="task-chat lead-chat">${chat || (evs.shown ? '' : '<div class="muted small">正在加载…</div>')}</div>`;
-  const head = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}
+  const head = `<header class="bar"><button class="back" data-action="back" aria-label="返回">${ic('back')}</button>${AwenDrawer.btn(true)}${AwenCalm.exitBtn()}
       <div class="title">${tnoHtml(t)}${esc(t.title)}${taskPulseHtml(t)}</div>
-      <button class="icon-btn" data-action="task-menu" data-tid="${esc(t.id)}" aria-label="更多" title="更多">${ic('more')}</button></header>`;
+      ${AwenCalm.splitBtn(`#/t/${t.id}`)}<button class="icon-btn" data-action="task-menu" data-tid="${esc(t.id)}" aria-label="更多" title="更多">${ic('more')}</button></header>`;
   const page = $('.page.task-page');
   if (page && !force && page.dataset.leadTid === t.id) {
     if (page.__html !== body) {
@@ -7951,7 +8337,7 @@ function workerStatus(s) {
   if (st === 'failed') return { dot: st, key: 'attn', label: '出错' };
   if (st === 'run') return { dot: st, key: 'run', label: '运行中' };
   if (st === 'queued') return { dot: st, key: 'busy', label: '排队中' };
-  if (st === 'waiting') return { dot: st, key: 'busy', label: '等外部' };
+  if (st === 'waiting') return { dot: st, key: 'busy', label: s.pending?.held ? '等 Awen 定' : '等外部' };
   if (st === 'done') return { dot: st, key: 'done', label: '做完了' };
   return { dot: 'idle', key: 'idle', label: s.state === 'stopped' ? '已停止' : '空闲' };
 }
@@ -7971,6 +8357,7 @@ function workerActivity(s) {
   if (p?.text && !p.sys) return first(p.text);
   if (s.state === 'running') return leadFeed().workerNow(s).text; // 中文短摘要（leadfeed.js），不再显示英文原文“最近：…”
   if (s.waiting?.reason) return `在等：${first(s.waiting.reason)}`;
+  if (s.resWait?.cap) return s.resWait.reason;
   if (s.resWait?.reason) return `等资源：${first(s.resWait.reason)}`;
   const sum = s.done?.summary || lastReport(s);
   if (sum) return `总结：${first(sum)}`;
@@ -8010,20 +8397,20 @@ function taskPulse(t, now = Date.now()) {
   const live = ws.filter((s) => !s.archivedAt);
   const run = live.filter((s) => s.state === 'running').length;
   const busy = live.some((s) => s.queued?.length && !s.queuePaused);
-  const asking = live.filter((s) => s.pending && !s.pending.sys && !sysWaiting(s)).length;
+  const asking = live.filter((s) => s.pending && !s.pending.sys && !s.pending.held && !sysWaiting(s)).length;
   const external = live.filter((s) => s.waiting && !s.pending).length;
   const resuming = live.some((s) => sysWaiting(s));
   const evs = S.events.get(t.leadId) ?? [];
   const last = Math.max(t.updatedAt ?? 0, evs.at(-1)?.ts ?? 0, ...live.map((s) => s.updatedAt ?? 0));
   const quiet = spanText(now - last);
-  const parts = [live.length ? `${live.length} 个执行 AI` : ws.length ? '执行 AI 都归档了' : '还没有执行 AI'];
+  const parts = [live.length ? `${live.length} 个会话` : ws.length ? '会话都归档了' : '还没有会话'];
   if (t.status === 'closed') return { dot: 'done', text: ['已完成', ...parts].join(' · ') };
   if (t.confirm) parts.push('要你确认');
   else if (t.awaiting) parts.push('等你回答');
   if (run) parts.push(`${run} 个在跑`);
   if (asking) parts.push(`${asking} 个在等回答`);
   if (external) parts.push(`${external} 个在等外部`);
-  if (resuming) parts.push('有执行 AI 会自动继续');
+  if (resuming) parts.push('有会话会自动继续');
   const moving = run || busy;
   const excused = t.confirm || t.awaiting || external || resuming || !live.length;
   if (!moving && !excused && now - last >= TASK_STALL_MS) return { dot: 'stall', stall: true, text: `都停了 · ${quiet}没动静` };
@@ -8038,7 +8425,7 @@ function taskPulse(t, now = Date.now()) {
 function taskPulseHtml(t) {
   const p = taskPulse(t);
   const open = S.taskOpen.has('w:' + t.id);
-  return `<button class="tw-sum${p.stall ? ' stall' : ''}" data-action="tw-toggle" data-tid="${esc(t.id)}" aria-expanded="${open}" aria-controls="task-workers" title="${open ? '收起执行 AI' : '看执行 AI'}">
+  return `<button class="tw-sum${p.stall ? ' stall' : ''}" data-action="tw-toggle" data-tid="${esc(t.id)}" aria-expanded="${open}" aria-controls="task-workers" title="${open ? '收起会话' : '看会话'}">
     <span class="sdot st-${p.dot}"></span><span class="tw-sum-text">${esc(p.text)}</span><span class="chev${open ? ' open' : ''}">${ic('right')}</span></button>`;
 }
 
@@ -8055,7 +8442,7 @@ function taskWorkersHtml(t) {
   const sub = (key, label, list) =>
     `<details class="tw-more" data-key="${key}"${S.taskOpen.has(key) ? ' open' : ''}><summary>${label}<span class="chev">${ic('right')}</span></summary>${list.map(taskWorkerRow).join('')}</details>`;
   return `<div id="task-workers" class="tw-panel" data-tid="${tid}"><div class="tw-list">
-      ${head.map(taskWorkerRow).join('') || `<div class="muted small tw-empty">${archived.length ? '执行 AI 都归档了' : '还没有执行 AI'}</div>`}
+      ${head.map(taskWorkerRow).join('') || `<div class="muted small tw-empty">${archived.length ? '会话都归档了' : '还没有会话'}</div>`}
       ${rest.length ? sub('wm:' + t.id, `再显示 ${rest.length} 个`, rest) : ''}
       ${archived.length ? sub('wa:' + t.id, `已归档 ${archived.length} 个`, archived) : ''}
     </div></div>`;
@@ -8097,7 +8484,7 @@ function taskRailHtml(t) {
     <h3>会话</h3>${ss.map((s) => `<a class="trail-s" href="#/s/${esc(s.id)}"><span class="sdot st-${sessStatus(s)}"></span><span>${esc(shortTitle(s.title))}</span></a>`).join('') || '<div class="muted small">还没有</div>'}
     <h3>旧事项</h3><p class="small">${
       t.leadId
-        ? '旧流程（负责 AI）的事项，只能看记录。要接着做请新开一个事项。'
+        ? '旧版流程的事项，只能看记录。要接着做请新开一个事项。'
         : '改版前就关闭了的旧事项（只读）。'
     }</p>
   </div>`;
@@ -8131,15 +8518,7 @@ function toggleSideTask(id) {
 }
 // 点事项行只负责选中（打开它），展开 / 收起只靠左边的箭头（.side-tn），两者分开
 
-/** 左栏的事项分组（方案 A，sidedrawer.js）：需要你 / 进行中 / 已完成 */
-function sideGroups() {
-  return AwenDrawer.split(
-    boardItems().map(({ t, g, sig }) => ({ t, k: AwenDrawer.kind({ needs: taskNeeds(t), warn: !!taskState(t).warn, paused: !!t.pauseState, g, stale: taskStale(t) }) })),
-  );
-}
-S.sideGrp = new Set(); // 点开了的「已完成」（每次打开网页默认都收着）
 S.sideShut = new Set((() => { try { return JSON.parse(storage.get('awen.sideShut') || '[]'); } catch { return []; } })()); // 左栏里收起来的项目（记在这台设备上）
-const SIDE_CLOSED_MAX = 20;
 
 /** fill：下面没展开“工人和电脑”，事项列表占满左栏剩下的高度 */
 function sideTasksHtml(fill) {
@@ -8148,49 +8527,34 @@ function sideTasksHtml(fill) {
   const pf = panelFocus(); // 分栏里开着的事项 / 执行 AI（panel.js）
   const curTask = sideCurTaskId();
   const curSid = pf ? pf.sessionId : cs?.id;
-  const g = sideGroups();
-  const closed = S.tasks.filter((t) => t.status === 'closed').sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt));
   let anyExp = false;
-  const row = (t, k, at) => {
+  const row = (t, as) => {
       const ss = t.direct ? [] : taskSessions(t).filter((s) => !s.archivedAt);
       const exp = ss.length > 0 && sideTaskExpanded(t.id, curTask);
       if (exp) anyExp = true;
       const active = t.direct ? curTask === t.id : pf ? !pf.sessionId && pf.taskId === t.id : r.name === 'task' && r.id === t.id;
       // 选中：实底 + 深绿竖条；展开：只转箭头；正看着它的某个工人：标题加深（anc）
       const anc = !active && !!curSid && ss.some((s) => s.id === curSid);
-      const unread = AwenTaskRead.unread(t);
-      return `<div class="side-t-row${active ? ' sel' : ''}${anc ? ' anc' : ''}${unread ? ' tr-unread' : ''}">
-        ${ss.length ? `<button class="side-tn" data-action="side-task-toggle" data-tid="${esc(t.id)}" aria-expanded="${exp}" title="${exp ? '收起执行 AI' : '展开执行 AI'}"><span class="chev${exp ? ' open' : ''}">${ic('right')}</span></button>` : '<span class="side-tn ph"></span>'}
-        ${taskLineHtml(t, { side: true, active })}${AwenDrawer.TAG[k] ? `<span class="side-tag k-${k}">${AwenDrawer.TAG[k]}</span>` : at ? `<span class="side-tat">${esc(timeAgo(at))}</span>` : exp ? '' : AwenSide.count(ss.map(sessStatus))}</div>
+      return `<div class="side-t-row${active ? ' sel' : ''}${anc ? ' anc' : ''}">
+        ${ss.length ? `<button class="side-tn" data-action="side-task-toggle" data-tid="${esc(t.id)}" aria-expanded="${exp}" title="${exp ? '收起会话' : '展开会话'}"><span class="chev${exp ? ' open' : ''}">${ic('right')}</span></button>` : '<span class="side-tn ph"></span>'}
+        ${taskLineHtml(t, { side: true, active, as })}${exp ? '' : AwenSide.count(ss.map(sessStatus))}</div>
         ${exp ? `<div class="side-tkids">${ss.map((s) => { const st = sessStatus(s); return `<a class="side-s side-ts${s.id === curSid ? ' active' : ''}" href="#/s/${esc(s.id)}" title="${esc(STATUS_LABEL[st] ?? '')}"><span class="side-st">${esc(shortTitle(s.title))}</span>${AwenSide.chip(st, { compactDone: true })}</a>`; }).join('')}</div>` : ''}`;
   };
-  const group = (label, list) => (list.length ? `<div class="side-gh">${label}<span>${list.length}</span></div>${list.map((x) => row(x.t, x.k)).join('')}` : '');
-  // 收起就是全收起（正在看的那一件也不单独露出来），只在分组标题上标一下“当前在这里面”（has-cur）
-  const fold = (key, label, list, hint, rowOf, more = '') => {
-    if (!list.length) return '';
-    const on = S.sideGrp.has(key);
-    const shown = on ? list : [];
-    const hasCur = !on && list.some((t) => t.id === curTask);
-    return `<button class="side-gf${hasCur ? ' has-cur' : ''}" data-action="side-grp" data-g="${key}" aria-expanded="${on}"><span class="chev${on ? ' open' : ''}">${ic('right')}</span>${label}<span>${list.length}</span>${on ? '' : `<small>${hint}</small>`}</button>${on ? more : ''}${shown.map(rowOf).join('')}`;
-  };
-  const closedShown = closed.filter((t, i) => i < SIDE_CLOSED_MAX || t.id === curTask);
-  // 需要你（跨项目）在最上面；下面按项目分（同一个仓库算一个项目，projside.js），点项目名进项目页
-  const projRows = AwenProj.byProject([...g.run, ...g.wait, ...g.stale], plocSideKeyOf()) // 同名的项目只列一次（projloc.js）
+  // 按项目分（同一个仓库算一个项目，projside.js），点项目名进项目页
+  // 在跑的、等你定的摊开；在盯着的、已暂停的收在自己项目下面（quietlist.js）
+  const asked = new Set(needsItems().map((i) => i.taskId).filter(Boolean));
+  const items = S.tasks.filter((t) => t.status !== 'closed').map((t) => ({ t, k: AwenQuiet.of(t, asked) }));
+  const projRows = AwenProj.byProject(items, plocSideKeyOf()) // 同名的项目只列一次（projloc.js）
     .map((pg) => {
       const shut = S.sideShut.has(pg.key);
       // 收起就是全收起，选中的事项也不单独露出来；它在这个项目里就给项目行标一下（has-cur）
-      const shown = shut ? [] : pg.items;
       const hasCur = shut && pg.items.some((x) => x.t.id === curTask);
-      return `<div class="side-pg${hasCur ? ' has-cur' : ''}"><button class="side-pg-chev" data-action="side-pg" data-g="${esc(pg.key)}" aria-expanded="${!shut}" aria-label="${shut ? '展开' : '收起'}${esc(pg.name)}"><span class="chev${shut ? '' : ' open'}">${ic('right')}</span></button>` +
-        `<a class="side-pg-name" href="#/pg/${encodeURIComponent(pg.key).replace(/~/g, '%7E')}">${esc(pg.name)}${plocOffTag(pg.key)}<small>${esc(AwenProj.counts(pg.items))}</small></a>${plocPlus(pg.key)}</div>` +
-        shown.map((x) => row(x.t, x.k === 'stale' ? x.k : '', x.k === 'stale' ? x.t.updatedAt : undefined)).join('');
+      const body = shut ? '' : AwenQuiet.sideHtml(pg.key, pg.items, curTask, row);
+      return plocSidePgRow({ key: pg.key, name: pg.name, counts: AwenProj.counts(pg.items), shut, hasCur }) + body;
     }).join('') + plocSideRows(); // 没有在做的事项的项目也常驻（projloc.js）
-  const rows =
-    group('需要你', g.need) +
-    projRows +
-    fold('closed', '已完成', closed, '已关闭', (t) => (closedShown.includes(t) ? row(t, 'closed', t.closedAt ?? t.updatedAt) : '')) +
-    (S.sideGrp.has('closed') && closed.length > SIDE_CLOSED_MAX ? `<a class="side-more" href="#/tasks" data-action="side-closed">看全部 ${closed.length} 件 ›</a>` : '');
-  return `<div class="side-sec">${S.supervisor ? `<a class="side-home side-sec-link${r.name === 'tasks' ? ' active' : ''}" href="#/tasks">全部事项</a>` : '<span>事项</span>'}${AwenTaskRead.count() ? `<small class="tr-sum">${AwenTaskRead.count()} 件未读</small>` : ''}${anyExp ? '<button class="side-new side-collapse" data-action="side-collapse-all" title="收起全部执行 AI">全部收起</button>' : ''}${plocNewBtn()}<button class="side-new" data-action="task-new">${ic('plus')}新事项</button></div>
+  // 已关闭的不在左栏列（只列正在跑的）；要找去「全部事项」
+  const rows = projRows;
+  return `<div class="side-sec">${S.supervisor ? `<a class="side-home side-sec-link${r.name === 'tasks' ? ' active' : ''}" href="#/tasks">全部事项</a>` : '<span>事项</span>'}${anyExp ? '<button class="side-new side-collapse" data-action="side-collapse-all" title="收起全部会话">全部收起</button>' : ''}${plocNewBtn()}<button class="side-new" data-action="task-new">${ic('plus')}新事项</button></div>
     <div class="side-tasks${fill ? ' fill' : ''}">${rows || '<div class="muted small side-empty">还没有事项</div>'}</div>`;
 }
 
@@ -8241,6 +8605,7 @@ const ORCH_ACTIONS = {
     sheet(tnoText(t) + t.title, [
       { label: '编辑标题和目标', fn: () => ((S.taskEdit = t.id), renderTask(t.id)) },
       { label: '在这里开会话', fn: () => ((S.newTask = t.id), go('#/new')) },
+      ...(window.AwenQuickFeedback ? [{ label: '反馈当前事项的问题', sub: '自动带脱敏现场和最近报错发给开发者', fn: () => window.AwenQuickFeedback.openForTask(t, t.leadId || t.sessionIds?.[0]) }] : []),
       t.status === 'closed' && !t.direct
         ? null
         : t.status === 'closed'
@@ -8274,13 +8639,13 @@ const ORCH_ACTIONS = {
   },
   'side-pg': (el) => {
     const k = el.dataset.g;
-    S.sideShut.has(k) ? S.sideShut.delete(k) : S.sideShut.add(k);
-    storage.set('awen.sideShut', JSON.stringify([...S.sideShut]));
-    scheduleShell();
-  },
-  'side-grp': (el) => {
-    const k = el.dataset.g;
-    S.sideGrp.has(k) ? S.sideGrp.delete(k) : S.sideGrp.add(k);
+    if (el.dataset.empty) {
+      const set = (S.sideEmptyOpen ??= new Set());
+      set.has(k) ? set.delete(k) : set.add(k);
+    } else {
+      S.sideShut.has(k) ? S.sideShut.delete(k) : S.sideShut.add(k);
+      storage.set('awen.sideShut', JSON.stringify([...S.sideShut]));
+    }
     scheduleShell();
   },
   'drawer-open': () => AwenDrawer.set(true),
@@ -8298,7 +8663,7 @@ const ORCH_ACTIONS = {
 /** 秘书记下的条目的标记（和 relay 的 SUP_TAG 一样）；旧数据里是“（总管记）”，一样认 */
 const SUP_MEM_TAG = '（Awen 记）';
 const SUP_MEM_OLD_TAGS = ['（秘书记）', '（总管记）'];
-const MEM_BY = { user: '你改的', supervisor: 'Awen 记下的', consolidate: '夜里整理的', restore: '恢复的' };
+const MEM_BY = { user: '你改的', supervisor: 'Awen 改的', consolidate: '夜里整理的', restore: '恢复的' };
 S.mem = { info: null, texts: new Map(), diff: null };
 
 async function loadMemory() {
@@ -8375,7 +8740,7 @@ function renderMemory() {
         ${open ? `<div class="mem-diff-box">${S.mem.diff.html ?? '<div class="muted small">加载中…</div>'}</div>` : ''}</div>`;
     })
     .join('');
-  const consolidate = `<p class="small">有新内容的那天夜里 3:00（账号时区）整理一次：合并重复的、删掉过时的，一次最多去掉四分之一，“默认终点”不动。整理后存成新版本，不满意在下面一键恢复。</p>
+  const consolidate = `<p class="small">有新内容的那天夜里 3:00（账号时区）整理一次：合并重复的、删掉过时的，一次最多去掉四分之一，“默认终点”不动。改了什么会在聊天里告诉你前后对比，不满意能改回原样，也能在下面恢复整个版本。</p>
         <p class="muted small">${info?.consolidatedAt ? `上次整理：${fmtClock(info.consolidatedAt)}` : '还没整理过'}${info?.dirty ? ' · 有新内容等整理' : ''}</p>
         <div class="set-actions"><button class="small-btn ghost" data-action="mem-consolidate"${run || !(S.supervisor?.memoryOnline ?? S.supervisor?.online) || !info?.dirty ? ' disabled' : ''}>${run ? 'Awen 正忙…' : info && !info.dirty ? '没有新内容' : '现在整理一次'}</button></div>`;
   const list = vrows || `<div class="proj-empty">${info ? '还没有版本' : '加载中…'}</div>`;
@@ -8386,7 +8751,7 @@ function renderMemory() {
     $('#mem-vn').textContent = versions.length;
     const t = $('#mem-text');
     if (info && t.value === (t.dataset.base ?? '') && t.value !== info.text) t.value = info.text; // 没在改：跟上最新内容
-    if (info) t.dataset.base = t.value === info.text ? info.text : t.dataset.base;
+    if (info && t.value === info.text) { t.dataset.base=info.text; t.dataset.version=info.version??''; }
     t.oninput?.();
     memRulesPaint();
     return;
@@ -8396,10 +8761,10 @@ function renderMemory() {
     <main class="page home settings mem-page">
       ${memTabs('memory')}${setHeading('我的规矩')}
       ${S.mem.error ? `<p class="err-text small">${esc(S.mem.error)}</p>` : ''}
-      <p class="muted small mem-intro">Awen 和执行 AI 都照这份规矩办事。点一条就能改，改完自动存；“通用”对所有项目，“项目 xx”只对那个项目，项目里写一条“默认终点：上线 / 合进主分支 / 提 MR / 只在本地”，Awen 接手事项时就做到那一步。你在聊天里说的、以后都适用的做法，Awen 会记一条（带日期）；每次改动都存版本，下面一键恢复。</p>
+      <p class="muted small mem-intro">Awen 和各个事项都照这份规矩办事。点一条就能改，改完自动存；“通用”对所有项目，“项目 xx”只对那个项目，项目里写一条“默认终点：上线 / 合进主分支 / 提 MR / 只在本地”，Awen 接手事项时就做到那一步。你在聊天里说的、以后都适用的做法，Awen 会记一条（带日期）；每次改动都存版本，下面一键恢复。</p>
       <div id="mem-rules" class="mem-rules"></div>
       <div class="card set-card" id="mem-raw-card" hidden>
-        <textarea id="mem-text" class="mem-text" rows="14" spellcheck="false" placeholder="# 通用&#10;- 先说结论，简短&#10;&#10;# 项目：我的网站&#10;- 默认终点：提 MR&#10;- 先不要动数据库">${esc(info?.text ?? '')}</textarea>
+        <textarea data-version="${esc(info?.version??'')}" id="mem-text" class="mem-text" rows="14" spellcheck="false" placeholder="# 通用&#10;- 先说结论，简短&#10;&#10;# 项目：我的网站&#10;- 默认终点：提 MR&#10;- 先不要动数据库">${esc(info?.text ?? '')}</textarea>
         <div class="mem-foot"><span id="mem-count" class="muted small"></span>
           <button class="small-btn ghost" data-action="mem-revert" id="mem-revert">撤销修改</button>
           <button class="small-btn" data-action="mem-save" id="mem-save">保存</button></div>
@@ -8417,7 +8782,7 @@ function renderMemory() {
   t.oninput = () => {
     const info = S.mem.info;
     const n = t.value.trim().length;
-    const lim = info?.limit ?? 8000;
+    const lim = info?.limit ?? 20000;
     const c = $('#mem-count');
     c.textContent = n > lim ? `${n} 字，超过 ${lim} 字的部分不会带给 Awen，建议整理` : `${n} / ${lim} 字`;
     c.classList.toggle('warn-text', n > lim);
@@ -8444,7 +8809,7 @@ async function memSave() {
   if (!t) return;
   $('#mem-save').disabled = true;
   try {
-    S.mem.info = await request({ t: 'mem_set', text: t.value });
+    S.mem.info = await request({ t: 'mem_set', text: t.value, version: t.dataset.version });
     t.value = t.dataset.base = S.mem.info.text;
     S.mem.diff = null;
     renderMemory();
@@ -8661,6 +9026,7 @@ const BRAIN_ACTIONS = {
     go('#/new');
   },
   ...ORCH_ACTIONS,
+  ...AwenQuiet.ACTIONS,
   'mem-save': () => memSave(),
   'mem-revert': () => {
     const t = $('#mem-text');

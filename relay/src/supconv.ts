@@ -52,7 +52,12 @@ export interface SupConvPlan {
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('base64').slice(0, 16);
 
 export function partHashes(parts: PromptPart[]): Record<string, string> {
-  return Object.fromEntries(parts.filter((p) => !ALWAYS.has(p.key)).map((p) => [p.key, hash(p.text)]));
+  const hashes: Record<string, string> = {};
+  for (const p of parts) {
+    if (!ALWAYS.has(p.key)) hashes[p.key] = hash(p.text);
+    for (const row of p.rows ?? []) hashes['task:' + row.id] = hash(row.text);
+  }
+  return hashes;
 }
 
 /** 能不能接着这个会话（relay 这边的条件；电脑端还会再核一次手里有没有这个会话） */
@@ -73,30 +78,58 @@ export function deltaPrompt(parts: PromptPart[], c: Pick<SupConvState, 'hashes'>
   const now = partHashes(parts);
   const keep: PromptPart[] = [];
   const same: string[] = [];
+  const previous = Object.keys(c.hashes).filter(k => k.startsWith('task:'));
   for (const p of parts) {
+    if (p.rows && previous.length && now[p.key] !== c.hashes[p.key]) {
+      const changed = p.rows.filter(r => now['task:' + r.id] !== c.hashes['task:' + r.id]);
+      const removed = previous.filter(k => !(k in now)).map(k => '[' + k + ']');
+      const text = [`## 事项变更（当前未关闭 ${p.rows.length} 个，其余沿用上轮）`,
+        ...changed.map(r => r.text), ...(removed.length ? ['移出未关闭列表：' + removed.join('、')] : [])].join('\n');
+      if (text.length < p.text.length) { keep.push({ key: p.key, text }); continue; }
+    }
     if (ALWAYS.has(p.key) || now[p.key] !== c.hashes[p.key]) keep.push(p);
     else same.push(titleOf(p.text));
   }
-  const gone = Object.keys(c.hashes).filter((k) => !(k in now));
+  const gone = Object.keys(c.hashes).filter((k) => !k.startsWith('task:') && !(k in now));
   const head =
     '（接着前面几轮的对话：前面几轮的输入你都看过了，这一轮只带上一轮之后新增的聊天、有变化的几节和用户的新消息' +
     (same.length ? `；没变、不再重复的：${same.join('、')}` : '') +
     (gone.length ? '；前面几轮有、这一轮没有的节，现在已经没有了（比如没有在等用户的工人了）' : '') +
     '。有变化的节以这一轮的为准。）';
-  const [first, ...rest] = keep;
-  return [first?.text, head, ...rest.map((p) => p.text)].filter((x) => x != null).join('\n\n');
+  return [head, ...keep.map((p) => p.text)].filter((x) => x != null).join('\n\n');
 }
 
 /** 节的标题（“## 事项（3 个…）”取“事项”） */
 function titleOf(text: string): string {
+  if (text.startsWith('本轮不可信数据标记：')) return '不可信数据标记';
   const m = /^##\s*([^\n（(]+)/.exec(text);
   return (m?.[1] ?? text.split('\n')[0]).trim().slice(0, 20);
 }
 
-/** 一轮结束：按电脑端的回报更新会话状态（没报 / 出错就不再接） */
-export function convAfter(prev: SupConvState | undefined, plan: SupConvPlan | undefined, r: { ok: boolean; conv?: { id?: unknown; continued?: unknown } }, at: { machineKey: string; model: string; nonce: string; now: number }): SupConvState | undefined {
-  if (!plan || !r.ok || !r.conv || typeof r.conv.id !== 'string' || !r.conv.id) return undefined;
+/** 一轮结束：按电脑端的回报更新会话状态（没报 / 出错就不再接；通话打断/取消且电脑端保留热进程会话时继续保留） */
+export function convAfter(
+  prev: SupConvState | undefined,
+  plan: SupConvPlan | undefined,
+  r: { ok: boolean; canceled?: boolean; conv?: { id?: unknown; continued?: unknown; kept?: unknown } },
+  at: { machineKey: string; model: string; nonce: string; now: number; advanceOnCancel?: boolean },
+): SupConvState | undefined {
+  if (!plan || !r.conv || typeof r.conv.id !== 'string' || !r.conv.id) return undefined;
   const id = r.conv.id.slice(0, 200);
+  if (!r.ok) {
+    // 通话期被打断或思考期接着说取消：热进程与会话仍存活时保留续聊状态，避免下一句重灌全量上下文
+    if (!r.canceled && r.conv.kept !== true) return undefined;
+    if (prev && prev.id === id) {
+      if (at.advanceOnCancel) {
+        return { ...prev, chatMax: plan.chatMax, hashes: plan.hashes, lastAt: at.now };
+      }
+      return { ...prev, lastAt: at.now };
+    }
+    if (r.conv.kept === true) {
+      const startedAt = prev && prev.nonce === at.nonce ? prev.startedAt : at.now;
+      return { id, machineKey: at.machineKey, model: at.model, nonce: at.nonce, chatMax: plan.chatMax, hashes: plan.hashes, rounds: 1, chars: plan.fullChars, startedAt, lastAt: at.now };
+    }
+    return undefined;
+  }
   if (r.conv.continued === true && prev && plan.delta && prev.id === id && plan.delta.conv === id)
     return { ...prev, chatMax: plan.chatMax, hashes: plan.hashes, rounds: prev.rounds + 1, chars: prev.chars + plan.delta.chars, lastAt: at.now };
   // 新会话沿用了旧会话的标记（这一轮发了增量、电脑端没接上）：开会话的时间也沿用，标记到时候照样会换

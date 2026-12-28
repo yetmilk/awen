@@ -3,12 +3,13 @@
 import path from 'node:path';
 import { DATADIR_WAIT_MIN, winPathOverflow, type DataDirMigrateResult, type DataDirPathTail, type DataDirProgress, type DataDirScope, type MigratePhase } from '../../shared/datadir';
 import { saveDataDir, type AgentConfig } from './config';
-import { cleanupHalfWorktrees, dataDirStatus, defaultClaudeDirs, isMigrating, migrateDataDir } from './datamove';
+import { cleanupHalfWorktrees, dataDirStatus, defaultClaudeDirs, isMigrating, migrateDataDir, setMigratePending } from './datamove';
 import { askApp } from './localipc';
 import { appNoReply, appOutdated, appVersion, clearRedirect, markAppNoReply, writeRedirect } from './pkgredirect';
 import { waitOrInterrupt } from './migratewait';
 import type { Runner } from './runner';
 import { pathTails } from './pathtails';
+import { stopPrewarms } from './wtpool';
 
 /** 等工人停下多久就打断（分钟）：请求参数 waitMinutes > 环境变量 ERRAND_DATADIR_WAIT_MIN > config.json 的 dataDirWaitMinutes > 默认 2 */
 export function migrateWaitMinutes(req: number | undefined, cfg: { dataDirWaitMinutes?: number }): number {
@@ -18,16 +19,19 @@ export function migrateWaitMinutes(req: number | undefined, cfg: { dataDirWaitMi
   return DATADIR_WAIT_MIN;
 }
 
-/** 正在跑的半成品清理 / 迁移在等它做完（见 cleanup） */
+/** 正在跑的半成品清理（见 cleanup） */
 let cleaning: Promise<unknown> | undefined;
-let migratePending = false;
 
 export function dataDirOps(d: {
   cfg: AgentConfig;
-  runner: Runner;
+  runner: Pick<Runner, 'sessionProject' | 'runningIds' | 'holdNew' | 'busyForMigration' | 'liveForMigration' | 'interruptForMigration' | 'isWorking' | 'bgOf' | 'notifyMigrationBgStopped'>;
   onProgress: (p: DataDirProgress) => void;
   /** 会话标题（relay 发来的 worktree 会话列表里有，见 diskmonitor.ts knownSessions） */
   titleOf?: (sessionId: string) => string | undefined;
+  /** 迁移动文件前等后台磁盘检查 / 收起收尾 */
+  beforeMigrate?: () => Promise<void>;
+  /** 迁移成功后刷新磁盘状态和工作目录清单 */
+  afterMigrate?: (res: DataDirMigrateResult) => void;
   /** 测试用：打断后等进程退出多久、换掉写配置、在某一步后故意失败 */
   settleMs?: number;
   persist?: (dir: string) => Promise<void>;
@@ -43,7 +47,7 @@ export function dataDirOps(d: {
   return {
     status: async (sizes?: boolean) => {
       const st = await dataDirStatus({ runningWorkers: runner.runningIds().length, sizes, projects: cfg.projects });
-      // 桌面 App 外壳太旧（Windows 上不会自动更新）：设置页提示下载新安装包
+      // 桌面 App 外壳太旧：设置页提示一句（外壳由 shellassist.ts 代它更新）
       const old = appOutdated();
       return old ? { ...st, appOutdated: old } : st;
     },
@@ -66,7 +70,7 @@ export function dataDirOps(d: {
     // 清半成品会 git worktree prune：迁移把 wt 挪走的那一下跑 prune，会把正在搬的工作目录的登记删掉（迁移在“修正 git 登记”失败）。
     // 所以迁移期间不清（迁移自己会先清一遍）；迁移开始前等正在跑的清理做完（电脑端启动 30 秒后会自动清一次）
     cleanup: async () => {
-      if (isMigrating() || migratePending) return { removed: 0, freedBytes: 0, paths: [] };
+      if (isMigrating()) return { removed: 0, freedBytes: 0, paths: [] };
       const run = cleanupHalfWorktrees(cfg.projects);
       cleaning = run.catch(() => undefined);
       try {
@@ -78,55 +82,57 @@ export function dataDirOps(d: {
 
     migrate: async (target: string, scope?: DataDirScope, waitMinutes?: number) => {
       let release: (() => void) | undefined;
-      migratePending = true;
+      setMigratePending(true);
       try {
-        await cleaning;
+        await Promise.allSettled([cleaning, stopPrewarms(), d.beforeMigrate?.()]);
+        // Windows：先算好各项目的最长路径尾巴，迁移成功的那条进度里带上“新位置路径还是太长”的提醒（见 longpath.ts）
+        const tails = await pathTails(cfg.projects).catch(() => undefined);
+        const res = await migrateDataDir({
+          target,
+          scope,
+          projects: cfg.projects,
+          onProgress: (p) => d.onProgress(p.result ? { ...p, result: withOldAppWarning(withLongPathWarning(p.result, tails)) } : p),
+          claudeDirs: [...new Set([...defaultClaudeDirs(), ...(cfg.claudeAccounts ?? []).map((a) => path.resolve(a.configDir))])],
+          waitIdle: async (report) => {
+            runner.holdNew(new Promise<void>((r) => (release = r)));
+            // 不再一直干等：等一小会儿，还没停的照电脑端重启的做法打断，迁移完 relay 自动让它们接着做（见 migratewait.ts）
+            return waitOrInterrupt({
+              busy: () => runner.busyForMigration(),
+              live: () => runner.liveForMigration(),
+              interrupt: (ids, why) => runner.interruptForMigration(ids, why),
+              isWorking: (id) => runner.isWorking(id),
+              bgOf: (id) => runner.bgOf(id),
+              describe,
+              report,
+              waitMs: migrateWaitMinutes(waitMinutes, cfg) * 60_000,
+              ...(d.settleMs != null ? { settleMs: d.settleMs } : {}),
+            });
+          },
+          resume: () => {
+            runner.holdNew(undefined);
+            release?.();
+            // 停掉了后台任务的停靠会话：迁移完（含回滚）提醒它们重新启动（relay 排消息并叫醒，见 relay/src/dirqueue.ts）
+            const woke = runner.notifyMigrationBgStopped();
+            if (woke.length) console.log(`[datadir] ${new Date().toISOString()} 提醒 ${woke.length} 个停掉了后台任务的工人重新启动：${woke.map((id) => { const w = describe(id); return `「${w.title || '（无标题）'}」（${w.project || w.projectId}，${id}）`; }).join('、')}`);
+          },
+          ...(d.failAfter ? { failAfter: d.failAfter } : {}),
+          persist: async (dir) => {
+            if (d.persist) return d.persist(dir);
+            // 安装包版：数据目录由桌面 App 管（启动 agent 时传 ERRAND_DATA_DIR），让 App 记下；源码版写 config.json 的 dataDir
+            if (process.env.ERRAND_PACKAGED === '1') await persistPackaged(dir);
+            else {
+              saveDataDir(dir);
+              cfg.dataDir = dir;
+              process.env.ERRAND_HOME_SRC = 'config';
+            }
+          },
+        });
+        const out = withOldAppWarning(withLongPathWarning(res, tails));
+        if (out.ok) d.afterMigrate?.(out);
+        return out;
       } finally {
-        migratePending = false;
+        setMigratePending(false);
       }
-      // Windows：先算好各项目的最长路径尾巴，迁移成功的那条进度里带上“新位置路径还是太长”的提醒（见 longpath.ts）
-      const tails = await pathTails(cfg.projects).catch(() => undefined);
-      const res = await migrateDataDir({
-        target,
-        scope,
-        projects: cfg.projects,
-        onProgress: (p) => d.onProgress(p.result ? { ...p, result: withOldAppWarning(withLongPathWarning(p.result, tails)) } : p),
-        claudeDirs: [...new Set([...defaultClaudeDirs(), ...(cfg.claudeAccounts ?? []).map((a) => path.resolve(a.configDir))])],
-        waitIdle: async (report) => {
-          runner.holdNew(new Promise<void>((r) => (release = r)));
-          // 不再一直干等：等一小会儿，还没停的照电脑端重启的做法打断，迁移完 relay 自动让它们接着做（见 migratewait.ts）
-          return waitOrInterrupt({
-            busy: () => runner.busyForMigration(),
-            live: () => runner.liveForMigration(),
-            interrupt: (ids, why) => runner.interruptForMigration(ids, why),
-            isWorking: (id) => runner.isWorking(id),
-            bgOf: (id) => runner.bgOf(id),
-            describe,
-            report,
-            waitMs: migrateWaitMinutes(waitMinutes, cfg) * 60_000,
-            ...(d.settleMs != null ? { settleMs: d.settleMs } : {}),
-          });
-        },
-        resume: () => {
-          runner.holdNew(undefined);
-          release?.();
-          // 停掉了后台任务的停靠会话：迁移完（含回滚）提醒它们重新启动（relay 排消息并叫醒，见 relay/src/dirqueue.ts）
-          const woke = runner.notifyMigrationBgStopped();
-          if (woke.length) console.log(`[datadir] ${new Date().toISOString()} 提醒 ${woke.length} 个停掉了后台任务的工人重新启动：${woke.map((id) => { const w = describe(id); return `「${w.title || '（无标题）'}」（${w.project || w.projectId}，${id}）`; }).join('、')}`);
-        },
-        ...(d.failAfter ? { failAfter: d.failAfter } : {}),
-        persist: async (dir) => {
-          if (d.persist) return d.persist(dir);
-          // 安装包版：数据目录由桌面 App 管（启动 agent 时传 ERRAND_DATA_DIR），让 App 记下；源码版写 config.json 的 dataDir
-          if (process.env.ERRAND_PACKAGED === '1') await persistPackaged(dir);
-          else {
-            saveDataDir(dir);
-            cfg.dataDir = dir;
-            process.env.ERRAND_HOME_SRC = 'config';
-          }
-        },
-      });
-      return withOldAppWarning(withLongPathWarning(res, tails));
     },
   };
 }
@@ -166,12 +172,12 @@ export function withLongPathWarning(res: DataDirMigrateResult, tails: DataDirPat
   return { ...res, warnings: [...(res.warnings ?? []), w] };
 }
 
-/** 迁移成功、但桌面 App 太旧（用的重定向标记）：结果里提醒下载新安装包 */
+/** 迁移成功、但桌面 App 太旧（用的重定向标记）：结果里说一句 */
 export function withOldAppWarning(res: DataDirMigrateResult): DataDirMigrateResult {
   if (!res.ok || process.env.ERRAND_PACKAGED !== '1') return res;
   const old = appOutdated();
   if (!old) return res;
-  const w = `这台电脑的桌面 App${old.version ? `（${old.version}）` : ''}是旧版、不会自动更新，记不下新位置：接活程序已经自己记住了（重启 App、重启电脑都还在新位置）。建议下载新安装包覆盖安装（设置和配对都保留）`;
+  const w = `这台电脑的桌面 App${old.version ? `（${old.version}）` : ''}是旧版，记不下新位置：接活程序已经自己记住了（重启 App、重启电脑都还在新位置）。Awen 会自动更新 App，不用管`;
   if (res.warnings?.includes(w)) return res;
   return { ...res, warnings: [...(res.warnings ?? []), w] };
 }

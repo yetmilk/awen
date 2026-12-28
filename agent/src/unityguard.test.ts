@@ -177,7 +177,7 @@ test('内存真的快耗尽：先关空闲的 Unity；没有可关的就排队�
   kill.push = (...x: number[]) => ((g.env.mem = 6 * GB), origPush(...x));
   assert.equal(await g.gate.acquire(args('A', '/wt/a', na)), undefined);
   assert.deepEqual([...g.env.killed], [8]);
-  assert.match(na[0], /自动关掉了空闲的 工人「B」的 Unity（Game，pid 8）/);
+  assert.match(na[0], /自动关掉了空闲的 事项「B」的 Unity（Game，pid 8）/);
 });
 
 test('同一个项目：自己上次留着的 Unity 先自动关掉再启动（复用的那个）', async () => {
@@ -188,7 +188,7 @@ test('同一个项目：自己上次留着的 Unity 先自动关掉再启动（�
   const notes: string[] = [];
   assert.equal(await gate.acquire(args('A', '/wt/a', notes, { projectPath: '/wt/a/Game' })), undefined);
   assert.deepEqual(env.killed, [42]); // 只关同一个项目的
-  assert.match(notes[0], /工人「A」的 Unity（Game，pid 42）还开着.*系统先关掉它再启动/);
+  assert.match(notes[0], /事项「A」的 Unity（Game，pid 42）还开着.*系统先关掉它再启动/);
 });
 
 test('同一个项目被别的、正在跑的工人用着：排队等它用完；用户自己开的不动，说明原因', async () => {
@@ -200,7 +200,7 @@ test('同一个项目被别的、正在跑的工人用着：排队等它用完�
   env.procs = [{ pid: 5, projectPath: '/proj' }];
   const nb: string[] = [];
   assert.equal(await f.gate.acquire(args('B', '/proj', nb, { projectPath: '/proj' })), undefined);
-  assert.match(nb[0], /Unity 排队中：项目 proj 正被工人「A」的 Unity（proj，pid 5）用着/);
+  assert.match(nb[0], /Unity 排队中：项目 proj 正被事项「A」的 Unity（proj，pid 5）用着/);
   assert.deepEqual(env.killed, []);
 
   const u = fakeGate({ procs: [{ pid: 9, projectPath: '/Users/u/Mine' }] });
@@ -233,7 +233,7 @@ test('空闲回收：工人这一轮结束后留着的 Unity 空闲 15 分钟自
   env.now += 2 * 60_000;
   const closed = await gate.sweep();
   assert.equal(closed.length, 1);
-  assert.match(closed[0], /工人「A」的 Unity（Game，pid 7）/);
+  assert.match(closed[0], /事项「A」的 Unity（Game，pid 7）/);
   assert.deepEqual(env.killed, [7]);
   env.now += 60 * 60_000;
   assert.deepEqual(await gate.sweep(), []); // 用户自己开的从不关

@@ -36,20 +36,20 @@ test('增删改、勾选；存盘后重新加载还在', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-'));
   const s = new UserTodos(dir);
   assert.throws(() => s.add('a', { title: '  ' }, NOW), /title/);
-  const x = s.add('a', { title: '跟郝季对一下工单权限', note: '例会定的', project: 'builda-workflow', at: NOW + 3600_000, remind: true }, NOW);
+  const x = s.add('a', { title: '跟小何对一下工单权限', note: '例会定的', project: 'demoapp-workflow', at: NOW + 3600_000, remind: true }, NOW);
   assert.equal(x.hasTime, true);
   const y = s.add('a', { title: '没定时间的' }, NOW);
   assert.equal(y.at, undefined);
   assert.equal(y.remind, undefined);
-  s.update('a', x.id, { note: '', who: '赵健' }, NOW);
+  s.update('a', x.id, { note: '', who: '小郑' }, NOW);
   assert.equal(s.get('a', x.id)!.note, undefined);
-  assert.equal(s.get('a', x.id)!.who, '赵健');
+  assert.equal(s.get('a', x.id)!.who, '小郑');
   s.setDone('a', y.id, true, NOW);
   assert.deepEqual(s.list('a').map(t => t.id), [x.id, y.id]); // 没做完的在前
   const again = new UserTodos(dir);
   assert.equal(again.list('a').length, 2);
   assert.equal(again.get('a', y.id)!.done, true);
-  assert.equal(again.remove('a', x.id)?.title, '跟郝季对一下工单权限');
+  assert.equal(again.remove('a', x.id)?.title, '跟小何对一下工单权限');
   assert.equal(again.list('a').length, 1);
 });
 
@@ -87,14 +87,14 @@ test('关联的事项关了：自动勾掉', () => {
 test('Awen 的工具：加（时间按时区、关联事项按编号）、改、查、勾、删', () => {
   const s = new UserTodos(null);
   const d = deps();
-  const r = todoTool(s, 'a', 'add_todo', { title: 'App 1.89.0 提审结果', at: '2026-12-22 20:00', remind: true, who: '刘玉辰', from: '周一例会' }, d) as { todo: { id: string; at: string } };
+  const r = todoTool(s, 'a', 'add_todo', { title: 'App 1.89.0 提审结果', at: '2026-12-22 20:00', remind: true, who: '林小雨', from: '周一例会' }, d) as { todo: { id: string; at: string } };
   assert.equal(r.todo.at, '2026-12-22 周二 20:00');
   assert.throws(() => todoTool(s, 'a', 'add_todo', { title: 'x', at: '明晚' }, d), /认不出/);
   assert.throws(() => todoTool(s, 'a', 'update_todo', { id: r.todo.id, taskId: '#999' }, d), /没有这个事项/);
   const u = todoTool(s, 'a', 'update_todo', { id: r.todo.id, taskId: '312', at: '' }, d) as { todo: Record<string, unknown> };
   assert.equal(u.todo.task, '#312 整理上线清单');
   assert.equal(u.todo.at, undefined);
-  const l = todoTool(s, 'a', 'list_todos', { query: '刘玉辰' }, d) as { total: number };
+  const l = todoTool(s, 'a', 'list_todos', { query: '林小雨' }, d) as { total: number };
   assert.equal(l.total, 1);
   todoTool(s, 'a', 'done_todo', { id: r.todo.id }, d);
   assert.equal((todoTool(s, 'a', 'list_todos', {}, d) as { total: number }).total, 0);
@@ -108,27 +108,27 @@ test('带进 Awen 输入的几行：只有没做完的，带 id、时间、负�
   const s = new UserTodos(null);
   assert.deepEqual(contextLines(s.list('a'), TZ, NOW, () => undefined), []);
   s.add('a', { title: '证书续期', at: NOW - 3600_000, remind: true }, NOW);
-  s.add('a', { title: '音效报价', who: '赵健', taskId: 't1' }, NOW);
+  s.add('a', { title: '音效报价', who: '小郑', taskId: 't1' }, NOW);
   const done = s.add('a', { title: '已经做完' }, NOW);
   s.setDone('a', done.id, true, NOW);
   const lines = contextLines(s.list('a'), TZ, NOW, id => tasks.get(id));
   assert.equal(lines.length, 3);
   assert.match(lines[0], /没做完的 2 条/);
   assert.match(lines[1], /证书续期｜截止 2026-12-21 周一 13:30（已过） 提醒｜没排/);
-  assert.match(lines[2], /赵健 负责｜事项 #312 整理上线清单/);
+  assert.match(lines[2], /小郑 负责｜事项 #312 整理上线清单/);
 });
 
 test('网页操作：转成事项把话交给 Awen、记下时间；推迟；撤销删除', () => {
   const s = new UserTodos(null);
   const said: string[] = [];
   const d = { ...deps(), toAwen: (t: string) => said.push(t) };
-  const x = todoOp(s, 'a', { t: 'todo', op: 'add', item: { title: '整理本周 Builda 上线清单', note: '周四前' } }, d)!;
-  todoOp(s, 'a', { t: 'todo', op: 'convert', id: x.id, text: '整理本周上线清单', project: 'builda-workflow' }, d);
+  const x = todoOp(s, 'a', { t: 'todo', op: 'add', item: { title: '整理本周 DemoApp 上线清单', note: '周四前' } }, d)!;
+  todoOp(s, 'a', { t: 'todo', op: 'convert', id: x.id, text: '整理本周上线清单', project: 'demoapp-workflow' }, d);
   assert.equal(said.length, 1);
-  assert.equal(said[0], convertText(s.get('a', x.id)!, '整理本周上线清单', 'builda-workflow'));
+  assert.equal(said[0], convertText(s.get('a', x.id)!, '整理本周上线清单', 'demoapp-workflow'));
   assert.match(said[0], new RegExp(`待办 id：${x.id}`));
   assert.equal(s.get('a', x.id)!.convertAt, NOW);
-  assert.equal(s.get('a', x.id)!.project, 'builda-workflow');
+  assert.equal(s.get('a', x.id)!.project, 'demoapp-workflow');
   // 网页不能直接改关联的事项
   todoOp(s, 'a', { t: 'todo', op: 'update', id: x.id, patch: { taskId: 't1', title: '改个名' } }, d);
   assert.equal(s.get('a', x.id)!.taskId, undefined);
@@ -145,8 +145,8 @@ test('网页操作：转成事项把话交给 Awen、记下时间；推迟；撤
 
 test('推送文字', () => {
   const s = new UserTodos(null);
-  const x = s.add('a', { title: '对接口', at: Date.UTC(2026, 11, 22, 12), project: 'Awen', who: '郝季' }, NOW);
-  assert.deepEqual(remindPush(x, TZ), { title: '待办：对接口', body: '12-22 周二 20:00 · Awen · 郝季 负责' });
+  const x = s.add('a', { title: '对接口', at: Date.UTC(2026, 11, 22, 12), project: 'Awen', who: '小何' }, NOW);
+  assert.deepEqual(remindPush(x, TZ), { title: '待办：对接口', body: '12-22 周二 20:00 · Awen · 小何 负责' });
 });
 
 test('审查补的：自动勾只勾一次；转成事项按话里的待办 id 自动关联；文件坏了先备份；只有日期的当天不算过', async () => {

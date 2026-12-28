@@ -1,7 +1,7 @@
-// 端到端：后台轮（快查结果交回、事项交回等，没有用户的新消息）Awen 用工具办了事、没调用 post_message 时，
-// 她最后写的那段收尾旁白不发进聊天（relay/src/roundtext.ts，12-21 14:55 快查结果转给 #385 那次）。
-// 同时核对原有兜底不变：后台轮什么都没办只写了话 → 照旧发；用户发消息的轮办了事、没 post_message → 照旧发；
-// 后台轮只用了只读工具 → 照旧发。真 relay + 假电脑端 / 假网页，不跑模型。
+// 端到端：后台轮（快查结果交回、事项交回等，没有用户的新消息）Awen 没调用 post_message 时，
+// 她最后写的那段话一律不发进聊天，只记在后台（relay/src/roundtext.ts，12-21 14:55、12-23 14:31 两次）；
+// 办没办事、只读没只读、一次交回一条还是几条都一样，也不改发模板、不反复叫她。
+// 同时核对：用户发消息的轮没 post_message → 照旧发；后台轮 post_message 了 → 照常发、不自动引用用户的话；已经关掉的事项她没说 → 照样交差一条。真 relay + 假电脑端 / 假网页，不跑模型。
 // 用法（在仓库根目录）：node relay/test/e2e-awen-quiettail.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 
-const FEATURES = ['projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'lead', 'secretary', 'help', 'ship', 'mem', 'sec_handled', 'readonly_query', 'quick_back'];
+const FEATURES = ['projects', 'report_status', 'sec_results', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'lead', 'secretary', 'help', 'ship', 'mem', 'sec_handled', 'readonly_query', 'quick_back'];
 const msgs = [];
 const replies = new Map();
 const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=agtok-123456`);
@@ -110,26 +110,66 @@ try {
   await sleep(400);
   check(said('没在聊天里说').length === 0, '挂待你处理之后的旁白也不发');
 
-  // ---------- 3. 快查结果交回：什么都没办、只写了话 → 照旧发 ----------
+  // ---------- 3. 快查结果交回：什么都没办、只写了话 → 不发，后台有记录（12-23 14:31 那次） ----------
   const q3 = await quickBackRound('查下 node 版本', 'node 版本', 'v22.10.0');
-  doneText(q3.back.roundId, 'node 是 v22.10.0\n查过了，版本够新。');
+  const n3 = supMsgs().length;
+  csend({ t: 'sup_send', text: '发版平台的进度咋样了？' }); // 后台轮跑着的时候用户又问了一句
+  await sleep(100);
+  doneText(q3.back.roundId, '这轮没有需要我办的事，我不重复发。');
+  const u3 = await waitFor(secUser, '用户那句的一轮');
+  check(said('我不重复发').length === 0 && supMsgs().length === n3, '后台轮只写了话：聊天里没有任何新消息', JSON.stringify(supMsgs().slice(n3)));
+  check(!!sessionNow(q3.sid)?.quick?.back?.told, '查询结果记成看过了');
+  check(/后台轮没发消息.*我不重复发/.test(log), '后台日志里留了那段话');
+  check(/发版平台的进度咋样了/.test(u3.prompt), '用户的话照样单独有一轮');
+  doneText(u3.roundId, '还在发\n第一张单正在构建。');
   await sleep(400);
-  check(said('node 是 v22.10.0').length === 1, '后台轮没调工具只写了话：照旧发进聊天');
-  check(quickSays(q3.sid).length === 0, '发了她的话就不再发模板');
+  check(said('第一张单正在构建').length === 1, '用户那一轮没 post_message：最后那段照旧发');
+  check(!msgs.some(secUser), '有着落了，不再补一轮');
 
-  // ---------- 4. 快查结果交回：只用了只读工具 → 照旧发 ----------
+  // ---------- 4. 只用了只读工具 → 不发 ----------
   const q4 = await quickBackRound('查下磁盘', '磁盘还剩多少', '还剩 40G。');
+  const n4 = supMsgs().length;
   const rd = await call(q4.back.roundId, 'list_tasks', {});
   check(rd.ok, '她只读了事项列表', rd.error);
   doneText(q4.back.roundId, '磁盘还剩 40G\n够用。');
   await sleep(400);
-  check(said('磁盘还剩 40G').length === 1, '后台轮只用了只读工具：最后那段照旧发');
+  check(supMsgs().length === n4, '后台轮只用了只读工具：也不发');
+
+  // ---------- 5. 一次交回两条结果、都没话说 → 不发、不反复叫她、不改发模板 ----------
+  csend({ t: 'sup_send', text: '查下内存和 CPU' });
+  const s5 = await waitFor(secUser, '用户轮：开两个查询');
+  const sids = [];
+  for (const question of ['内存多少', 'CPU 多少核']) {
+    const r = await call(s5.roundId, 'quick_query', { question, project: 'proj' });
+    if (!r.ok) throw new Error('quick_query 失败 ' + r.error);
+    sids.push((await waitFor(runOf, '只读查询的 run')).sessionId);
+  }
+  for (const sid of sids) answer(sid, '查到了 16');
+  await sleep(200);
+  await call(s5.roundId, 'post_message', { title: '两个一起查', handled: [] });
+  done(s5.roundId);
+  const b5 = await waitFor(secUser, '两条结果一起交回');
+  check(/2 条，是你之前用 quick_query 开的/.test(b5.prompt), '一轮带着两条结果');
+  const n5 = supMsgs().length;
+  doneText(b5.roundId, '两条都看了，没有要说的。');
+  await sleep(800);
+  check(supMsgs().length === n5, '两条都没话说：聊天里没有新消息', JSON.stringify(supMsgs().slice(n5)));
+  check(sids.every((id) => !!sessionNow(id)?.quick?.back?.told) && !msgs.some(secUser), '两条都记成看过了，不再叫她');
+
+  // ---------- 6. 后台轮 post_message 了 → 照常发，不挂到用户的话下面 ----------
+  const q6 = await quickBackRound('查下时区', '服务器时区', 'Asia/Taipei');
+  await call(q6.back.roundId, 'post_message', { title: '时区是 Asia/Taipei' });
+  doneText(q6.back.roundId, '说过了。');
+  await sleep(400);
+  const m6 = said('时区是 Asia/Taipei');
+  check(m6.length === 1 && !m6[0].replyTo && said('说过了').length === 0, '显式发的照常进聊天，没有自动挂到用户最近那句下面', JSON.stringify(m6));
 } catch (err) {
   bad++;
   console.log('✘ 出错', err.message);
 } finally {
   ws.close(); client.close(); relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  await sleep(500);
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${ok} 通过，${bad} 失败`);
   process.exit(bad ? 1 : 0);
 }

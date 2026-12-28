@@ -33,12 +33,12 @@ test('分组：已停 > 等你 > 在干活 > 在等条件 > 观察中（没有�
 
 test('状态那一句：{d} 按现在的时间换成时长，{t} 换成时:分', () => {
   const now = 1_800_000_000_000;
-  const b = { kind: 'waiting', on: 'resource', text: '工人「X」排队等资源：内存不够，已等 {d}', since: now - 12 * 60_000 };
-  assert.equal(B.stateLine(b, now, () => ''), '工人「X」排队等资源：内存不够，已等 12 分钟');
-  assert.equal(B.stateLine(b, now + 60 * 60_000, () => ''), '工人「X」排队等资源：内存不够，已等 1 小时');
-  assert.equal(B.stateLine({ kind: 'stopped', text: '工人「X」 {t} 做完，负责 AI 未收尾', since: now, at: now }, now, () => '01:49'), '工人「X」 01:49 做完，负责 AI 未收尾');
+  const b = { kind: 'waiting', on: 'resource', text: '执行 AI「X」排队等资源：内存不够，已等 {d}', since: now - 12 * 60_000 };
+  assert.equal(B.stateLine(b, now, () => ''), '执行 AI「X」排队等资源：内存不够，已等 12 分钟');
+  assert.equal(B.stateLine(b, now + 60 * 60_000, () => ''), '执行 AI「X」排队等资源：内存不够，已等 1 小时');
+  assert.equal(B.stateLine({ kind: 'stopped', text: '执行 AI「X」 {t} 做完，负责 AI 未收尾', since: now, at: now }, now, () => '01:49'), '执行 AI「X」 01:49 做完，负责 AI 未收尾');
   assert.equal(B.stateLine(null, now, () => ''), '');
-  assert.equal(B.stateLine({ ...b, since: now - 20_000 }, now, () => ''), '工人「X」排队等资源：内存不够，已等不到 1 分钟');
+  assert.equal(B.stateLine({ ...b, since: now - 20_000 }, now, () => ''), '执行 AI「X」排队等资源：内存不够，已等不到 1 分钟');
 });
 
 test('签名：换组、现状更新、换问题算变化；同样的状态不算', () => {

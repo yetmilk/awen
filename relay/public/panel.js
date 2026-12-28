@@ -54,8 +54,12 @@ function keepInPanel(h) {
 /** 可以留在主区、上面再开分栏的页面；别的（新建会话、添加电脑……）开分栏时主区换回秘书 */
 const PANEL_BASES = ['', 'sup', 'tasks', 'needs', 'todo', 'w', 'p', 'settings'];
 
-/** 左栏的几个同级主区（Awen、全部事项、待你处理、待办 / 备忘录）：在它们之间切换时右侧分栏保持开着 */
-const PANEL_KEEP_BASES = ['', 'sup', 'tasks', 'needs', 'todo'];
+/** 分栏开着时还留着它的主区：只有 Awen 聊天（并排对照就是“左边聊 Awen、右边看事项”）；
+ *  切去待你处理 / 待办 / 收件箱 / 全部事项时分栏自动收起（2026-12-22 方案 A） */
+const PANEL_KEEP_BASES = ['', 'sup'];
+
+/** 电脑上点事项默认在主区整页打开（不自动开分栏）；分栏只在点了「并排对照」后开 */
+const PANEL_DEFAULT_MAIN = true;
 
 /** 只在电脑（宽屏，isDesk）上开分栏；手机网页照旧整页切换（见文件头） */
 function panelOn() {
@@ -88,9 +92,12 @@ function panelNormalize() {
   return true;
 }
 
-/** go() 的目标是能进分栏的页面：直接换成“当前主区 ~ 它”（不先压一条原样的历史） */
+/**
+ * go() 的目标是能进分栏的页面：分栏已经开着（并排对照中）就在分栏里换，换成“当前主区 ~ 它”（不先压一条原样的历史）。
+ * 2026-12-22 方案 A：没开分栏时点事项默认在主区整页打开，要并排时点事项页顶栏的「并排对照」（homecalm.js）。
+ */
 function panelTarget(hash) {
-  if (!panelOn() || String(hash).includes('~') || !panelable(hash)) return hash;
+  if (!panelOn() || String(hash).includes('~') || !panelable(hash) || !hashPanel(curHash())) return hash;
   let base = hashBase(S.shownHash || '#/');
   if (!PANEL_BASES.includes(base.slice(2).split('/')[0])) base = '#/';
   return base + '~' + String(hash).slice(1);
@@ -130,7 +137,8 @@ function panelOnlyChange() {
  * renderShell 里调用。
  */
 function panelAdopt() {
-  if (!panelOn() || curHash().includes('~')) return;
+  // 2026-12-22 方案 A：事项默认在主区整页看，不再自动挪进分栏
+  if (PANEL_DEFAULT_MAIN || !panelOn() || curHash().includes('~')) return;
   const h = curHash();
   if (!panelable(h)) return;
   history.replaceState({ ...histState(histN()), ps: histN() }, '', '#/~' + h.slice(1)); // 分栏从这一条开始开着
@@ -147,7 +155,7 @@ function panelDrop() {
 /** 第一次加载时地址就是事项页（推送、收藏）：直接换成“秘书 ~ 事项” */
 function panelBoot() {
   // 这时 app.js 的 isDesk 还没定义：直接看窗口宽度（和 DESK_MQ 一样）
-  if (EMBED || !S.token || !matchMedia('(min-width: 1100px)').matches || location.hash.includes('~')) return;
+  if (PANEL_DEFAULT_MAIN || EMBED || !S.token || !matchMedia('(min-width: 1100px)').matches || location.hash.includes('~')) return;
   const p = location.hash.replace(/^#/, '').split('/').filter(Boolean);
   if (p[0] === 't' && p[1] && p[1] !== 'new') history.replaceState(history.state, '', '#/~' + location.hash.slice(1));
 }
@@ -161,7 +169,8 @@ function panelBoot() {
 function panelStart(hash, n) {
   if (EMBED || !String(hash).includes('~')) return undefined;
   const cur = history.state;
-  if (!curHash().includes('~')) return n;
+  // 打开前就在这个主区（Awen 聊天）：关掉退回那条。从别处来的（事项整页点「并排对照」）：-1，关掉不退回那个整页，直接换成主区（panelClose）
+  if (!curHash().includes('~')) return hashBase(curHash()) === hashBase(hash) ? n : -1;
   // 当前开着分栏、却不知道从哪条开始的（极少见）：当作从第一条开始，关掉时整串退掉，不会退回之前开过的事项
   return cur?.d === PAGE_DOC && typeof cur.ps === 'number' ? cur.ps : 0;
 }
@@ -181,14 +190,14 @@ function panelSync() {
   if (!was) {
     if (!REDUCE_MOTION.matches)
       box.animate(
-        isDesk() ? [{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'none' }] : [{ transform: 'translateX(100%)' }, { transform: 'none' }],
-        { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' },
+        isDesk() ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'translateX(100%)' }, { transform: 'none' }], // 电脑上只淡入，不横移
+        { duration: isDesk() ? 180 : 220, easing: 'cubic-bezier(.2,.8,.2,1)' },
       );
   }
   document.body.classList.toggle('tp-wide', storage.get('rc_tp_wide') === '1');
   panelHead(box, p);
   const f = box.querySelector('iframe');
-  if (f.__want === p) return;
+  if (f.__want === p) return void (!was && f.__ready && f.contentWindow.AwenSplit?.refresh()); // 重新打开、还是那一页：接上整页里改过的
   f.__want = p;
   const w = f.__ready ? f.contentWindow : null;
   if (w && typeof w.awenEmbedGo === 'function') w.awenEmbedGo(p);
@@ -212,7 +221,7 @@ function panelHead(box, p) {
   const parts = p.slice(1).split('/').filter(Boolean);
   const sid = parts[0] === 's' ? parts[1] : null;
   const t = sid ? taskOfSession(sid) : S.tasks.find((x) => x.id === decodeURIComponent(parts[1] ?? ''));
-  const title = t?.title ?? (sid ? shortTitle(S.sessions.get(sid)?.title ?? '执行 AI') : parts[0] === 'new' ? '新会话' : '事项');
+  const title = t?.title ?? (sid ? shortTitle(S.sessions.get(sid)?.title ?? '事项') : parts[0] === 'new' ? '新会话' : '事项');
   let tabs = '';
   if (t && !t.direct) {
     const ss = taskSessions(t).filter((s) => !s.archivedAt || s.id === sid);
@@ -225,16 +234,17 @@ function panelHead(box, p) {
   const html = `<div class="tp-top">
       <button class="icon-btn tp-x-l narrow-only" data-tp="close" aria-label="关闭，回到原来的页面">${ic('back')}</button>
       <div class="tp-title" title="${esc(title)}">${esc(title)}</div>
+      ${window.AwenSplit?.btn() ?? ''}
       <button class="icon-btn wide-only" data-tp="wide" aria-label="${wide ? '变窄' : '变宽'}" title="${wide ? '变窄' : '变宽'}"><span class="tp-x" aria-hidden="true">${wide ? '⇥' : '⇤'}</span></button>
-      <button class="icon-btn wide-only" data-tp="close" aria-label="关闭" title="关闭（Esc）"><span class="tp-x" aria-hidden="true">×</span></button>
-    </div>${tabs ? `<nav class="tp-tabs" aria-label="负责 AI 和执行 AI">${tabs}</nav>` : ''}`;
+      <button class="icon-btn wide-only" data-tp="close" aria-label="关闭，回到 Awen 聊天" title="关闭，回到 Awen 聊天（Esc）"><span class="tp-x" aria-hidden="true">×</span></button>
+    </div>${tabs ? `<nav class="tp-tabs" aria-label="事项和会话">${tabs}</nav>` : ''}`;
   if (head.__html === html) return;
   head.innerHTML = head.__html = html;
   head.querySelector('.tp-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 /**
- * 关掉分栏：退回打开它之前的那条历史（在分栏里切过的标签、事项一起退掉）。
+ * 关掉分栏：退回打开它之前的那条历史（在分栏里切过的标签、事项一起退掉）；从事项整页切进来的回主区那页（Awen 聊天）。
  * 从推送 / 刷新直接打开的（分栏从第 0 条就开着，或不知道从哪条开始）：退回第 0 条换成主区，
  * 中间切过的事项全部丢掉——点一次 × 就关干净，不会冒出刷新前开着的那个事项。
  */
@@ -257,6 +267,7 @@ function panelBind() {
     const b = e.target.closest('[data-tp]');
     if (!b) return;
     if (b.dataset.tp === 'close') panelClose();
+    else if (b.dataset.tp === 'full') AwenSplit.full(); // 切回这个事项的整页（splitview.js）
     else if (b.dataset.tp === 'wide') {
       if (typeof splitReset === 'function') splitReset('tp'); // 拖过的宽度清掉，按“变宽 / 变窄”来
       storage.set('rc_tp_wide', document.body.classList.contains('tp-wide') ? null : '1');

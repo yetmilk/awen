@@ -1,3 +1,4 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 语音真跑一遍（不用桩）：本机起隔离的 relay + 真电脑端（agent/src/index.ts，真 whisper 转文字、装了的话真本机音色合成），
 // 无头 Chrome 用假麦克风（--use-file-for-fake-audio-capture，放一段录好的普通话：先说约 7 秒，再静 3 秒，循环）：
 // 1. 手机 390：🎤 切到语音 → 按住说话 → 松手：先出“转文字中”气泡，真 whisper 转好后发给 Awen；聊天里是语音气泡 + 转出来的文字，点了能回听；
@@ -35,7 +36,7 @@ for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/
 const cfgFile = path.join(tmp, 'config.json');
 fs.writeFileSync(cfgFile, JSON.stringify({ relayUrl: `ws://127.0.0.1:${port}/ws`, agentToken: 'agtok-123456', machineId: 'm1', machineName: '测试电脑', claudePath: fakeClaude, claudeAccounts: [], dataDir: path.join(tmp, 'data'), projects: [{ id: 'proj', name: 'Proj', path: proj }] }, null, 2));
 let agent; let alog = '';
-const agentEnv = { ...process.env, HOME: home, USERPROFILE: home, ERRAND_HOME: '', ERRAND_PACKAGED: '', ERRAND_DATA_DIR: '', WHISPER_PYTHON: path.join(WHISPER, 'venv/bin/python'), WHISPER_MODELS: path.join(WHISPER, 'models'), ...(process.env.AWEN_TTS_DIR ? { AWEN_TTS_DIR: process.env.AWEN_TTS_DIR } : {}) };
+const agentEnv = { ...testAgentEnv(home, cfgFile), WHISPER_PYTHON: path.join(WHISPER, 'venv/bin/python'), WHISPER_MODELS: path.join(WHISPER, 'models'), ...(process.env.AWEN_TTS_DIR ? { AWEN_TTS_DIR: process.env.AWEN_TTS_DIR } : {}) };
 const startAgent = () => { agent = spawn(path.join(ROOT, 'agent/node_modules/.bin/tsx'), ['src/index.ts', cfgFile], { cwd: path.join(ROOT, 'agent'), env: agentEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); procs.push(agent); agent.stdout.on('data', (d) => (alog += d)); agent.stderr.on('data', (d) => (alog += d)); };
 const stopAgent = async () => { try { process.kill(-agent.pid, 'SIGKILL'); } catch {} await sleep(1500); };
 startAgent();

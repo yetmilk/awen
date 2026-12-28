@@ -12,6 +12,11 @@ test('设置：默认值、改了存盘、重新加载还在', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autowhen-'));
   const a = new AutoWhenStore(dir);
   assert.equal(a.get('acc'), AUTO_WHEN_DEFAULT);
+  assert.equal(a.batch('acc'), 90);
+  a.setBatch('acc', 0);
+  assert.equal(new AutoWhenStore(dir).batch('acc'), 0);
+  assert.equal(a.batch('other'), 90);
+  assert.throws(() => a.setBatch('acc', 301));
   a.set('acc', 'idle');
   assert.equal(new AutoWhenStore(dir).get('acc'), 'idle');
   assert.equal(new AutoWhenStore(dir).get('other'), AUTO_WHEN_DEFAULT);

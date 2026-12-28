@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头）：事项的已读 / 未读（public/taskread.js），所有设备同步。
-// 事项的会话做完一轮、你还没看 → 左栏那行红点 + 加粗、“全部事项”旁“N 件未读”、手机 ☰ 上红点；
-// 别的设备看过了这里跟着消失；打开没看过的会话：上次看之后那一轮前插“以下为新消息”。截图写到 out/taskread-*.png
+// 2026-12-22 首页红点减法后：事项做完一轮没看，左栏 / ☰ / “全部事项”旁都不再标红点或未读数（红色角标只留「待你处理」）；
+// 已读照样所有设备同步；打开没看过的会话：上次看之后那一轮前插“以下为新消息”。截图写到 out/taskread-*.png
 // 用法（在仓库根目录）：node relay/test/ui-taskread.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -93,7 +93,7 @@ try {
     ev(mac, sid, { kind: 'status', state: 'idle' });
     await sleep(500);
   };
-  const row = (id) => js(`(() => { const a = document.querySelector('#side a.side-t[href="#/t/' + ${JSON.stringify(id)} + '"]'); const r = a?.closest('.side-t-row'); return r ? { dot: !!r.querySelector('.tr-dot'), bold: r.classList.contains('tr-unread') } : null; })()`);
+  const row = async (id) => (await js(`[...document.querySelectorAll('#side .qt-side[aria-expanded="false"]')].forEach((b) => b.click()); 1`), await sleep(300), js(`(() => { const a = document.querySelector('#side a.side-t[href="#/t/' + ${JSON.stringify(id)} + '"]'); const r = a?.closest('.side-t-row'); return r ? { dot: !!r.querySelector('.tr-dot'), bold: r.classList.contains('tr-unread') } : null; })()`));
   const sum = () => js(`document.querySelector('#side .tr-sum')?.textContent ?? ''`);
   const relayRead = (sid) => (cmsgs.filter((m) => m.session?.id === sid || (Array.isArray(m.sessions) && m.sessions.some((s) => s.id === sid))).map((m) => m.session?.id === sid ? m.session : m.sessions.find((s) => s.id === sid)).at(-1) ?? {});
   await cmd('Runtime.enable');
@@ -109,20 +109,20 @@ try {
   await turn(sb, '把登录页文案改一下', '改好了');
   await sleep(600);
   let ra = await row(a.id), rb = await row(b.id);
-  check(ra?.dot && ra.bold && rb?.dot, '做完一轮没看：左栏两件都标红点、加粗', JSON.stringify({ ra, rb }));
-  check((await sum()) === '2 件未读', '“全部事项”旁写 2 件未读', await sum());
+  check(ra && rb && !ra.dot && !rb.dot && !ra.bold && !rb.bold, '做完一轮没看：左栏也不标红点、不加粗（首页红点减法）', JSON.stringify({ ra, rb }));
+  check(!(await sum()), '“全部事项”旁不再写 N 件未读', await sum());
   await shot(path.join(RELAY, '..', 'out', 'taskread-side.png'));
   // 别的设备（假网页）看过了 b：这里跟着消失
   csend({ t: 'mark_read', sessionId: sb });
   await sleep(700);
   rb = await row(b.id);
-  check(rb && !rb.dot && !rb.bold, '别的设备看过：这台的红点跟着消失（同步）', JSON.stringify(rb));
-  check((await sum()) === '1 件未读', '剩 1 件未读', await sum());
+  check(rb && !rb.dot && !rb.bold, '别的设备看过：左栏照样干净', JSON.stringify(rb));
+  check(!(await sum()), '还是不写未读数', await sum());
   // a 又做完一轮（你在电脑上看过第一轮之后）
   await go('#/t/' + a.id);
   await sleep(800);
   ra = await row(a.id);
-  check(ra && !ra.dot, '打开事项：红点消失', JSON.stringify(ra));
+  check(ra && !ra.dot, '打开事项：没有红点', JSON.stringify(ra));
   // 手机（没有右侧分栏）：a 又做完一轮、b 也做完一轮
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await js(`location.hash = '#/'; location.reload(); 1`);
@@ -130,10 +130,10 @@ try {
   await turn(sa, '那就合成一个接口', '合好了，首页从 2.1 秒降到 0.8 秒。');
   await turn(sb, '再改一句', '改好了第二句');
   await sleep(500);
-  check(await js(`(() => { const d = document.querySelector('.dr-btn .dr-tu'); return !!d && !d.hidden && getComputedStyle(d).display !== 'none'; })()`), '手机：☰ 上有红点（有事项没看）');
+  check(!(await js(`!!document.querySelector('.dr-btn .dr-tu')`)), '手机：☰ 上没有事项未读红点');
   await shot(path.join(RELAY, '..', 'out', 'taskread-phone.png'));
   await click('.dr-btn', 600);
-  check((await row(a.id))?.dot && (await row(b.id))?.dot, '手机抽屉里两件都标红点（又做完一轮又标上）');
+  check(!(await row(a.id))?.dot && !(await row(b.id))?.dot, '手机抽屉里事项不标红点');
   await shot(path.join(RELAY, '..', 'out', 'taskread-phone-drawer.png'));
   await go('#/t/' + a.id);
   await sleep(1000);
@@ -144,12 +144,100 @@ try {
   await sleep(400);
   const s = relayRead(sa);
   check(s.readAt >= s.finishedAt, 'relay 记下看过（readAt ≥ finishedAt）', JSON.stringify({ readAt: s.readAt, finishedAt: s.finishedAt }));
-  // 往回翻：只有第一轮的长回复（让分隔线离开屏幕的情况）也要滚到分隔线
-  await turn(sb, '把长说明也放上', '放好了：\n' + LONG);
+  // 未读跨多屏，分隔线留在历史里。
+  await turn(sb, '把长说明也放上', '放好了：\n' + LONG.repeat(3));
   await go('#/t/' + b.id);
   await sleep(1000);
   const div2 = await js(`(() => { const d = document.querySelector('#timeline > .tr-newline'); if (!d) return null; const t = document.getElementById('timeline').getBoundingClientRect(); const r = d.getBoundingClientRect(); return { next: d.nextElementSibling?.textContent.slice(0, 30), inView: r.top >= t.top - 2 && r.bottom <= t.bottom }; })()`);
-  check(div2?.inView && /再改一句/.test(div2.next), '新内容超过一屏：滚到“以下为新消息”从那里往下看', JSON.stringify(div2));
+  const position = () => js(`(() => {
+    const t = document.querySelector('#timeline');
+    return { top: t.scrollTop, height: t.scrollHeight, gap: t.scrollHeight - t.clientHeight - t.scrollTop };
+  })()`);
+  check(div2 && !div2.inView && /再改一句/.test(div2.next) && (await position()).gap <= 1,
+    '长未读保留分隔线，打开停在最新消息', JSON.stringify(div2));
+  // 连续两批预览图在相邻帧之间就绪，前一次补滚的 scroll 事件可能还在排队。
+  const loadImages = (count, delayed = false) => js(`(async () => {
+    const t = document.querySelector('#timeline');
+    const row = [...t.querySelectorAll(':scope > .msg.assistant')].at(-1);
+    const frames = [];
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const imgs = Array.from({length: ${count}}, (_, i) => {
+      const img = new Image();
+      img.style.cssText = 'display:block;width:240px;height:auto';
+      const src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="' + (450+i) + '"><rect width="100%" height="100%" fill="blue"/></svg>');
+      if (${delayed}) row.append(img);
+      else img.src = src;
+      return {img, src};
+    });
+    if (!${delayed}) await Promise.all(imgs.map(({img}) => img.decode()));
+    for (const {img, src} of imgs) {
+      await new Promise(resolve => setTimeout(resolve, ${delayed} ? 40 : 0));
+      const height = t.scrollHeight;
+      if (${delayed}) {
+        img.src = src;
+        await img.decode();
+      } else row.append(img);
+      await frame();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      frames.push({ growth: t.scrollHeight-height, gap: t.scrollHeight-t.clientHeight-t.scrollTop });
+    }
+    await frame();
+    return frames;
+  })()`);
+  // 先挂空图片，再分批给地址，覆盖真正的异步加载。
+  const delayed = await loadImages(6, true);
+  check(delayed?.every(f => f.growth > 300 && Math.abs(f.gap) <= 1), '延迟加载每张图片后保持贴底', JSON.stringify(delayed));
+  const batches = await loadImages(8);
+  check(batches?.every(f => f.growth > 300 && Math.abs(f.gap) <= 1), '连续加载多张大图，每一批都贴底', JSON.stringify(batches));
+  await cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 190, y: 410, deltaX: 0, deltaY: -500 });
+  await sleep(350);
+  const up = await position();
+  check(up.gap > 120 && up.top > 0 && (await loadImages(2))?.every(f => f.growth > 300) && Math.abs((await position()).top - up.top) <= 1, '上翻后加载图片不拉回底部', JSON.stringify(up));
+  await turn(sb, '补充一下', '补充内容已到');
+  check(await js(`document.querySelector('#timeline').textContent.includes('补充内容已到')`) && Math.abs((await position()).top - up.top) <= 1,
+    '上翻后收到新消息仍停在原处', JSON.stringify(await position()));
+  const bottom = async () => {
+    await js("document.querySelector('#timeline').scrollTop = 1e7");
+    await sleep(150);
+  };
+  const verifyReading = async (label) => {
+    await sleep(650);
+    const at = await position();
+    await js(`document.querySelector('#timeline').insertAdjacentHTML('beforeend', '<div style="flex:none;height:600px"></div>')`);
+    await sleep(150);
+    const after = await position();
+    check(at.gap > 1 && after.height >= at.height + 600 && Math.abs(after.top - at.top) <= 1, label + '后卡片撑高不拉回', JSON.stringify({at, after}));
+  };
+  await bottom();
+  await cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 190, y: 410, deltaX: 0, deltaY: -48 });
+  await verifyReading('小幅滚轮上翻');
+  await bottom();
+  await js("document.querySelector('#timeline').focus({preventScroll:true})");
+  for (const type of ['rawKeyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 });
+  await verifyReading('键盘翻页');
+  await bottom();
+  await cmd('Emulation.setTouchEmulationEnabled', {enabled:true});
+  for (const y of [250, 300, 360, 420, 460, 470, 0]) {
+    await cmd('Input.dispatchTouchEvent', {type: !y ? 'touchEnd' : y === 250 ? 'touchStart' : 'touchMove', touchPoints: y ? [{x:190, y}] : []});
+    await sleep(60);
+  }
+  await verifyReading('手指翻看历史');
+  await bottom();
+  check((await loadImages(3))?.every(f => Math.abs(f.gap) <= 1), '回到底部后恢复跟随');
+  await go('#/t/' + a.id);
+  await go('#/t/' + b.id);
+  const back = await position();
+  check(back.top > 500 && back.gap <= 1, '切出再进入长会话停在底部', JSON.stringify(back));
+  // 主聊天也用 #timeline，切走后应记住正在看的位置。
+  csend({ t: 'sup_send', text: LONG.repeat(3) });
+  await go('#/');
+  await js("document.querySelector('#sup-chat #timeline').scrollTop = 180");
+  await sleep(300);
+  const chat = await position();
+  await go('#/t/' + b.id);
+  await go('#/');
+  const restored = await position();
+  check(chat.top > 0 && chat.gap > 120 && Math.abs(restored.top - chat.top) <= 1, '切回 Awen 主聊天保留原位置', JSON.stringify({chat, restored}));
   check(!pageErrs.length, '页面没有报错', pageErrs.join('\n'));
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);

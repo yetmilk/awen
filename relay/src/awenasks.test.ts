@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AASK, AwenAsks, awenAskOf, cleanSpec, fallbackDue, userAskFrom, type AwenAsk } from './awenasks';
 
-const ev = (o: Record<string, unknown> = {}) => ({ kind: 'awen_ask' as const, id: 'auth-1', ask: 'auth' as const, title: '打开 Builda 授权页', url: 'https://b.example/auth', code: 'AB12', expiresInSec: 420, options: ['我已授权'], ...o });
+const ev = (o: Record<string, unknown> = {}) => ({ kind: 'awen_ask' as const, id: 'auth-1', ask: 'auth' as const, title: '打开 DemoApp 授权页', url: 'https://b.example/auth', code: 'AB12', expiresInSec: 420, options: ['我已授权'], ...o });
 
 test('交来的一件：清洗、同 id 更新沿用起始时间、推回后再交算一次', () => {
   const a = awenAskOf(ev(), 's1', 't1', 1000) as AwenAsk;
@@ -33,14 +33,14 @@ test('兜底时间：平常一分钟；有时效的不超过剩余时间的 1/3'
 
 test('挂进待你处理：链接、码、倒计时、截图视频从原件拷，不用她写的', () => {
   const src = awenAskOf(ev({ media: ['out/a.png'] }), 's1', 't1', 1000) as AwenAsk;
-  const u = userAskFrom({ from: 'auth-1', title: '#272 要你点一下 Builda 授权', url: 'https://wrong', code: 'XXXX' }, src, 'awen', 's1', 't1', 2000);
+  const u = userAskFrom({ from: 'auth-1', title: '#272 要你点一下 DemoApp 授权', url: 'https://wrong', code: 'XXXX' }, src, 'awen', 's1', 't1', 2000);
   assert.ok(!('error' in u));
   if ('error' in u) return;
   assert.equal(u.url, 'https://b.example/auth');
   assert.equal(u.code, 'AB12');
   assert.equal(u.expiresAt, src.expiresAt);
   assert.deepEqual(u.files, ['out/a.png']);
-  assert.equal(u.title, '#272 要你点一下 Builda 授权');
+  assert.equal(u.title, '#272 要你点一下 DemoApp 授权');
   assert.equal((userAskFrom({ id: 'mine', title: 'x' }, src, 'awen', 's1', 't1', 2000) as { id: string }).id, 'auth-1', '有原件用原件的 id（撤回、刷新对得上）');
   assert.equal(u.kind, 'auth');
   assert.equal(u.by, 'awen');
@@ -86,7 +86,8 @@ test('表：防失控上限、到点兜底、存盘', () => {
     const held = again.get('acc', 's1', 'a0')!;
     assert.equal(held.dueAt, 1001 + AASK.holdMs);
     again.mark('acc', 's1', 'a0', 'judging', 5000);
-    assert.equal(again.get('acc', 's1', 'a0')!.bounces, 1, '再叫一次算推回一次');
+    assert.equal(again.get('acc', 's1', 'a0')!.looks, 1, '到点再叫：记成看过一次，不算推回');
+    assert.equal(again.get('acc', 's1', 'a0')!.bounces, 0);
     assert.equal(again.get('acc', 's1', 'a0')!.updatedAt, 1000, '改状态不动 updatedAt（它只记执行 AI 交 / 更新的时间）');
     assert.equal(again.get('acc', 's1', 'a1'), undefined, '办完太久的拿掉');
   } finally {

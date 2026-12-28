@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SECRETARY_OWN_TOOLS } from './secretary';
-import { TOOL_PREFIX, ToolWatch, toolNamesNote, withFullToolNames } from './suptools';
+import { awenRoundSpec } from './supervisor';
+import { peerAwenSpec } from './peer-awen';
+import { TOOL_PREFIX, ToolWatch, fullNameSystem, toolNamesNote, withFullToolNames } from './suptools';
 
 // 工具名只是名字（以前负责 AI 的那套，测的是 suptools 的通用逻辑）
 const NAMES = [...new Set(['list_workers', 'read_worker', 'create_worker', 'send_to_worker', 'say', 'update_status', 'request_confirm', 'check_commit', 'mark_done', 'list_tasks', 'read_task', ...SECRETARY_OWN_TOOLS.map((t) => t.name)])];
@@ -51,4 +53,15 @@ test('末尾说明列出完整调用名；简称调错后改用完整名调通�
   w.observe(use('2', `${TOOL_PREFIX}update_status`));
   w.observe(res('2', '{"ok":true}'));
   assert.equal(w.summary(), undefined);
+});
+
+test('没有工具的轮次（判断、验收、转述、回看规矩）提示词原样发：动作名 restart_agent 不能换成工具全名（12-22 重启误转）', () => {
+  for (const t of ['manager', 'accept', 'voice', 'habits'] as const) {
+    const { system, tools, allNames } = awenRoundSpec(t);
+    assert.equal(fullNameSystem(system, allNames, tools.map((x) => x.name)), system, t);
+  }
+  assert.match(awenRoundSpec('manager').system, /"action":"restart_agent"/);
+  assert.ok(!peerAwenSpec({ trigger: 'manager' }).claudeSystem.includes(TOOL_PREFIX), '借来的型号也一样');
+  const chat = awenRoundSpec('user');
+  assert.ok(fullNameSystem(chat.system, chat.allNames, chat.tools.map((x) => x.name)).includes(TOOL_PREFIX + 'post_message'), '有工具的照旧换');
 });

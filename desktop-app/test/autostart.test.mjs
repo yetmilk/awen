@@ -26,6 +26,7 @@ function setup() {
   fs.writeFileSync(path.join(other, 'start.ps1'), 'Write-Host other\n');
   let local = {};
   const deps = {
+    policy: () => ({ startup }),
     app: { getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => { throw new Error('测试里不该改真的登录项'); } },
     readLocal: () => local,
     writeLocal: (p) => (local = { ...local, ...p }),

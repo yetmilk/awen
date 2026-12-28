@@ -1,5 +1,5 @@
-// 多仓库项目：项目目录本身不是 git 仓库，但下面有子仓库（例如 builda-workflow：builda_aiworkflow、builda_release……）。
-// 以前这类项目按“不是 git 仓库”处理，同一时间只跑一个工人、其他的排队（2026-12-17 两个事项在 builda-workflow 排了 5 分钟以上）。
+// 多仓库项目：项目目录本身不是 git 仓库，但下面有子仓库（例如 demoapp-workflow：demoapp_aiworkflow、demoapp_release……）。
+// 以前这类项目按“不是 git 仓库”处理，同一时间只跑一个工人、其他的排队（2026-12-17 两个事项在 demoapp-workflow 排了 5 分钟以上）。
 // 现在：工人都在项目目录里开工（能读到根目录的 CLAUDE.md 等说明），不排队、并行；
 // 要改哪个子仓库，就给它开自己的 worktree（放在数据目录的 subwt/<项目>/<会话>-<子仓库> 下），在那里改，不动子仓库的主目录。
 // 放 subwt 而不是 wt：wt/<项目>/ 下没有 .git 的目录会被当成半成品清掉（datamove.ts cleanupHalfWorktrees）。

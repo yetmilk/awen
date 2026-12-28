@@ -4,11 +4,11 @@ import { autoPeer, awenViaText, peerOfflineNote, pinnedFallbackText, pinnedPeer,
 import type { Borrowable } from './collaboration';
 import type { SessionEvent } from '../../shared/protocol';
 
-const b = (id: string, model: string, awenProblem?: string): Borrowable => ({ id, owner: '刘玉辰', model, machine: 'MacBook Pro', expires: null, automatic: true, ...(awenProblem ? { awenProblem } : {}) });
+const b = (id: string, model: string, awenProblem?: string): Borrowable => ({ id, owner: '林小雨', model, machine: 'MacBook Pro', expires: null, automatic: true, ...(awenProblem ? { awenProblem } : {}) });
 
 test('手动选的：能用就是它；用不了 / 没了带原因', () => {
   const list = [b('a', 'claude-opus-5-5'), b('g', 'gemini-4-neon-high', '对方电脑离线')];
-  assert.deepEqual(pinnedPeer(list, 'a').pick, { id: 'a', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Pro', manual: true });
+  assert.deepEqual(pinnedPeer(list, 'a').pick, { id: 'a', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Pro', manual: true });
   assert.equal(pinnedPeer(list, 'g').why, '对方电脑离线');
   assert.match(pinnedPeer(list, 'zz').why!, /已经没了/);
   assert.deepEqual(pinnedPeer(list, undefined), {});
@@ -23,16 +23,16 @@ test('自动借：只挑能用的，同一家优先', () => {
   assert.equal(autoPeer(list, 'opus')?.manual, false);
 });
 
-test('哪几类能借：回看规矩、整理记忆不借', () => {
-  assert.deepEqual([...AWEN_PEER_JOBS].sort(), ['accept', 'manager', 'user', 'voice']);
+test('哪几类能借：含回看规矩，整理记忆和提炼偏好不借', () => {
+  assert.deepEqual([...AWEN_PEER_JOBS].sort(), ['accept', 'habits', 'manager', 'user', 'voice']);
 });
 
 test('文案：借来的小字、回退提示、都借不了的原因', () => {
-  assert.equal(awenViaText({ owner: '刘玉辰', model: 'gpt-5.5' }), '用 刘玉辰 共享的 gpt-5.5 回的');
-  assert.match(pinnedFallbackText('刘玉辰', 'gpt-5.5', '对方电脑离线', { own: 'opus' }), /刘玉辰 共享的 gpt-5.5现在用不了：对方电脑离线。这轮先用你自己的 opus/);
+  assert.equal(awenViaText({ owner: '林小雨', model: 'gpt-5.5' }), '用 林小雨 共享的 gpt-5.5 回的');
+  assert.match(pinnedFallbackText('林小雨', 'gpt-5.5', '对方电脑离线', { own: 'opus' }), /林小雨 共享的 gpt-5.5现在用不了：对方电脑离线。这轮先用你自己的 opus/);
   assert.match(pinnedFallbackText(undefined, undefined, 'x', {}), /你自己的现在也用不了/);
   assert.equal(peerOfflineNote([]), '');
-  assert.match(peerOfflineNote([b('a', 'gpt-5.5', '对方电脑离线')]), /刘玉辰 的 gpt-5.5（对方电脑离线）/);
+  assert.match(peerOfflineNote([b('a', 'gpt-5.5', '对方电脑离线')]), /林小雨 的 gpt-5.5（对方电脑离线）/);
   for (const s of [awenViaText({ owner: 'a', model: 'b' }), pinnedFallbackText('a', 'b', 'c', {}), peerOfflineNote([b('a', 'x', 'y')])]) assert.doesNotMatch(s, /工人|派活/);
 });
 

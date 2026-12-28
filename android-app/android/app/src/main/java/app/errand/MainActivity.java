@@ -71,6 +71,8 @@ public class MainActivity extends BridgeActivity {
         WebView webView = bridge.getWebView();
         // 加载前先铺上页面底色，避免白屏一闪
         webView.setBackgroundColor(ContextCompat.getColor(this, R.color.errand_ground));
+        // 通话、自动播报的声音不是点一下才出来的，WebView 默认会拦
+        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.setWebChromeClient(new ErrandWebChromeClient(bridge));
         errandBridge = new ErrandBridge(this);
         errandBridge.attach(webView, bridge.getServerUrl());

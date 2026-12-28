@@ -83,7 +83,9 @@ try {
   const doc = (await web.request({ t: 'mem_get' })).text;
   assert.match(doc, /# 通用/);
   assert.match(doc, /Awen 的默认做法（可以改、可以删）/);
-  assert.match(doc, /验收看证据/);
+  assert.doesNotMatch(doc, /验收看证据|9:00|不用等空闲/);
+  assert.match(doc, /技术细节/);
+  assert.match((await web.request({t:'mem_get'})).basics.join(' '), /验收看证据/);
   // 删掉之后重启不会再放回来
   await web.request({ t: 'mem_set', text: '# 通用\n- 先说结论\n' });
   relay.kill();

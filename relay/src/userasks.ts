@@ -1,5 +1,5 @@
 // 待你处理：执行 AI 跑到一半登记的事（ask_user 工具）。12-19 用户选的方案 B（聊天 | 待你处理），排查见 docs/proposals/awen-chat-denoise/。
-// 起因：#272 Builda 授权码 7 分钟过期，执行 AI 只在一轮中途说了一句，那一轮跑了 3 个多小时，系统只在一轮结束时才判断要不要找你，你没看见。
+// 起因：#272 DemoApp 授权码 7 分钟过期，执行 AI 只在一轮中途说了一句，那一轮跑了 3 个多小时，系统只在一轮结束时才判断要不要找你，你没看见。
 //
 // 这里只管表和规则（不依赖 server 状态，接线在 server.ts）：
 //  - 登记：执行 AI 随时登记一件（授权 / 动手 / 拍板 / 验收），不用等这一轮结束；同一个 id 再登记就是更新。
@@ -77,6 +77,8 @@ type Store = { asks: UserAsk[]; reminded: string[] };
 /** 一个账号一张表，存在 DATA_DIR/userasks/<账号>.json */
 export class UserAsks {
   private by = new Map<string, Store>();
+  /** 决策日志（decisions.ts）：挂上 / 更新、拿掉、过期都告诉它，谁来动表都漏不掉 */
+  log?: Record<'put' | 'gone' | 'expired', (acc: string, a: UserAsk) => void>;
   constructor(private dir: string | null) {}
 
   private load(acc: string): Store {
@@ -115,7 +117,10 @@ export class UserAsks {
   add(acc: string, a: UserAsk): UserAsk {
     const s = this.load(acc);
     const old = s.asks.findIndex(x => x.id === a.id && x.sessionId === a.sessionId);
-    if (old >= 0) s.asks[old] = { ...a, since: s.asks[old].since };
+    const was = s.asks;
+    // 过期后又发起、换了新码的是新的一回：以前挂的叫醒不带过来（askwake.ts）
+    const again = old >= 0 && (s.asks[old].state === 'expired' || (s.asks[old].code ?? '') !== (a.code ?? ''));
+    if (old >= 0) s.asks[old] = { ...(again ? { wake: { from: Date.now(), ...(s.asks[old].wake?.called ? { called: s.asks[old].wake!.called } : {}) } } : s.asks[old].wake ? { wake: s.asks[old].wake } : {}), ...(s.asks[old].chatKey ? { chatKey: s.asks[old].chatKey } : {}), ...a, since: s.asks[old].since };
     else {
       s.asks.push(a);
       const mine = s.asks.filter(x => x.sessionId === a.sessionId);
@@ -125,8 +130,13 @@ export class UserAsks {
     }
     s.reminded = s.reminded.filter(id => id !== a.id);
     this.save(acc);
-    return a;
+    if (s.asks !== was) for (const x of was) if (!s.asks.includes(x)) this.log?.gone(acc, x);
+    const saved = old >= 0 ? s.asks[old] : a;
+    this.log?.put(acc, saved);
+    return saved;
   }
+  /** 就地改了某一件（叫醒的时间）：存盘 */
+  touch(acc: string) { this.save(acc); }
   /** 拿掉（处理了 / 撤掉了），返回拿掉的那些 */
   remove(acc: string, pred: (a: UserAsk) => boolean): UserAsk[] {
     const s = this.load(acc);
@@ -135,6 +145,7 @@ export class UserAsks {
     s.asks = s.asks.filter(a => !gone.includes(a));
     s.reminded = s.reminded.filter(id => !gone.some(a => a.id === id));
     this.save(acc);
+    for (const a of gone) this.log?.gone(acc, a);
     return gone;
   }
   accounts(): string[] {
@@ -169,6 +180,7 @@ export class UserAsks {
       changed = true;
     }
     if (changed) this.save(acc);
+    for (const a of expired) this.log?.expired(acc, a);
     return { remind, expired, dropped };
   }
 }

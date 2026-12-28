@@ -18,7 +18,7 @@ test('files 里的图片 / 视频当成品交（老会话的工人以为没有 d
     [{ path: '审核3录屏/撑伞刀客_背后三刀倒.mp4' }, { path: 'out/a.PNG' }, { path: 'clip.mov' }, { path: 'anim.gif' }],
   );
   assert.deepEqual(filesAsDeliverables(undefined), []);
-  assert.equal(filesAsDeliverables(Array.from({ length: 9 }, (_, i) => `f${i}.png`)).length, 6, '最多 6 件');
+  assert.equal(filesAsDeliverables(Array.from({ length: 21 }, (_, i) => `f${i}.png`)).length, 20, '最多 20 件');
 });
 
 test('没有标记要对了：每种来源都续用旧会话', () => {
@@ -39,4 +39,14 @@ test('withRuleDoc 把事项现在的标题 / 目标接在本轮消息后面（�
   assert.equal(withRuleDoc({ text: '加个重试', taskBrief: '（事项：修按钮）' }), '加个重试\n\n（事项：修按钮）');
   assert.match(withRuleDoc({ text: '加个重试', taskBrief: '（事项：修按钮）', ruleDoc: '- 简短' }), /本轮消息：\n加个重试\n\n（事项：修按钮）$/);
   assert.equal(withRuleDoc({ text: 'x', taskBrief: '（事项：t）', source: 'user-confirmed' }), 'x');
+});
+
+test('Claude 交付全被拦时，工具和服务端都收到原因', async () => {
+  const { itemTools } = await import('./runner');
+  const events: unknown[] = [];
+  const errors = ['缺少.pptx：文件不存在'];
+  const tool = itemTools(e => events.push(e), async () => ({ items: [], errors })).find(t => t.name === 'report_status')!;
+  const result = await tool.handler({ status: 'done', message: '演示文稿', goal_done: true, deliverables: [{ path: '缺少.pptx' }] } as never, {});
+  assert.match(JSON.stringify(result.content), /缺少.pptx：文件不存在/);
+  assert.deepEqual(events[0], { kind: 'deliver', items: [], errors });
 });

@@ -1,5 +1,5 @@
 // 真浏览器 + 端到端：聊天 | 待你处理（12-19 用户选方案 B，relay/src/userasks.ts + relay/public/asktab.js）。
-// 照 12-19 #272 那次：执行 AI 一轮跑到一半要你点 Builda 授权（码 7 分钟过期）——
+// 照 12-19 #272 那次：执行 AI 一轮跑到一半要你点 DemoApp 授权（码 7 分钟过期）——
 // 1. 执行 AI 中途登记（user_ask 事件，不结束这一轮）→ 进待你处理表、手机强提醒（level ask，tag ua:<id>）、时间线里一句提示；
 // 2. 手机：Awen 页顶上“聊天 | 待你处理 1”，点过去是卡片（码、倒计时、打开授权 / 我已授权）；电脑：左栏 Awen 下面有“待你处理”入口；
 // 3. 点“我已授权”：卡片消掉、手机推送清掉、这句话作为你的话发给执行 AI；
@@ -61,7 +61,7 @@ const waitFrame = async (pred, ms = 3000) => { const t0 = Date.now(); while (Dat
 
 // 浏览器
 const C = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const dport = 9300 + Math.floor(Math.random() * 500);
+const dport = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'chr-'));
 const chrome = spawn(C, ['--headless=new', `--remote-debugging-port=${dport}`, `--user-data-dir=${prof}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 let wsUrl;
@@ -77,21 +77,21 @@ const until = async (expr, what, ms = 4000) => { const t0 = Date.now(); while (D
 
 try {
   // Awen 开事项（交代的事），执行 AI 开始跑
-  wsend({ t: 'sup_send', text: '把归尘的 builda 端内容做了，发到 Builda' });
+  wsend({ t: 'sup_send', text: '把星岛的 demoapp 端内容做了，发到 DemoApp' });
   const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
-  const ct = await call(sec.roundId, 'create_task', { title: '归尘 Builda 端内容', text: '把归尘的 builda 端内容做了，发到 Builda', project: 'mygame' });
-  await call(sec.roundId, 'post_message', { title: '开了事项去做归尘 Builda 端' });
+  const ct = await call(sec.roundId, 'create_task', { title: '星岛 DemoApp 端内容', text: '把星岛的 demoapp 端内容做了，发到 DemoApp', project: 'mygame' });
+  await call(sec.roundId, 'post_message', { title: '开了事项去做星岛 DemoApp 端' });
   done(sec.roundId);
   const T = ct.data.taskId;
   const run = await waitFor((m) => m.t === 'run', '执行会话第一轮');
   const SID = run.sessionId;
   const evt = (event) => agent.send(JSON.stringify({ t: 'event', sessionId: SID, event }));
   evt({ kind: 'status', state: 'running' });
-  evt({ kind: 'text', text: '包验证好了，上传前要你点一次 Builda 授权' });
+  evt({ kind: 'text', text: '包验证好了，上传前要你点一次 DemoApp 授权' });
 
   // 1. 一轮中途登记（不结束这一轮）
-  evt({ kind: 'user_ask', id: 'builda-auth', ask: 'auth', title: 'Builda 要你点一次授权，才能上传新包', text: '在 Builda App 里确认授权码，或点“打开授权”。', url: 'https://builda.example.com/auth?c=E18D', code: 'E18D-8FF3', options: ['我已授权'], expiresInSec: 420 });
-  const push = await waitFrame((f) => f.t === 'push' && f.tag === 'ua:builda-auth');
+  evt({ kind: 'user_ask', id: 'demoapp-auth', ask: 'auth', title: 'DemoApp 要你点一次授权，才能上传新包', text: '在 DemoApp App 里确认授权码，或点“打开授权”。', url: 'https://demoapp.example.com/auth?c=E18D', code: 'E18D-8FF3', options: ['我已授权'], expiresInSec: 420 });
+  const push = await waitFrame((f) => f.t === 'push' && f.tag === 'ua:demoapp-auth');
   check(push && push.level === 'ask' && /授权/.test(push.title) && /E18D-8FF3/.test(push.body) && /分钟后过期/.test(push.body), '一轮中途登记就强提醒（level ask，带码和剩余时间）', JSON.stringify(push));
   await sleep(300);
   const a1 = lastAsks();
@@ -109,11 +109,14 @@ try {
   check(await ev(`document.querySelector('.ask-seg [data-asktab="chat"]').classList.contains('on') && document.querySelector('.ask-seg .ask-n').textContent === '1'`), '聊天标签选中、待你处理 1');
   await shot('out/asktab-phone-chat.png');
   await ev(`document.querySelector('.ask-seg [data-asktab="needs"]').click(); 1`);
-  await until(`!!document.querySelector('.ua-item[data-ua="builda-auth"]')`, '点过去：待你处理里是这张卡片');
-  const card = await ev(`(() => { const c = document.querySelector('.ua-item[data-ua="builda-auth"]'); return c && { code: c.querySelector('.ua-code')?.textContent, left: c.querySelector('.ua-left')?.textContent, open: c.querySelector('a[href^="https://builda"]')?.textContent, btn: c.querySelector('[data-uask][data-act="choice"]')?.textContent, where: c.querySelector('.pcard-where')?.textContent, seg: document.querySelector('.ask-seg a.on')?.dataset.asktab }; })()`);
+  await until(`!!document.querySelector('.ua-item[data-ua="demoapp-auth"]')`, '点过去：待你处理里是这张卡片');
+  const card = await ev(`(() => { const c = document.querySelector('.ua-item[data-ua="demoapp-auth"]'); return c && { code: c.querySelector('.ua-code')?.textContent, left: c.querySelector('.ua-left')?.textContent, open: c.querySelector('a[href^="https://demoapp"]')?.textContent, btn: c.querySelector('[data-uask][data-act="choice"]')?.textContent, where: c.querySelector('.pcard-where')?.textContent, seg: document.querySelector('.ask-seg a.on')?.dataset.asktab }; })()`);
   check(card && card.code === 'E18D-8FF3' && /后过期/.test(card.left) && card.open === '打开授权' && card.btn === '我已授权' && card.seg === 'needs', '卡片：码、倒计时、打开授权、我已授权；标签切到待你处理', JSON.stringify(card));
   await sleep(900); // 换页动画放完
   await shot('out/asktab-phone-needs.png');
+  check(push.url === '/#/needs/' + a1[0].pushKey && !push.url.includes('E18D'), '推送直达这张卡，不在地址中带授权码');
+  await ev(`errandOpenUrl(${JSON.stringify(push.url)})`);
+  await until(`document.querySelector('.ua-item .pcard-where')?.getAttribute('href') === '#/t/${T}' && !!document.querySelector('.ua-code')`, '从列表点通知直接显示授权码和事项来源');
 
   // 电脑
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -122,26 +125,28 @@ try {
   await until(`!!document.querySelector('.side-link.ask-side .ask-count')`, '电脑：左栏 Awen 下面有“待你处理”入口（带件数）');
   check(await ev(`getComputedStyle(document.querySelector('.ask-seg')).display === 'none'`), '电脑不显示手机的两个标签');
   await ev(`document.querySelector('.side-link.ask-side').click(); 1`);
-  await until(`!!document.querySelector('.ua-item[data-ua="builda-auth"]') && document.querySelector('.side-link.ask-side').classList.contains('active')`, '电脑：点入口换成待你处理整页');
+  await until(`!!document.querySelector('.ua-item[data-ua="demoapp-auth"]') && document.querySelector('.side-link.ask-side').classList.contains('active')`, '电脑：点入口换成待你处理整页');
   await sleep(900);
   await shot('out/asktab-desk-needs.png');
 
   // 3. 点“我已授权”
   const nFrames = frames.length;
-  await ev(`document.querySelector('.ua-item[data-ua="builda-auth"] [data-uask][data-act="choice"]').click(); 1`);
-  const toWorker = await waitFor((m) => (m.t === 'inject' || m.t === 'run' || m.t === 'send') && /（待你处理）「Builda 要你点一次授权，才能上传新包」：我已授权/.test(JSON.stringify(m)), '你的回答发给执行 AI', 6000).catch((e) => null);
+  await ev(`document.querySelector('.ua-item[data-ua="demoapp-auth"] [data-uask][data-act="choice"]').click(); 1`);
+  const toWorker = await waitFor((m) => (m.t === 'inject' || m.t === 'run' || m.t === 'send') && /（待你处理）「DemoApp 要你点一次授权，才能上传新包」：我已授权/.test(JSON.stringify(m)), '你的回答发给执行 AI', 6000).catch((e) => null);
   const queued = toWorker ? null : await (async () => { await sleep(500); return [...wmsgs].reverse().find((m) => m.t === 'session' && m.session.id === SID)?.session.queued; })();
   check(!!toWorker || queued?.some((q) => /我已授权/.test(q.text)), '点了：作为你的话发给执行 AI（插进这一轮或排队）', JSON.stringify(queued ?? agentMsgs.slice(-3)));
-  await until(`!document.querySelector('.ua-item[data-ua="builda-auth"]')`, '卡片消掉');
-  check(!!(await waitFrame((f, i) => f.t === 'clear' && f.tag === 'ua:builda-auth')), '手机推送清掉');
+  await until(`!document.querySelector('.ua-item[data-ua="demoapp-auth"]')`, '卡片消掉');
+  check(!!(await waitFrame((f, i) => f.t === 'clear' && f.tag === 'ua:demoapp-auth')), '手机推送清掉');
   check((lastAsks() ?? []).length === 0, '表里拿掉了');
 
   // 4. 过期：快过期再提醒一次，过期标出来
   evt({ kind: 'user_ask', id: 'login-2', ask: 'auth', title: 'Google 要你验证一下账号', code: '123456', expiresInSec: 3 });
   const again = await waitFrame((f) => f.t === 'push' && f.tag === 'ua:login-2' && /^快过期了/.test(f.title), 4000);
-  check(!!again, '快过期再强提醒一次', JSON.stringify(frames.slice(-3)));
+  check(again?.url === '/#/needs/' + lastAsks()?.find(a => a.id === 'login-2')?.pushKey, '快过期再强提醒一次，仍直达原卡', JSON.stringify(frames.slice(-3)));
   await until(`!!document.querySelector('.ua-item.expired[data-ua="login-2"]')`, '过期了：卡片标“已过期”', 6000);
   check(await ev(`(() => { const c = document.querySelector('.ua-item[data-ua="login-2"]'); return /已过期/.test(c.textContent) && !!c.querySelector('[data-act="retry"]') && !!c.querySelector('[data-act="dismiss"]') && !c.querySelector('.ua-code'); })()`), '过期卡片：让它重新发起 / 不用了');
+  await ev(`errandOpenUrl(${JSON.stringify(again.url)})`);
+  await until(`!!document.querySelector('.ua-item.expired [data-act="retry"]')`, '过期通知也能直接重试');
   await sleep(500);
   await shot('out/asktab-desk-expired.png');
   // 手机上点“聊天”标签回去（替换历史，不叠）
@@ -153,7 +158,10 @@ try {
   check(await ev(`history.length`) === hl, '两个标签之间切换不叠历史');
   const sess = await (async () => { for (let i = 0; i < 30; i++) { const ev0 = wmsgs.filter((m) => m.t === 'events' && m.sessionId === SID).flatMap((m) => m.events); if (ev0.some((e) => e.kind === 'notice' && /过期了/.test(e.text))) return true; await sleep(100); } return false; })();
   check(sess || /过期了/.test(log), '执行 AI 那边留一句“过期了”');
+  await ev(`errandOpenUrl(${JSON.stringify(again.url)})`);
+  await until(`!!document.querySelector('.ua-item.expired [data-act="retry"]')`, '回到过期通知');
   await ev(`document.querySelector('.ua-item[data-ua="login-2"] [data-act="retry"]').click(); 1`);
+  await until(`document.querySelector('.needs-sub')?.textContent.includes('已处理')`, '已处理通知有提示');
   await until(`!document.querySelector('.ua-item[data-ua="login-2"]')`, '点“让它重新发起”：消掉');
 
   // 执行 AI 自己撤掉
@@ -164,6 +172,16 @@ try {
   await sleep(400);
   check(!(lastAsks() ?? []).some((a) => a.id === 'act-3'), '执行 AI 撤掉（resolve_ask）就消掉');
   check(!!(await waitFrame((f) => f.t === 'clear' && f.tag === 'ua:act-3')), '撤掉的推送也清掉');
+  wsend({ t: 'sup_send', text: '再看看旧 #427' });
+  const round = await waitFor(m => m.t === 'sup_run' && m.trigger === 'user', '独立挂卡');
+  await call(round.roundId, 'ask_user', { id: 'own', kind: 'decision', title: '旧 #427 能不能关？', text: '新事项已经接手', options: ['关闭', '先留着'] });
+  const own = await waitFrame(f => f.tag === 'ua:own' && f.t === 'push');
+  await call(round.roundId, 'post_message', { title: '后续消息' });
+  done(round.roundId);
+  await ev(`location.hash = ${JSON.stringify(own.url.slice(1))}; location.reload(); 1`);
+  await until(`document.querySelector('.ua-text')?.textContent.includes('新事项已经接手') && document.querySelectorAll('[data-uask="own"]').length === 2`, '冷启动独立卡原文和按钮');
+  await ev(`document.querySelector('.ua-item .pcard-where').click(); 1`);
+  await until(`!document.querySelector('.ua-source') && document.querySelector('#sup-chat .sup-uask')?.textContent.includes('旧 #427') && !!document.querySelector('.sup-uask ~ .sup-msg')`, '来源就是聊天里那张卡（后续消息之前），不另插一张');
   check(!errs.length, '页面没有脚本报错', errs.join('\n---\n'));
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);

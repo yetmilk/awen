@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(bundled, 'agent.mjs'), [
 ].join('\n'));
 fs.writeFileSync(path.join(bundled, 'build.json'), JSON.stringify({ version: '2026.1214.4', commit: 'x' }));
 
-const baseEnv = { HOME: userHome, USERPROFILE: userHome, CLAUDE_CONFIG_DIR: '', ERRAND_DATA_DIR: undefined, ERRAND_PKG_HOME: undefined, ERRAND_PREV_DATA_DIRS: undefined, ERRAND_APP_ASK_MS: '1500', ERRAND_ADOPT_DELAY_MS: '300', ERRAND_DATADIR_WAIT_MIN: '0.05' };
+const baseEnv = { HOME: userHome, USERPROFILE: userHome, AGY_BIN: path.join(userHome, 'no-agy'), CLAUDE_CONFIG_DIR: '', ERRAND_DATA_DIR: undefined, ERRAND_PKG_HOME: undefined, ERRAND_PREV_DATA_DIRS: undefined, ERRAND_APP_ASK_MS: '1500', ERRAND_ADOPT_DELAY_MS: '300', ERRAND_DATADIR_WAIT_MIN: '0.05' };
 /** old=true：旧版 App（吃掉 datadir_switched，不回应）；否则新版 App（记下目录、回 app_reply） */
 function makeHost(old, env = {}) {
   const switched = [];

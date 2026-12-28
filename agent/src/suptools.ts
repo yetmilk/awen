@@ -88,7 +88,7 @@ export async function runWithToolsLoaded<T>(
 }
 
 /*
- * ── 轮次中途的工具失败（12-13 事项「归尘均衡」11:30 / 11:55 / 13:26 三轮）──
+ * ── 轮次中途的工具失败（12-13 事项「星岛均衡」11:30 / 11:55 / 13:26 三轮）──
  * init 时工具都在（上面的核对没拦），但负责 AI 调 read_worker / list_workers / say / mark_done 全报“不可用”，
  * 这一轮还被记成成功（ok: true），事项停在“已停”没人发现；失败原文也没有落盘，事后查不了。
  * 所以每一轮都盯着流里的 tool_use / tool_result：
@@ -229,8 +229,17 @@ export function toolNamesNote(names: readonly string[]): string {
 万一报 “No such tool available”，多半是名字没带前缀：马上换成带前缀的完整名字重调，不要说工具不可用，也不要因此放弃这一轮。`;
 }
 
+/**
+ * 发给 Claude 的系统提示：工具简称换成调用全名，末尾写清这一轮有哪些工具。
+ * 没有工具的轮次（判断、验收、转述、回看规矩）原样发：那里出现的名字是要模型照抄的动作名，不是工具。
+ * 12-22 判断轮的 restart_agent 被换成 mcp__errand__restart_agent，Awen 照着回、系统不认，重启就推给了用户。
+ */
+export function fullNameSystem(system: string, all: readonly string[], tools: readonly string[]): string {
+  return tools.length ? withFullToolNames(system, all) + toolNamesNote(tools) : system;
+}
+
 /** 只读的工具：服务器响应超时时可以原样再调一次（不会重复做事） */
-export const READ_ONLY_TOOLS = new Set(['list_workers', 'read_worker', 'check_commit', 'list_closed_tasks', 'list_tasks', 'read_task', 'read_chat']);
+export const READ_ONLY_TOOLS = new Set(['list_workers', 'read_worker', 'check_commit', 'list_closed_tasks', 'list_tasks', 'read_task', 'read_chat', 'read_decisions']);
 
 /** 只读工具调服务器：超时再试一次（别的错误、写操作不重试） */
 export async function callWithRetry<T>(name: string, call: () => Promise<T>, tries = 2): Promise<T> {

@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { managerInput, parseDecision } from './manager';
 
 test('她回的 user_ask / resolve_asks：随任何一种决定带上', () => {
-  const d = parseDecision('{"action":"none","user_ask":{"from":"auth-1","kind":"auth","title":"#272 要你点一下 Builda 授权","options":["我已授权"]},"resolve_asks":["old-1",""]}');
+  const d = parseDecision('{"action":"none","user_ask":{"from":"auth-1","kind":"auth","title":"#272 要你点一下 DemoApp 授权","options":["我已授权"]},"resolve_asks":["old-1",""]}');
   assert.equal(d.action, 'none');
-  assert.deepEqual(d.userAsk, { from: 'auth-1', kind: 'auth', title: '#272 要你点一下 Builda 授权', options: ['我已授权'] });
+  assert.deepEqual(d.userAsk, { from: 'auth-1', kind: 'auth', title: '#272 要你点一下 DemoApp 授权', options: ['我已授权'] });
   assert.deepEqual(d.resolveAsks, ['old-1']);
   const c = parseDecision('{"action":"continue","text":"已经重启好了，接着做","reason":"r"}');
   assert.equal(c.userAsk, undefined);

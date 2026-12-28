@@ -1,5 +1,5 @@
 // 真浏览器检查（本机 Chrome，无头，390 宽 + 1280 电脑宽）：设置 → AI 模型 → Awen 后台的活（public/awenmodels.js）。
-// 收起时一行（都跟聊天一样 / N 类单独设了）；展开四行，每行默认“跟聊天一样 · 聊天的型号”；点一行弹选型号面板（第一项“跟聊天一样”），选了发 set_awen_models；
+// 收起时一行（出厂默认走同厂低档 / N 类单独设了）；展开六行，每行默认“默认省流（同厂低档）”；点一行弹选型号面板（第一项“默认省流”，在聊天型号那一家的标签下），选了发 set_awen_models；
 // 在聊天里让 Awen 改（假电脑端回 set_my_model）的行标“你在聊天里说的”。电脑端是假的。
 // 用法（在 relay 目录）：node test/ui-awenmodels.mjs .（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）；截图在 ../out/awenmodels-*.png
 import { spawn } from 'node:child_process';
@@ -93,27 +93,28 @@ const pickEffort = async (name) => { await tap('dialog[open] .mpc-ticks button',
 try {
   const awenText = () => ev(`[...document.querySelectorAll('.awm-head, .awm-job')].map(e => e.textContent.replace(/[ \\n]+/g, ' ')).join(' | ')`);
   await go('#/settings/model');
-  check(/Awen 后台的活.*都跟聊天一样.*分开设/.test(await awenText()), '收起时一行：都跟聊天一样', await awenText());
+  check(/Awen 辅助与后台活.*出厂默认走同厂低档.*分开设/.test(await awenText()), '收起时一行：出厂默认走同厂低档', await awenText());
   await tap('[data-action=awen-jobs-toggle]');
   const t1 = await awenText();
-  check((await ev(`document.querySelectorAll('.awm-job').length`)) === 4, '展开四行');
-  check(/事项有动静时看一眼.*跟聊天一样 · claude-opus-5-5/.test(t1) && /判断要不要你验收/.test(t1) && /替系统转告你/.test(t1) && /回看你的话、改规矩/.test(t1), '每行默认跟聊天一样（原始编号）', t1);
+  check((await ev(`document.querySelectorAll('.awm-job').length`)) === 6, '展开六行');
+  const rows1 = t1.split(' | ').slice(1);
+  check(['快速查询', '后台回传和定时唤醒', '事项有动静时看一眼', '判断要不要你验收', '替系统转告你', '回看你的话、改规矩'].every((l, i) => rows1[i]?.startsWith(l) && /默认省流（同厂低档）/.test(rows1[i])), '六行各是哪类活，默认都是默认省流（同厂低档）', t1);
   await shot('awenmodels-open');
   let m = events.length;
   await tap('[data-action=awen-job-pick][data-job=accept]');
   const sh = await sheetText();
-  check(/判断要不要你验收/.test(sh) && /跟聊天一样（claude-opus-5-5）/.test(sh), '面板：标题和“跟聊天一样”默认项', sh.slice(0, 200));
+  check(/判断要不要你验收/.test(sh) && /默认省流（自动选同厂低档快模型）/.test(sh) && /按「claude-opus-5-5」所在厂家/.test(sh), '面板：标题和“默认省流”默认项', sh.slice(0, 200));
   await shot('awenmodels-sheet');
   await tap('dialog[open] [data-id="claude-sonnet-5-5"]'); await sleep(600);
   check(wsSent(m, /"t":"set_awen_models".*"accept":"claude-sonnet-5-5"/), '选了发 set_awen_models');
   check(await until(`/判断要不要你验收[\\s\\S]*claude-sonnet-5-5/.test(document.querySelector('.awm-job [data-job=accept]')?.closest('.awm-job')?.innerText ?? '')`), '那行显示新型号');
   check(/1 类单独设了/.test(await awenText()), '头一行显示 1 类单独设了', await awenText());
-  // 改回跟聊天一样
+  // 改回默认
   m = events.length;
   await tap('[data-action=awen-job-pick][data-job=accept]');
   await tap('dialog[open] [data-id=""]'); await sleep(600);
-  check(wsSent(m, /"t":"set_awen_models".*"accept":null/), '选“跟聊天一样”发 null');
-  check(await until(`/都跟聊天一样/.test(document.querySelector('.awm-head')?.innerText ?? '')`), '又都跟聊天一样');
+  check(wsSent(m, /"t":"set_awen_models".*"accept":null/), '选“默认省流”发 null');
+  check(await until(`/出厂默认走同厂低档/.test(document.querySelector('.awm-head')?.innerText ?? '')`), '又都是出厂默认');
 
   // Gemini：面板里有 Gemini 标签，列原始编号，能选
   m = events.length;
@@ -124,8 +125,12 @@ try {
   await tap('dialog[open] [data-id="gemini-3.1-pro-preview"]'); await sleep(600);
   check(wsSent(m, /"t":"set_awen_models".*"manager":"gemini-3.1-pro-preview"/), '选 Gemini 发 set_awen_models');
   check(await until(`/事项有动静时看一眼[\\s\\S]*gemini-3.1-pro-preview/.test(document.querySelector('[data-job=manager]')?.closest('.awm-job')?.innerText ?? '')`), '那行显示 gemini-3.1-pro-preview', await awenText());
+  // 改回默认：面板停在 Gemini 标签，“默认省流”在聊天型号那一家（Claude）的标签下
+  m = events.length;
   await tap('[data-action=awen-job-pick][data-job=manager]');
+  await tap('dialog[open] [data-tab=claude]');
   await tap('dialog[open] [data-id=""]'); await sleep(600);
+  check(wsSent(m, /"t":"set_awen_models".*"manager":null/), '从 Gemini 改回“默认省流”发 null');
 
   // 聊天里让 Awen 改：标“你在聊天里说的”
   supPlan = { job: 'voice', model: 'gpt-6.2-sol' };
@@ -138,7 +143,7 @@ try {
   await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
   await sleep(800);
-  check((await ev(`document.querySelectorAll('.awm-job').length`)) === 4, '电脑宽度：四行都在');
+  check((await ev(`document.querySelectorAll('.awm-job').length`)) === 6, '电脑宽度：六行都在');
   await shot('awenmodels-desktop');
   check(!errors.length, '页面没有脚本错误', errors.join('\n'));
 } catch (err) {

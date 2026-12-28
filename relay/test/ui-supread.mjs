@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头）：秘书消息的已读 / 未读（relay/public/supread.js，微信式）。
 // 手机：在「事项」页时秘书来了消息 → 「秘书」入口红色数字；长按出“全部标为已读”；打开聊天 = 读到最新（relay 记下，别的设备清零）、
-// 第一条新消息前“以下为新消息”、右上“↑ N 条新消息”点了跳过去。电脑：左栏「秘书」数字、右下角新消息卡片、右键菜单、悬停 ✓ 全部已读、
+// 第一条新消息前“以下为新消息”、右下角回底按钮带红点。电脑：左栏「秘书」数字、右下角新消息卡片、右键菜单、悬停 ✓ 全部已读、
 // 别的设备读了这里跟着清零。截图：out/supread-*.png
 // 用法（在仓库根目录）：node relay/test/ui-supread.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
@@ -61,7 +61,6 @@ const cmd = (method, params = {}) => new Promise((r) => { const id = ++cid; pend
 const ev = async (expr) => (await cmd('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
 const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
 
-
 const supOf = () => [...cmsgs].reverse().map((m) => (m.t === 'supervisor' || m.t === 'state' ? m.supervisor : null)).find(Boolean);
 const waitSup = async (pred, what, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const s = supOf(); if (s && pred(s)) return s; await sleep(30); } throw new Error(`等不到 supervisor：${what}，现在 ${JSON.stringify(supOf() && { readSeq: supOf().readSeq, unread: supOf().unread })}`); };
 /** 别的设备（假网页）上说一句，秘书回几条 */
@@ -112,24 +111,20 @@ try {
   await sleep(1500);
   const s1 = await waitSup((s) => s.unread > 0 && s.unread < 8, '打开聊天后读掉看到的几条');
   check(s1.readSeq > s0.readSeq && s1.readSeq < s0.lastSeq, '打开 Awen 聊天：只读到看到的那条（relay 记下）', JSON.stringify({ readSeq: s1.readSeq, unread: s1.unread, last: s0.lastSeq }));
-  const div = await ev(`(() => { const d = document.getElementById('sup-newline'); const n = d && d.nextElementSibling; const t = document.getElementById('timeline').getBoundingClientRect(); const r = d?.getBoundingClientRect(); return d ? { text: d.textContent, next: n?.textContent.slice(0, 40), top: r.top >= t.top - 2 && r.bottom <= t.bottom } : null; })()`);
+  const div = await ev(`(() => { const d = document.getElementById('sup-newline'); const n = d && d.nextElementSibling; const t = document.getElementById('timeline').getBoundingClientRect(); const r = d?.getBoundingClientRect(); return d ? { text: d.textContent, next: n?.textContent.replace(/\s+/g, ' ').slice(0, 60), top: r.top >= t.top - 2 && r.bottom <= t.bottom } : null; })()`);
   check(div && div.text === '以下为新消息' && /早，先说下今天的情况/.test(div.next), '第一条新消息前插“以下为新消息”', JSON.stringify(div));
   check(div?.top, '打开时滚到第一条没读的（分隔线在屏幕上）', JSON.stringify(div));
   const dots = await ev(`document.querySelectorAll('#timeline > .sup-msg.sup-unread:not([data-read])').length`);
   check(dots > 0 && dots < 8, '没看到的消息带红点', dots);
-  check(await visible('.sup-newpill') && /^↓ ?\d+ 条未读$/.test(await ev(`document.querySelector('.sup-newpill').textContent`)), '下面浮条“↓ N 条未读”', await ev(`document.querySelector('.sup-newpill')?.outerHTML`));
+  check(await visible('#to-bottom[data-unread]') && !(await visible('.sup-newpill')), '下方未读只在回底按钮上显示红点');
   check(await badge('.dr-btn .sup-n') === String(s1.unread), '☰ 上是还没看到的条数', await badge('.dr-btn .sup-n'));
-  check((await ev(`document.querySelector('.sup-newpill').textContent`)).match(/\d+/)?.[0] === (await badge('.dr-btn .sup-n')), '手机 ☰ 上的数字和箭头上的条数一样');
+
   await shot('out/supread-phone-open.png');
-  // 一路点浮条往下看：全看完 = 读到最新
-  for (let i = 0; i < 10 && (await visible('.sup-newpill')); i++) {
-    await ev(`document.querySelector('.sup-newpill').click(); 1`);
-    await sleep(700);
-  }
-  await ev(`(() => { const t = document.getElementById('timeline'); t.scrollTop = t.scrollHeight; return 1; })()`);
+  await ev(`document.querySelector('#to-bottom').click(); 1`);
+
   await sleep(800);
   const s2 = await waitSup((s) => s.unread === 0, '看完后清零');
-  check(s2.readSeq === s0.lastSeq && !(await visible('.sup-newpill')), '往下看完：读到最新，浮条收起', JSON.stringify({ readSeq: s2.readSeq, last: s0.lastSeq }));
+  check(s2.readSeq === s0.lastSeq && !(await visible('#to-bottom')), '往下看完：读到最新，回底按钮收起', JSON.stringify({ readSeq: s2.readSeq, last: s0.lastSeq }));
   await shot('out/supread-phone-divider.png');
   // 开着聊天时来的新消息：直接算读（不加分隔线、入口不亮）
   await secSays('嗯', [['收到']]);
@@ -199,17 +194,11 @@ try {
   check((await waitSup((s) => s.unread >= 5, '切回窗口、还没动鼠标')).unread >= 5, '切回窗口但还没动鼠标：还不算读');
   await ev(`document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })); 1`); // 人回来了，动了一下鼠标
   await sleep(600);
-  const pillTxt = await ev(`(() => { const p = document.querySelector('.sup-newpill'); return p && !p.hidden ? p.textContent : ''; })()`);
-  check(/^↑ ?\d+ 条未读$/.test(pillTxt), '回到窗口：上面有“↑ N 条未读”箭头', pillTxt);
-  const sideN = await badge('#side .side-link[data-sup-ent] .sup-n');
-  check(pillTxt.match(/\d+/)?.[0] === sideN, '左栏数字和箭头上的条数一样', JSON.stringify({ pillTxt, sideN }));
-  await shot('out/supread-desk-uparrow.png');
-  for (let i = 0; i < 10 && (await visible('.sup-newpill')); i++) {
-    await ev(`document.querySelector('.sup-newpill').click(); 1`);
-    await sleep(700);
-  }
-  await waitSup((s) => s.unread === 0, '点箭头一路看完');
-  check(!(await visible('.sup-newpill')), '点箭头跳过去看完：读到最新、箭头收起');
+  check(!(await visible('.sup-newpill')) && !(await visible('#to-bottom[data-unread]')), '上方未读不显示浮条或向下提示');
+  check(Number(await badge('#side .side-link[data-sup-ent] .sup-n')) > 0, '左栏保留未读数');
+  await ev(`awenSupRead.readAll(); 1`);
+  await waitSup((s) => s.unread === 0, '标为已读后清零');
+
   // 窗口在前面，但人走开了（2 分钟没动鼠标键盘，比如拿手机看 Awen）：电脑不替你读，手机上照样有未读
   await ev(`window.dispatchEvent(new Event('blur')); 1`); // 测试里用 blur 把“上次动过”清零，焦点仍在（无头浏览器模拟焦点）
   await secSays('人走开了', Array.from({ length: 3 }, (_, i) => [`人不在电脑前第 ${i + 1} 条`, LONG]));
@@ -220,8 +209,8 @@ try {
   await ev(`document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })); 1`);
   await sleep(600);
   const backN = Number(await badge('#side .side-link[data-sup-ent] .sup-n'));
-  const backPill = await ev(`document.querySelector('.sup-newpill')?.textContent ?? ''`);
-  check(backN > 0 && backN < idle.unread && /^[↑↓] ?\d+ 条未读$/.test(backPill) && backPill.includes(String(backN)), '回来动一下鼠标：屏幕上的算读，没露出来的留着“N 条未读”箭头', JSON.stringify({ backN, backPill }));
+  check(backN > 0 && backN < idle.unread && !(await visible('.sup-newpill')), '回来后只读可见消息，未读数留在左栏', backN);
+
   check(!errs.length, "页面没有脚本报错", errs.join("\n---\n"));
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);

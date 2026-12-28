@@ -17,6 +17,8 @@
 
 ### 提交 PR 之前
 
+每次用户能感知的改动，请随提交新增 `relay/src/release-notes/YYYY-MM-DD-简短主题.json`，用 `group` 和 `items` 写清用户能做什么或修好了什么。已发布的文件按文件名去重，别覆盖旧公告。
+
 ```bash
 cd agent && npx tsc --noEmit && npx tsx --test src/*.test.ts
 cd relay && npx tsc --noEmit && npx tsx --test src/*.test.ts

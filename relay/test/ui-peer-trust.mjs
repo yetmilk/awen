@@ -92,8 +92,13 @@ try {
     await expect(`q('#nt-peer')?.textContent.includes('${model}')`, '新事项里能选借来的型号');
     await page(`(() => { const s = q('#nt-peer'); s.value = [...s.options].find(o => o.textContent.includes('${model}')).value; s.dispatchEvent(new Event('change'));
       q('#nt-text').value = '给 app 加登录'; q('#nt-text').dispatchEvent(new Event('input')); return true; })()`);
-    await expect("!q('#nt-disclosure').hidden", '第一次要勾同意共享');
-    await page("(q('#nt-agree').click(), q('#nt-send').click(), true)");
+    // 选“每次问我”开第一件；同一个人后来加的型号沿用选过的，不再问
+    if (mobile) {
+      await expect("!q('#nt-disclosure').hidden && q('#nt-disclosure').innerText.includes('能在你电脑上跑命令、联网、读写文件')", '第一次说清权限');
+      await sleep(200); await shot(name + '-第一次');
+      await page("(q('#nt-agree').click(), q('#nt-ask').click(), true)");
+    } else await expect("q('#nt-disclosure').hidden", '同一个人的另一个型号不再问');
+    await page("(q('#nt-send').click(), true)");
     const prep = await waitFor(m => m.t === 'peer_prepare', '项目准备');
     ev(work, prep.sessionId, { kind: 'status', state: 'running' });
     work.send(JSON.stringify({ t: 'peer_ready', turn: prep.turn }));
@@ -135,7 +140,7 @@ try {
     ev(work, prep.sessionId, { kind: 'status', state: 'idle' });
     if (!mobile) {
       await js(`location.hash = '#/settings/peer'; window.__want = '#peer-incoming'; 1`);
-      await expect("q('#peer-incoming')?.textContent.includes('改文件、跑测试：不用问我')", '设置里显示不用问我、能改回');
+      await expect("q('#peer-incoming')?.textContent.includes('跑命令、联网、改文件：不用问我')", '设置里显示不用问我、能改回');
       await sleep(300); await shot(name + '-设置');
       await js(`location.hash = '#/t/new'; window.__want = '#nt-peer'; 1`);
       await sleep(600);

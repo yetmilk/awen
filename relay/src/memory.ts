@@ -1,14 +1,25 @@
 // 总管的长期记忆：每个账号一份 Markdown，存在 DATA_DIR/memory/<账号 id>.json（只有 relay 进程能读，0600）。
 // 写入途径：你在设置里编辑、你发消息的那一轮总管用 remember 追加、整理那一轮用 submit_memory 提交新版本、你恢复到某个版本。
 // 每次改动都存一个版本，保留最近 10 个，设置页可以对比、一键恢复。
+import { migrate, defaults, choices, basics, insert, trackEdits, hasFileTriage, type Layers } from './rulelayers';
+import {
+  autonomyMeta,
+  cleanAutonomy,
+  DEFAULT_AUTONOMY_PRESET,
+  isAutonomyCap,
+  isAutonomyMode,
+  isAutonomyPreset,
+  type AutonomyConfig,
+} from './autonomy';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { MemoryBy, MemoryInfo, PrefItem } from '../../shared/protocol';
 import type { PrefMeta } from './prefs';
+import { ruleItems, where } from './ruleedit';
 
 /** 每轮带给总管的上限（字），超出的部分不带，并提示整理 */
-export const MEMORY_LIMIT = 8000;
+export const MEMORY_LIMIT = 20000;
 /** 能存的上限（字） */
 export const MEMORY_MAX = 20000;
 /** 保留的版本数 */
@@ -19,6 +30,9 @@ export const USER_MERGE_MS = 10 * 60_000;
 export const SUP_TAG = '（Awen 记）';
 /** 改名前用的标记：旧记忆里还有，一样认 */
 export const OLD_SUP_TAGS = ['（秘书记）', '（总管记）'];
+/** 你删掉 / 改掉的条目记多久、最多几条（回看习惯、夜里整理时不加回来） */
+export const REMOVED_KEEP_MS = 30 * 86400_000;
+const REMOVED_MAX = 100;
 /** 手动整理的最短间隔 */
 export const MANUAL_CONSOLIDATE_MS = 10 * 60_000;
 
@@ -29,7 +43,10 @@ interface Version {
   text: string;
 }
 
+export interface RemovedRule { at: number; section: string; text: string }
+
 interface MemoryFile {
+  layers?: Layers;
   text: string;
   updatedAt?: number;
   by?: MemoryBy;
@@ -40,12 +57,16 @@ interface MemoryFile {
   dirty?: boolean;
   /** 上次自动整理是哪一天（账号时区的 YYYY-MM-DD），一天最多一次 */
   autoDay?: string;
+  /** 最新那个版本是哪一轮改的：同一轮接着改的并进去，撤销时一次撤完 */
+  batch?: string;
   /** 上次手动整理的时间（最多 10 分钟一次） */
   manualAt?: number;
   /** 秘书记得的偏好与约定（一条一句话，见 prefs.ts） */
   prefs?: PrefItem[];
   /** 提炼偏好的进度 */
   prefMeta?: PrefMeta;
+  /** 你最近删掉 / 改掉的条目原文（不带日期） */
+  removed?: RemovedRule[];
 }
 
 const safeId = (acc: string) => {
@@ -81,7 +102,8 @@ export class MemoryStore {
     try {
       m = JSON.parse(fs.readFileSync(f, 'utf8')) as MemoryFile;
       if (typeof m.text !== 'string' || !Array.isArray(m.versions)) throw new Error('bad');
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       m = { text: '', versions: [] };
     }
     this.cache.set(acc, m);
@@ -94,6 +116,89 @@ export class MemoryStore {
     fs.renameSync(f + '.tmp', f);
     fs.chmodSync(f, 0o600);
   }
+
+  initialize(acc: string, flags: boolean[]) {
+    const m = this.load(acc);
+    const plan = migrate(m.text, m.versions, flags, m.layers);
+    if (plan.doc.length > MEMORY_MAX) {
+      // 保留旧正文且不影响其他账号启动，超长升级留给用户手动采用。
+      plan.doc=m.text;
+      for (const [id,e] of Object.entries(plan.layers.entries)) {
+        if(e.state==='follow' && e.original!==m.layers?.entries[id]?.original) e.state='available';
+      }
+    }
+    if (JSON.stringify(plan.layers) === JSON.stringify(m.layers) && plan.doc === m.text) return;
+    if (plan.layers.legacy) {
+      const backup = this.file(acc) + '.pre-layers';
+      if (!fs.existsSync(backup)) fs.writeFileSync(backup, JSON.stringify(m), {mode:0o600,flag:'wx'});
+    }
+    this.commitLayers(acc,plan.doc,plan.layers,'restore');
+  }
+
+  private commitLayers(acc:string,doc:string,layers:Layers,by:MemoryBy) {
+    const m=this.load(acc);
+    const saved=structuredClone(m);
+    m.layers=layers;
+    try {
+      if (!this.set(acc,doc,by,{byUser:by==='user'})) this.save(acc,m);
+    } catch (e) { this.cache.set(acc,saved); throw e; }
+  }
+
+  layerInfo(acc:string) {
+    const m=this.load(acc);
+    const version=crypto.createHash('sha256').update(JSON.stringify([m.text,m.layers])).digest('hex');
+    return {...this.info(acc),version,layers:m.layers,defaults,choices,basics,autonomy:this.autonomy(acc),autonomyMeta:autonomyMeta()};
+  }
+
+  autonomy(acc: string): AutonomyConfig {
+    const m = this.load(acc);
+    return cleanAutonomy(m.layers?.autonomy ?? { preset: DEFAULT_AUTONOMY_PRESET });
+  }
+
+  checkVersion(acc:string,version:unknown) {
+    if (version!==this.layerInfo(acc).version) throw Error('规矩已在别处更新，请重新打开后再改');
+  }
+
+  layerAction(acc:string,action:string,id:string) {
+    const m=this.load(acc);
+    const l=structuredClone(m.layers ?? { legacy: false, setup: true, entries: {}, archived: [] });
+    let doc=m.text;
+    if(action==='finish') l.setup=true;
+    else if(action==='timeout'||action==='unlimited') l.timeout=action==='timeout';
+    else if(action==='autonomy_preset') {
+      if(!isAutonomyPreset(id)) throw Error('未知授权档位');
+      l.autonomy = { preset: id };
+    } else if(action==='autonomy_cap') {
+      const [cap, mode] = String(id ?? '').split(':');
+      if(!isAutonomyCap(cap)) throw Error('未知授权能力');
+      const cur = cleanAutonomy(l.autonomy);
+      const overrides = { ...(cur.overrides ?? {}) };
+      if(mode==='default' || !mode) delete overrides[cap];
+      else if(isAutonomyMode(mode)) overrides[cap] = mode;
+      else throw Error('未知授权模式');
+      l.autonomy = cleanAutonomy({ preset: cur.preset, overrides });
+    }
+    else if(action==='choose'&&Object.hasOwn(choices,id)) doc=insert(doc,choices[id]);
+    else if(Object.hasOwn(defaults,id)&&Object.hasOwn(l.entries,id)) {
+      const e=l.entries[id];
+      if(action==='decline'&&e.state==='available') e.state='declined';
+      else if(action==='follow') {
+        doc=insert(doc,defaults[id]);
+        e.state='follow';e.original=defaults[id];
+      } else throw Error('无效操作');
+    } else throw Error('未知条目');
+    this.commitLayers(acc,doc,l,'user');
+  }
+
+  selfInboxAuto(acc:string) {
+    const m=this.load(acc);
+    return m.text.split('\n').includes('- '+choices['7A']);
+  }
+
+  /** 你转来的聊天记录、文件，规矩里让不让直接分发 */
+  fileTriage(acc:string) { return hasFileTriage(this.load(acc).text); }
+
+  idleTimeout(acc:string) { return !!this.load(acc).layers?.timeout; }
 
   text(acc: string): string {
     return this.load(acc).text;
@@ -119,8 +224,8 @@ export class MemoryStore {
     return v.text;
   }
 
-  /** 存一份新内容（和现在一样就不存）。返回是否有改动 */
-  set(acc: string, raw: unknown, by: MemoryBy): boolean {
+  /** 存一份新内容（和现在一样就不存）。返回是否有改动。byUser：这次改动是你的意思（少掉的条目记下来，之后不自动加回） */
+  set(acc: string, raw: unknown, by: MemoryBy, o: { byUser?: boolean; /** Awen 的哪一轮：同一轮改的几条算一个版本 */ batch?: string } = {}): boolean {
     const text = cleanMemoryText(raw);
     if (text.length > MEMORY_MAX) throw new Error(`记忆太长了（${text.length} 字），最多 ${MEMORY_MAX} 字`);
     const m = this.load(acc);
@@ -136,6 +241,8 @@ export class MemoryStore {
     }
     // 第一次保存时，把原来的内容（可能是空的）也记成一个版本，方便撤销
     if (!m.versions.length && m.text) m.versions.unshift({ id: crypto.randomUUID(), at: m.updatedAt ?? now, by: m.by ?? 'user', text: m.text });
+    if (m.layers) trackEdits(m.layers,text);
+    this.trackRemoved(m, text, o.byUser ?? (by === 'user' || by === 'restore'), now);
     m.text = text;
     m.updatedAt = now;
     m.by = by;
@@ -143,7 +250,9 @@ export class MemoryStore {
     const top = m.versions[0];
     if (by === 'user' && top?.by === 'user' && now - top.at < USER_MERGE_MS && m.versions.length > 1) {
       Object.assign(top, { id: crypto.randomUUID(), text, at: now }); // 换个 id：前端按 id 缓存了版本内容
-    } else m.versions.unshift({ id: crypto.randomUUID(), at: now, by, text });
+    } else if (o.batch && o.batch === m.batch && m.versions.length > 1) Object.assign(top, { id: crypto.randomUUID(), text, at: now });
+    else m.versions.unshift({ id: crypto.randomUUID(), at: now, by, text });
+    m.batch = o.batch;
     m.versions.length = Math.min(m.versions.length, MEMORY_VERSIONS);
     if (by === 'consolidate') {
       m.consolidatedAt = now;
@@ -151,6 +260,22 @@ export class MemoryStore {
     } else if (by !== 'restore') m.dirty = true; // 恢复（多半是撤销整理）不会让夜里再整理一遍
     this.save(acc, m);
     return true;
+  }
+
+  private trackRemoved(m: MemoryFile, next: string, byUser: boolean, now: number) {
+    // 按“节 + 正文”记：两节里有一样的，只删其中一条也算删了
+    const rows = (doc: string) => new Map(ruleItems(doc).map((x) => [where(x) + '\n' + x.text, { section: where(x), text: x.text }]));
+    const have = rows(next);
+    const gone = byUser ? [...rows(m.text)].filter(([k]) => !have.has(k)) : [];
+    const again = new Set(gone.map(([k]) => k));
+    // 又写回来的（撤销、你重新说了）就不算删掉的了
+    const old = (m.removed ?? []).filter((r) => { const k = r.section + '\n' + r.text; return now - r.at < REMOVED_KEEP_MS && !have.has(k) && !again.has(k); });
+    m.removed = [...old, ...gone.map(([, r]) => ({ at: now, ...r }))].slice(-REMOVED_MAX);
+  }
+
+  /** 你最近删掉 / 改掉的条目（那一节里已经没有了） */
+  removed(acc: string): RemovedRule[] {
+    return (this.load(acc).removed ?? []).filter((r) => Date.now() - r.at < REMOVED_KEEP_MS);
   }
 
   restore(acc: string, id: string): boolean {

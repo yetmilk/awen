@@ -14,6 +14,8 @@ export interface RestartWait {
   boot?: number;
   /** 收到了 restarting / installing：马上要退出了 */
   exiting?: boolean;
+  /** 系统自动更新在等：只等手上没活，不到点强制重启；用户再点更新 / 重启就不算了 */
+  hold?: boolean;
 }
 
 /** 等这么久还没确认，就当过期（可以重新发请求；在等的事项照 24 小时求助过期处理） */
@@ -22,7 +24,7 @@ export const RESTART_WAIT_MAX_MS = 24 * 3600_000;
 /** 旧版电脑端已经在更新 / 等重启时，再收到请求会回的“失败”：其实是在等，不算失败 */
 export const ALREADY_RE = /已经在更新|正在更新|更新完会自动重启/;
 
-export const waitAlive = (w: RestartWait | undefined, now: number): w is RestartWait => !!w && now - w.since < RESTART_WAIT_MAX_MS;
+export const waitAlive = (w: RestartWait | undefined, now: number): w is RestartWait => !!w && ((!!w.hold && !w.exiting) || now - w.since < RESTART_WAIT_MAX_MS);
 
 /** 电脑重新连上（hello）：进程是不是真的换了 */
 export function restartedOnHello(w: RestartWait, bootAt: number | undefined): boolean {

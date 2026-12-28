@@ -104,7 +104,7 @@ try {
     ev(mac,W,{kind:'report',status:'done',goalDone:true,text:'已更新 **深绿**'});
     ev(mac,W,{kind:'result',ok:true,durationMs:29000,turns:1,summary:'已更新'});
     ev(mac,W,{kind:'status',state:'idle'});
-    await expect("q('#s-pill')?.textContent.includes('已关闭') && !d.body.innerText.includes('待关闭')", "整件事做完直接收尾关闭");
+    await expect("q('#s-pill')?.textContent.includes('已完成') && !d.body.innerText.includes('待关闭')", "整件事做完直接收尾关闭");
     await expect("q('.r-done strong')?.textContent==='深绿' && q('.run-toggle')?.innerText.includes('29 秒')", '结论显示为正文，过程标明耗时');
     check(await page(`d.defaultView.getComputedStyle(q('.r-done .md-body')).fontSize==='17px' &&
       q('#timeline').innerText.includes('请选颜色') && !q('#timeline').innerText.includes('接下来复核样式') &&

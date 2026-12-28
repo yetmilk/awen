@@ -13,16 +13,54 @@ export function wider(a: Endpoint, b: Endpoint): Endpoint {
 
 /** 用户原话里说到了终点（上线 / 合进 / MR / 本地 / 先别……） */
 const NAMES_ENDPOINT = /上线|部署|发布|deploy|主分支|\bmain\b|合进|合并|推送|\bMR\b|\bPR\b|发版|提交|本地/i;
+const UASK_LINE_RE = /^（待你处理）「([^」]*)」(?:：(.*)|过期了.*)$/;
+const UASK_YES_RE = /^(?:同意|确认|确定|好[的啊]?|行|可以|是[的]?|执行|就?这样|按推荐的?|我弄好了)[。！!]*$/;
+
+/** 解包「待你处理」卡片按钮文本：用户点“同意/确认/按推荐的”时，把卡片标题纳入终点意图识别 */
+function unwrapUaskWords(words: string): string {
+  return String(words ?? '')
+    .split('\n')
+    .map((line) => {
+      const m = UASK_LINE_RE.exec(line.trim());
+      if (!m) return line;
+      const title = (m[1] ?? '').trim();
+      const choice = (m[2] ?? '').replace(/（来自已关闭的事项[^）]*）$/, '').trim();
+      if (!choice || /^用户说不用了[。！!]*$/.test(choice)) return '';
+      if (UASK_YES_RE.test(choice)) return title;
+      return `${title} ${choice}`.trim();
+    })
+    .filter(Boolean)
+    .join('\n');
+}
 
 /**
  * 用户本人发话的这一轮要改终点（asked）：往窄改照改；往宽改到项目默认终点为止；
- * 比默认还宽的，用户原话里说到了那个终点才算。超出的按能放到的最宽处。
+ * 比默认还宽的，用户原话里说到了那个终点才算（支持待你处理确认卡片标题解包）。超出的按能放到的最宽处。
  */
 export function allowEndpoint(asked: Endpoint, cur: Endpoint | undefined, def: Endpoint, words: string): Endpoint {
-  const said = NAMES_ENDPOINT.test(words) ? parseEndpoint(words) : undefined;
+  const effective = unwrapUaskWords(words);
+  const said = NAMES_ENDPOINT.test(effective) ? parseEndpoint(effective) : undefined;
   if (said === asked) return asked;
   const ceil = cur ? wider(cur, def) : def;
   return narrower(asked, ceil);
+}
+
+/** 整个按钮只由“同意 + 合并 / 上线”这些词拼成（“同意合并推送上线”“确认发布 ¥5,980”）；带了别的条件、对象的（“等我看过上线”“取消发布”“部署到测试服”）一律不认 */
+const GO_RE = /^(?:同意|可以|确认|批准|好的?|行|直接|现在|就|立即|马上|合并|合进去|合进主分支|合进 ?main|推送|到 ?main|更新上去|上线|发布|部署|并|吧|了|[，,、\s！!。]|¥?\s?\d[\d,.]*\s?元?)+$/i;
+const GO_WORD = /上线|部署|发布|更新上去|合进|合并|推送/;
+/** 问题的最后一句就是在问要不要合 / 上线（“现在上线吗？”） */
+const GO_ASK = /^(?:现在|是否|要|可以|能|直接|就|把?它|确认|一起|这次|\s)*(?:合并|合进去|合进主分支|推送|更新上去|上线|发布|部署|并|到 ?main|\s)+(?:了|吗|么|吧|呢)*[？?]$/i;
+/**
+ * 用户在卡片上点了要合进去 / 上线的那个按钮（问的是什么 + 点的是哪个）：终点放宽到他点的那一步，发给执行 AI 的话才不会还写着“只在本地”。
+ * 只会放宽，只认说得明明白白的；认不准的不动，执行 AI / Awen 照样能按他的原话报改终点（allowEndpoint 把关）。
+ */
+export function approvedEndpoint(cur: Endpoint, question: string, choice: string): Endpoint | undefined {
+  const c = choice.trim();
+  const ask = question.trim().split(/[，,。；;！!\n]/).filter(x => x.trim()).at(-1)?.trim().replace(/(.)不\1/g, '$1') ?? ''; // “要不要上线”不是否定
+  const s = UASK_YES_RE.test(c) ? (GO_ASK.test(ask) ? ask : '') : GO_RE.test(c) && !/还是|哪个|文案/.test(question) ? c : '';
+  if (!GO_WORD.test(s)) return;
+  const to: Endpoint = /上线|部署|发布|更新上去/.test(s) ? 'deploy' : 'main';
+  return to !== cur && wider(to, cur) === to ? to : undefined;
 }
 
 /** 开事项时的终点：项目默认终点；你开事项那句原话里说到了做到哪（“先别上线”“做完上线”“只在本地”）就按你说的（宽窄都认，只认你的原文） */

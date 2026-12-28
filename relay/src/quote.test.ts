@@ -53,6 +53,8 @@ test('哪些消息能引用、谁说的', () => {
   assert.equal(quoteOf(ev(8, { kind: 'result', ok: true, summary: '总结' }))?.text, '总结');
   assert.equal(quoteOf(ev(9, { kind: 'user', text: '继续', source: 'lead' }))?.role, 'awen');
   assert.equal(quoteOf(ev(10, { kind: 'tool', id: 't', name: 'Bash', input: {} })), undefined);
+  assert.equal(quoteOf(ev(12, { kind: 'sup_msg', text: '旧消息正文', quick: { id: 'q1', state: 'running', q: '查日志' } })), undefined, '快速查询状态行不能被引用');
+  assert.equal(quoteOf(ev(13, { kind: 'sup_msg', text: '查到了：正常', quick: { id: 'q1', state: 'done', q: '查日志' } }))?.role, 'awen', '非 running 的兜底正文消息照常可引用');
   // 引用了一条本身带引用的：只取它自己说的
   assert.equal(quoteOf(ev(11, { kind: 'user', text: composeQuoted({ seq: 1, role: 'worker', text: '旧的' }, '新的') }))?.text, '新的');
   assert.equal(resolveQuote({ seq: 'x' }, () => undefined), undefined);
@@ -63,10 +65,10 @@ test('按编号从历史里查：早就滑出最近窗口的也查得到', () =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quote-'));
   const store = new Store(dir, 'acc');
   const s = store.create('acc', 'p1', '测试');
-  store.append(s.id, { kind: 'user', text: '最早那条：把归尘的 builda 端内容做了' });
+  store.append(s.id, { kind: 'user', text: '最早那条：把星岛的 demoapp 端内容做了' });
   for (let i = 0; i < 120; i++) store.append(s.id, { kind: 'text', text: `进展 ${i}` });
   const q = quoteFromStore(store, s.id, { seq: 1 });
-  assert.equal(q?.text, '最早那条：把归尘的 builda 端内容做了');
+  assert.equal(q?.text, '最早那条：把星岛的 demoapp 端内容做了');
   assert.equal(q?.role, 'user');
   assert.equal(quoteFromStore(store, s.id, { seq: 50 })?.text, '进展 48');
   assert.equal(quoteFromStore(store, s.id, { seq: 9999 }), undefined);

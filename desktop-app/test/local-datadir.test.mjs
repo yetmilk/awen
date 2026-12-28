@@ -65,17 +65,19 @@ function boot({ local, files = {}, argv } = {}) {
   const oldArgv = process.argv;
   if (argv) process.argv = [...oldArgv, ...argv];
   const local_ = require('../src/local.js');
+  local_.setSafety({ system: true }); // Electron 和 AgentHost 都已替换成桩
   const r = local_.init({ serverUrl: new URL('http://127.0.0.1:9'), log() {}, rebuildTray() {}, showMain() {} });
   process.argv = oldArgv;
+  const opened = E.windows.length;
   const win = E.windows[0] || local_.openLocal();
   const call = (ch, ...a) => E.handlers.get(ch)({ sender: win.webContents }, ...a);
   const readLocal = () => JSON.parse(fs.readFileSync(path.join(E.userData, 'local.json'), 'utf8'));
-  return { local: local_, r, call, readLocal, home: path.join(E.userData, 'agent-home') };
+  return { local: local_, r, opened, call, readLocal, home: path.join(E.userData, 'agent-home') };
 }
 
-test('新装的电脑：首次启动弹欢迎页，状态里 askDataDir=true；选好目录后写进 local.json，不再问', async () => {
+test('新装的电脑：首次启动不弹本机页（停在网页的登录页），状态里 askDataDir=true；选好目录后写进 local.json，不再问', async () => {
   const b = boot();
-  assert.equal(E.windows[0].page, 'welcome');
+  assert.equal(b.opened, 0);
   assert.equal((await b.call('local:get')).askDataDir, true);
   const target = path.join(tmp(), 'AwenData');
   const r = await b.call('local:setDataDir', target);
@@ -112,7 +114,7 @@ test('老用户（agent-home 里已有配置）：不弹、不问，沿用原目
 });
 
 test('设置里改目录、有活在干：先不重启，活干完自动重启，新进程用新目录；老 worktree 记进以前的目录，secrets 复制过去', async () => {
-  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{}', 'agent-home/secrets/openai': 'k', 'agent-home/wt/p1/s1/a.txt': 'x' } });
+  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{"agentToken":"t"}', 'agent-home/secrets/openai': 'k', 'agent-home/wt/p1/s1/a.txt': 'x' } });
   const h1 = H.all[0];
   h1.push({ online: true, running: 1 });
   const target = path.join(tmp(), 'D', 'AwenData');
@@ -137,7 +139,7 @@ test('设置里改目录、有活在干：先不重启，活干完自动重启�
 });
 
 test('设置里改目录、空闲：马上重启；改回原来的目录又能回去', async () => {
-  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{}' } });
+  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{"agentToken":"t"}' } });
   H.all[0].push({ online: true, running: 0 });
   const target = path.join(tmp(), 'AwenData');
   assert.equal((await b.call('local:setDataDir', target)).restart, 'done');
@@ -151,7 +153,7 @@ test('设置里改目录、空闲：马上重启；改回原来的目录又能�
 });
 
 test('选的目录不行：报错、配置不动', async () => {
-  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{}' } });
+  const b = boot({ local: { mode: 'agent' }, files: { 'agent-home/config.json': '{"agentToken":"t"}' } });
   await assert.rejects(b.call('local:setDataDir', 'relative\\dir'), /盘符/);
   await assert.rejects(b.call('local:setDataDir', path.join(b.home, 'sub')), /里面/);
   assert.equal(fs.existsSync(path.join(b.home, 'sub')), false, '被拒的目录没建出来');
@@ -173,7 +175,8 @@ test('安装码启动的新电脑：先打开选目录页，选好再兑换安�
 test('网页本机设置只返回展示字段，按配对账号识别电脑，敏感操作仅打开本机窗口', () => {
   const b = boot({ local: { mode: 'agent', username: 'alice', machineId: 'mac' },
     files: { 'agent-home/config.json': '{"agentToken":"secret"}' } });
-  assert.deepEqual(b.local.settingsInfo('alice'), { mode: 'agent', machineId: 'mac', autostart: false, version: '1.0.0' });
+  assert.deepEqual(b.local.settingsInfo('alice'), { mode: 'agent', machineId: 'mac', rebind: true, autostart: false, keepAwake: true, version: '1.0.0' });
+  assert.equal(H.all[0].o.env.ERRAND_APP_VERSION, '1.0.0', '启动 agent 时传入桌面外壳版本');
   assert.equal(b.local.settingsInfo('bob').machineId, undefined);
   for (const page of ['key', 'env', 'update', 'unpair']) {
     b.local.openLocal(page);

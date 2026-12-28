@@ -148,7 +148,7 @@ try {
   assert.equal(m2.session.pending.kind, 'blocked');
   console.log('✔ Awen 没写按钮就用执行 AI 给的');
 
-  // 4. 卡住了、Awen 看了说先不动（电脑端正在更新，她回头看）：不变成你的待处理，事项里一行“Awen 来处理”
+  // 4. 卡住了、Awen 看了说先不动（电脑端正在更新，她回头看）：不变成你的待处理；执行 AI 刚回过你，事项页里不再另说一行，写在现状里
   web.send({ t: 'send', sessionId: sid, text: '我已解锁' });
   await agent.take('run', m => m.sessionId === sid);
   status(sid, 'running');
@@ -156,10 +156,11 @@ try {
   status(sid, 'idle');
   const r3 = await sup();
   answer(r3, { action: 'none', reason: '电脑端正在自动更新，更新完我再核对' });
-  await until(() => web.msgs.some(m => m.t === 'events' && m.sessionId === sid && m.events.some(e => e.kind === 'notice' && /Awen 来处理，先不用你管/.test(e.text))), 'Awen 来处理那一行');
+  await until(() => state(made.taskId)?.statusText?.startsWith('Awen 在处理'), '现状写着 Awen 在处理');
   await sleep(200);
   const last = web.msgs.findLast(m => m.t === 'session' && m.session.id === sid)?.session;
   assert.equal(last?.pending, undefined, '不变成你的待处理');
+  assert.ok(!web.msgs.some(m => m.t === 'events' && m.sessionId === sid && m.events.some(e => e.kind === 'notice' && /^Awen 来处理/.test(e.text))), '事项页里不另说');
   console.log('✔ Awen 说先不动的卡住：留在她手里，不找你');
 } finally {
   await stop();

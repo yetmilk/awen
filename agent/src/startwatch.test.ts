@@ -53,7 +53,7 @@ test('StartWatch：超过提示线说一声、之后隔一阵再提示；超过�
   const fails: string[] = [];
   const w = new StartWatch({ notify: (t) => notes.push(t), fail: (p, m) => fails.push(`${p}:${m}`), ...c }, limits);
   w.enter('workspace');
-  assert.equal(w.describe(), '工人还在启动（准备工作目录）');
+  assert.equal(w.describe(), '事项还在启动（准备工作目录）');
   c.advance(1 * MIN);
   assert.equal(notes.length, 0);
   c.advance(1 * MIN);

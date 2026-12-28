@@ -79,6 +79,7 @@ export function workerStatus(s: SessionMeta): string {
     return `系统状态：${s.pending.sys === 'quota' ? '额度用完' : s.pending.sys === 'api' ? '网络或 API 出错' : '电脑端重启，已中断'}（界面已显示，${s.autoResume && !s.autoResume.off ? '系统会自动继续' : '等用户继续'}）`;
   // 没说清楚就停了：不是在问用户。说成“等你”会让负责 AI / 秘书以为球在用户那边、什么都不做（12-12 两个事项都这样停住）
   if (s.pending?.kind === 'unreported') return UNCLEAR_STATUS;
+  if (s.pending?.held) return `等 Awen 定（用户还没看到）：${s.pending.text.slice(0, 200)}`;
   if (s.pending) return `等你（${PENDING_LABEL[s.pending.kind] ?? '需要你'}）`;
   if (s.state === 'running') return '运行中';
   if (s.waiting) return '等待中（等外部的事，不用用户管）';
@@ -96,7 +97,7 @@ export function condenseEvents(events: SessionEvent[], tz: string): Record<strin
     const base = { seq: e.seq, time: fmtTime(e.ts, tz) };
     switch (e.kind) {
       case 'user':
-        out.push({ ...base, kind: 'user', from: e.source === 'supervisor' ? 'Awen 转达' : e.source === 'secretary' ? 'Awen 转达' : e.source === 'lead' ? '事项负责 AI' : e.source === 'user-confirmed' ? '系统（已授权执行）' : e.source === 'supervisor-button' ? '你（点了 Awen 的按钮）' : e.source === 'auto-resume' ? '系统（被打断后自动继续）' : e.source === 'artifact-check' ? '系统（交互稿编译失败，自动发回）' : e.source === 'deliver-limit' ? '系统（成品超出显示上限，自动告知）' : e.source === 'wait-wake' ? '系统（在等的事没人叫醒，叫它查结果）' : '你', text: clip(e.text, 800) });
+        out.push({ ...base, kind: 'user', from: e.source === 'supervisor' ? 'Awen 转达' : e.source === 'secretary' ? 'Awen 转达' : e.source === 'lead' ? '事项负责 AI' : e.source === 'delegate' ? '发起人（通过代表，不是用户）' : e.source === 'user-confirmed' ? '系统（已授权执行）' : e.source === 'supervisor-button' ? '你（点了 Awen 的按钮）' : e.source === 'auto-resume' ? '系统（被打断后自动继续）' : e.source === 'artifact-check' ? '系统（成品校验失败，自动发回）' : e.source === 'deliver-limit' ? '系统（成品超出显示上限，自动告知）' : e.source === 'wait-wake' ? '系统（在等的事没人叫醒，叫它查结果）' : '你', text: clip(e.text, 800) });
         break;
       case 'text':
         out.push({ ...base, kind: 'reply', text: clip(e.text, 1500) });
@@ -130,7 +131,7 @@ export function condenseEvents(events: SessionEvent[], tz: string): Record<strin
         out.push({ ...base, kind: 'rollback' });
         break;
       case 'deliver':
-        out.push({ ...base, kind: 'deliver', items: (e.items ?? []).map((x) => `${x.kind === 'video' ? '视频' : '图片'} ${clip(x.name, 200)}${x.caption ? `（${clip(x.caption, 200)}）` : ''}`) });
+        out.push({ ...base, kind: 'deliver', items: (e.items ?? []).map((x) => `${x.kind === 'video' ? '视频' : x.kind === 'file' ? '文件' : x.kind === 'markdown' ? '文档' : x.kind === 'html' ? '交互稿' : '图片'} ${clip(x.name, 200)}${x.caption ? `（${clip(x.caption, 200)}）` : ''}`) });
         break;
     }
   }
@@ -168,8 +169,8 @@ function lastOf<K extends SessionEvent['kind']>(events: SessionEvent[], kind: K)
   return undefined;
 }
 
-/** 每轮带的记忆最多多少字 */
-export const MEMORY_PROMPT_MAX = 8000;
+/** 每轮带的记忆最多多少字：和能存的一样多。截掉的是最后面的，刚学会的做法常在那，截了就等于没学会（12-22） */
+export const MEMORY_PROMPT_MAX = 20000;
 
 /** 长期记忆这一段：用户自己写的或让你记的，超出上限时截断并提示整理 */
 export function memorySection(memory: string, _tools = true): string {
@@ -183,17 +184,24 @@ export function memorySection(memory: string, _tools = true): string {
 }
 
 /** 总管给的按钮：label 必填，最多 4 个；sessionId 不是这个账号的工人就去掉 */
-export function cleanOptions(raw: unknown, validSession: (id: string) => boolean): SupOption[] {
+export function cleanOptions(
+  raw: unknown,
+  validSession: (id: string) => boolean,
+  parseWake?: (w: unknown) => SupOption['wake'],
+): SupOption[] {
   if (!Array.isArray(raw)) return [];
   const out: SupOption[] = [];
   for (const o of raw.slice(0, 4)) {
     const label = clip(typeof o === 'string' ? o : (o as any)?.label, 24);
     if (!label) continue;
     const sid = typeof o === 'object' && o && (o as any).sessionId ? String((o as any).sessionId) : undefined;
+    const rawWake = typeof o === 'object' && o && (o as any).wake != null ? (o as any).wake : undefined;
+    if (sid && rawWake) throw new Error('按钮不能同时带 sessionId 和 wake');
+    const wake = rawWake != null && parseWake ? parseWake(rawWake) : undefined;
     // 发给工人的按钮只发它显示的文字（你看到什么就发什么）；发给总管的可以带更长的 text
-    const text = !sid && typeof o === 'object' && o && (o as any).text ? clip((o as any).text, 2000) : undefined;
+    const text = !sid && !wake && typeof o === 'object' && o && (o as any).text ? clip((o as any).text, 2000) : undefined;
     if (sid && !validSession(sid)) throw new Error(`按钮里的工人不存在：${sid}`);
-    out.push({ label, ...(text && text !== label ? { text } : {}), ...(sid ? { sessionId: sid } : {}) });
+    out.push({ label, ...(text && text !== label ? { text } : {}), ...(sid ? { sessionId: sid } : {}), ...(wake ? { wake } : {}) });
   }
   return out;
 }

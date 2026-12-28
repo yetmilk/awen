@@ -14,7 +14,7 @@ export const RESULT = {
   /** 结果里完整答案（outcome.answer）最多多少字（完整结果，不截半） */
   answerMax: 4000,
   /** 模板里接在结论后面的那一段汇报最多多少字 */
-  excerptMax: 500,
+  excerptMax: 170,
 };
 
 type SupMsgBody = Extract<SessionEventBody, { kind: 'sup_msg' }>;
@@ -40,14 +40,14 @@ export function cleanAnswer(a: unknown): string | undefined {
 }
 
 /** 结果消息里系统要原样保留的部分（Awen 用自己的话说结论，这些接在后面）：留着没合并的改动、建议下一步 */
-export function resultKeep(o: { leftover?: string; nextSteps?: string[] }): string[] {
-  return [o.leftover ? `⚠ 留着没合并的改动：${o.leftover}` : '', o.nextSteps?.length ? nextStepsBlock(o.nextSteps) : ''].filter(Boolean);
+export function resultKeep(o: { leftover?: string; nextSteps?: string[]; decided?: string }): string[] {
+  return [o.decided ?? '', o.leftover ? `⚠ 留着没合并的改动：${o.leftover}` : '', o.nextSteps?.length ? nextStepsBlock(o.nextSteps) : ''].filter(Boolean);
 }
 
 /** 秘书聊天里的那一条：开头一句“「X」有结果了 / 办不成”，正文是一句结论 + 完整结果，附事项卡片 */
 export function resultMessage(
   t: Pick<TaskInfo, 'id' | 'title'>,
-  o: { result: string; answer?: string; failed?: boolean; by?: TaskCloser; leftover?: string; nextSteps?: string[]; closed?: boolean },
+  o: { result: string; answer?: string; failed?: boolean; by?: TaskCloser; leftover?: string; nextSteps?: string[]; closed?: boolean; /** 他在事项页拍过的板（pagereview.ts） */ decided?: string },
 ): SupMsgBody {
   const name = shortName(t.title, SUP_TITLE_MAX - 6);
   const title = o.failed ? `「${name}」办不成` : o.closed ? `「${name}」做完了` : `「${name}」有结果了`;
@@ -58,6 +58,7 @@ export function resultMessage(
   const lead = answer && answer !== o.result.trim() ? excerptOf(answer, RESULT.excerptMax) : '';
   const parts = [result, lead];
   const full = [o.result.trim(), answer && answer !== o.result.trim() ? answer : ''].filter(Boolean).join('\n\n');
+  if (o.decided) parts.push(o.decided);
   if (o.leftover) parts.push(`⚠ 留着没合并的改动：${o.leftover}`);
   // 建议下一步：单独列出来，卡片下自动加【开事项去做：X】【不用】（系统加，不靠秘书记得问）
   const steps = o.nextSteps ?? [];

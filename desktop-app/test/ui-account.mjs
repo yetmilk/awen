@@ -41,16 +41,19 @@ try {
   await cmd('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
   await cmd('Page.addScriptToEvaluateOnNewDocument', { source: stub });
   await nav('');
-  check(await vis('#p-account'), '没配对：第一屏先问有没有账号');
+  check(await vis('#p-pairing') && (await text('#code')).replace(/\s/g, '') === '123456', '没配对：第一屏直接是 6 位数');
+  check(await vis('#p-pairing [data-go=account]'), '没账号的从配对页去注册 / 申请');
+  await click('#p-pairing [data-go=account]'); await sleep(300);
+  check(await vis('#p-account'), '进账号页');
   check((await text('#sub')) === '第 1 步，共 3 步', '算第 1 步', await text('#sub'));
   check((await ev(`document.querySelectorAll('#p-account .ac-tile').length`)) === 3, '三条路');
   await shot('account-1-entry.png');
 
   await click('#p-account [data-go=pairing]'); await sleep(300);
-  check(await vis('#p-pairing') && await vis('#p-pairing .ac-back'), '有账号 → 原来的配对页，能退回去换');
+  check(await vis('#p-pairing') && await vis('#p-pairing [data-go=account]'), '有账号 → 配对页，能退回去换');
   check((await text('#sub')) === '第 1 步，共 3 步', '配对页还是第 1 步');
   await shot('account-2-pairing.png');
-  await click('#p-pairing .ac-back'); await sleep(300);
+  await click('#p-pairing [data-go=account]'); await sleep(300);
   check(await vis('#p-account'), '换一种 → 回到三选一');
 
   await click('#p-account [data-go=invite]'); await sleep(400);
@@ -94,7 +97,11 @@ try {
   await ev(`window.__S={...window.__S,mode:'view'}`);
   await nav('view');
   await click('#p-view [data-act=toPair]'); await sleep(300);
-  check(await vis('#p-account'), '只看网页 → 让 Awen 用这台电脑干活 → 三选一');
+  check(await vis('#p-pairing'), '只看网页 → 让 Awen 用这台电脑干活 → 配对页');
+  await ev(`window.__S={...window.__S,mode:null,applied:{at:Date.now(),contact:'wx'}}`);
+  await cmd('Page.addScriptToEvaluateOnNewDocument', { source: `window.__S.applied={at:Date.now(),contact:'wx'}` });
+  await nav('');
+  check(await vis('#p-account') && await vis('#acApplied'), '申请过、还在等邀请：第一屏停在账号页');
   check(!errs.length, '没有脚本错误', errs.join('\n'));
 } finally {
   ws.close(); chrome.kill();

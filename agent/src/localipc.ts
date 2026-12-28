@@ -9,6 +9,10 @@ import type { DataDirScope } from '../../shared/datadir';
 export interface LocalStatus {
   t: 'status';
   online: boolean;
+  /** 断开了账号，等着接上（unbound.ts） */
+  unbound?: boolean;
+  /** 接在哪个账号上 */
+  username?: string;
   running: number;
   machineId: string;
   machineName: string;
@@ -20,6 +24,10 @@ export interface LocalStatus {
   claude: ClaudeAccountsInfo;
   /** 网络能不能调通用到的模型引擎（netprobe.ts）；ok 为 false 时托盘显示“网络不可用” */
   net?: { ok: boolean; reason?: string };
+  /** 能不能换外壳 / 重启：没有在跑的活（含停靠着的后台任务、Awen 自己的一轮、跨账号协作），也没在迁移数据目录。老电脑端没有，App 只看 running */
+  idle?: boolean;
+  /** 现在在跑的都能交给会话服务：App 换外壳时交接退出，活不断 */
+  handoff?: boolean;
   /** “模型”区：三家状态、Codex / Gemini 的安装登录进度、别人共享给你的（localmodels.ts）；老电脑端没有 */
   models?: import('./localmodels').LocalModels;
 }
@@ -32,13 +40,17 @@ export type LocalRequest =
   | { t: 'claude_select'; accountId: string }
   | { t: 'update_now' }
   /** 桌面 App 要退出：电脑端自己收尾（停工人、结束整棵进程树、告诉服务器）后退出，见 shutdown.ts */
-  | { t: 'quit'; why?: string }
+  | { t: 'quit'; why?: string; handoff?: boolean }
   /** 数据目录（datadir.ts / datamove.ts）：查看、迁移（进度推 datadir_progress，最后回复结果）、清理半成品 worktree */
   | { t: 'datadir_status'; sizes?: boolean }
   | { t: 'datadir_migrate'; target: string; scope?: DataDirScope; waitMinutes?: number }
   | { t: 'worktree_cleanup' }
   /** “模型”区里点的安装 / 登录（localmodels.ts 的 LOCAL_CONNECT_ACTIONS）；code：Gemini 的授权码 */
-  | { t: 'connect'; action: string; code?: string };
+  | { t: 'connect'; action: string; code?: string }
+  /** 系统唤醒 / 解锁 / 网络恢复：请 agent 立即探活或重连 */
+  | { t: 'reconnect'; reason?: string }
+  /** 桌面外壳更新关键日志：由 agent 经 WebSocket 转发到 relay 记录 */
+  | { t: 'app_update_log'; phase: string; version?: string; current?: string; detail?: string };
 
 export interface LocalDeps {
   cfg: AgentConfig;
@@ -49,7 +61,7 @@ export interface LocalDeps {
   claudeSelect: (id: string) => void;
   updateNow: () => void;
   /** 收尾并退出（shutdown.ts） */
-  quit?: (why: string) => void;
+  quit?: (why: string, handoff?: boolean) => void;
   /** 数据目录：status / migrate / cleanup（见 datadirops.ts） */
   dataDir?: {
     status: (sizes?: boolean) => Promise<unknown>;
@@ -58,6 +70,10 @@ export interface LocalDeps {
   };
   /** “模型”区的动作（localmodels.ts） */
   connect?: (action: string, code?: string) => Promise<unknown>;
+  /** 系统唤醒 / 网络恢复触发立即重连 */
+  reconnect?: (reason?: string) => void;
+  /** 转发桌面外壳更新关键日志到 relay */
+  appUpdateLog?: (ev: { phase: string; version?: string; current?: string; detail?: string }) => void;
 }
 
 let deps: LocalDeps | undefined;
@@ -115,9 +131,22 @@ export function startLocalIpc(d: LocalDeps) {
         case 'connect':
           if (!d.connect) throw new Error('不支持');
           return reply(true, await d.connect(String(m.action ?? ''), m.code));
+        case 'reconnect':
+          d.reconnect?.(m.reason ? String(m.reason) : undefined);
+          return reply(true);
+        case 'app_update_log':
+          if (d.appUpdateLog && typeof m.phase === 'string' && m.phase) {
+            d.appUpdateLog({
+              phase: m.phase.slice(0, 40),
+              ...(typeof m.version === 'string' ? { version: m.version.slice(0, 40) } : {}),
+              ...(typeof m.current === 'string' ? { current: m.current.slice(0, 40) } : {}),
+              ...(typeof m.detail === 'string' ? { detail: m.detail.slice(0, 300) } : {}),
+            });
+          }
+          return reply(true);
         case 'quit':
           reply(true);
-          return d.quit ? d.quit(String(m.why || '桌面 App 退出').slice(0, 60)) : process.exit(0);
+          return d.quit ? d.quit(String(m.why || '桌面 App 退出').slice(0, 60), m.handoff === true) : process.exit(0);
         default:
           return reply(false, undefined, '未知请求');
       }

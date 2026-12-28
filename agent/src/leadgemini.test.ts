@@ -10,6 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { z } from 'zod';
+import { AGY_EAGER_MAX_BYTES, selectAgyEagerTools } from './agywarm';
+import { awenRoundSpec } from './supervisor';
+import { HAND_TOOLS } from './awenhands';
+import { toolSpecs } from './leadcodex';
+import { supToolAllowed } from '../../shared/protocol';
 import { leadGeminiArgs, leadGeminiMcp, leadGeminiSettings, runLeadGemini } from './leadgemini';
 
 test('参数：stream-json 进出（消息从 stdin 交，进程可以先起好）、不展开斜杠命令、带本轮设置；不跳过权限确认', () => {
@@ -25,11 +30,34 @@ test('参数：stream-json 进出（消息从 stdin 交，进程可以先起好�
 test('MCP 配置和权限：只有本轮的 errand 工具、直接给模型；跑命令、写文件拒掉', () => {
   const m = leadGeminiMcp({ mcp: '/tmp/m.mjs', bridge: { url: 'http://127.0.0.1:1', token: 't' }, tools: ['say', 'create_task'] });
   assert.equal(m.mcpServers.errand.args[0], '/tmp/m.mjs');
-  assert.equal(m.mcpServers.errand.env.ERRAND_LEAD_TOKEN, 't');
+  assert.equal(m.mcpServers.errand.env?.ERRAND_LEAD_TOKEN, 't');
   assert.deepEqual(m.mcpServers.errand.enabledTools, ['say', 'create_task']);
   assert.deepEqual(m.mcpServers.errand.tools, { say: { eager: true }, create_task: { eager: true } });
+  const m2 = leadGeminiMcp({ mcp: '/tmp/m.mjs', tools: ['post_message', 'cancel_wake'], eagerTools: ['post_message', 'unknown'] });
+  assert.deepEqual(m2.mcpServers.errand.enabledTools, ['post_message', 'cancel_wake']);
+  assert.deepEqual(m2.mcpServers.errand.tools, { post_message: { eager: true } });
   assert.deepEqual(leadGeminiSettings({}), { permissions: { allow: ['mcp(errand/*)'], deny: ['command(*)', 'write_file(*)'] } });
   assert.deepEqual(leadGeminiSettings({ readDir: '/w' }).permissions.allow, ['mcp(errand/*)', 'read_file(/w)']);
+});
+
+test('selectAgyEagerTools：全量聊天工具按字节预算控在阈值内，保 post_message 等核心工具 eager，小工具集全量 eager', () => {
+  const small = [
+    { name: 'post_message', desc: '发消息', schema: { title: z.string() } },
+    { name: 'create_task', desc: '开事项', schema: { title: z.string() } },
+  ];
+  assert.deepEqual(selectAgyEagerTools(small), ['post_message', 'create_task']);
+
+  const allUserTools = [...awenRoundSpec('user', true).tools, ...HAND_TOOLS.filter((t) => supToolAllowed(t.name, 'user'))];
+  const eager = selectAgyEagerTools(allUserTools);
+  assert.ok(eager.includes('post_message'), 'post_message 必须保持 eager');
+  for (const core of ['mark_handled', 'create_task', 'relay_to_task', 'list_tasks', 'read_task', 'ask_user', 'quick_query']) {
+    assert.ok(eager.includes(core), `${core} 必须保持 eager`);
+  }
+  const eagerSet = new Set(eager);
+  const eagerSpecs = toolSpecs(allUserTools.filter((t) => eagerSet.has(t.name)));
+  const eagerBytes = eagerSpecs.reduce((n, s) => n + Buffer.byteLength(JSON.stringify(s), 'utf8'), 0);
+  assert.ok(eagerBytes <= AGY_EAGER_MAX_BYTES, `eager 总字节 ${eagerBytes} 超过预算 ${AGY_EAGER_MAX_BYTES}`);
+  assert.ok(eager.length < allUserTools.length, '超预算时应把低频工具降为 lazy，避免 agy 静默淘汰最大工具');
 });
 
 test('没装 Antigravity CLI：直接说清楚', async () => {

@@ -1,21 +1,19 @@
-// 新用户第一次用 Awen：聊天式报到（用户 12-20 选的方案 A，交互稿 docs/mockups/first-run-*.html，清单 docs/first-run-onboarding-cleanup.md）。
+// 新用户第一次用 Awen（12-22 用户定的方案 A，说明见 docs/proposals/awen-felt/；以前的“先问称呼、再问上线前问不问”拿掉了）。
 //
-// Awen 跑在用户自己的电脑上，没接电脑时它回不了话，所以接电脑之前这几句由 relay 按固定的话发：
-//   1. 报到 + 问怎么称呼 → 回答写进「我的规矩」
-//   2. 合并上线前要不要先问 → 设 shipAsk（系统按它决定要不要自动推进）+ 写规矩
-//   3. 带一张“把电脑接进来”卡片（网页 onboard.js 画，用现有的配对接口）
-// 电脑接上（第一台电脑报上项目）以后交给真 Awen：系统把“接上了、有哪些项目”交给她用自己的话说（sayAsAwen），
-// 附一个只看不改的小事按钮；之后怎么带、怎么交差都按规矩由她自己判断，这里不写死。
-// 模型三家平权 + 共享订阅（用户 12-20 选的方案 A，交互稿 docs/mockups/onboard-models-mobile.html，清单 docs/onboard-models-plan.md 第二节）：
-//   “记下了”那句里提一下有没有人共享给你；电脑接上后按“自己接好了 / 只有别人共享的 / 还没有”三种说：
-//   自己接好了交给 Awen 说；另外两种 Awen 自己的模型用不了、回不了话，照原话发（共享的直接给“开事项”按钮，还没有的带一张“接一家模型”卡，onboard.js 画）。
-// 只有凭邀请新注册的账号（needsSetup）走这一遍；走到电脑接上就清掉标记。答非所问（长句、像在交代事情）就不再追问，直接引到接电脑。
-// 纯逻辑放这里（依赖从 server.ts 传进来，方便测试），server.ts 只做接线。
+// Awen 跑在用户自己的电脑上，没接电脑、也没人共享型号时她回不了话。这段时间系统只做两件事，不猜用户的意思、不替他写规矩：
+//   1. 开场：说清能替他干什么，带一张“把电脑接进来”卡片（网页 onboard.js 画，用现有的配对接口）；合并上线前先问他，是默认规矩
+//   2. 他说了什么都留着，回一句“留着了”；电脑接上后真的 Awen 第一件先回这些
+// 电脑接上（报上项目、接好了模型）：系统说一句“接上了，我先看一眼”，然后叫醒真的 Awen 跑带工具的一轮（wake），由她看过项目再开口。
+// 她一直没说上话（这一轮出错、超时）才照模板发，见 tick。
+// 模型三家平权 + 共享订阅（docs/onboard-models-plan.md 第二节）：自己一家都没接时照原话发——有人共享的给“开事项”按钮，
+// 没有的带一张“接一家模型”卡（onboard.js 画），等他接好了再叫醒 Awen。
+// 只有凭邀请新注册的账号（needsSetup）走这一遍。纯逻辑放这里（依赖从 server.ts 传进来，方便测试），server.ts 只做接线。
 import fs from 'node:fs';
 import path from 'node:path';
 import { addLines, SHIP_ASK_RULE } from './awendefaults';
 
-export type Step = 'name' | 'ship' | 'pair' | 'done';
+/** pair 等接电脑 / models 电脑接上了、还没接模型 / done 走完了（name、ship 是老版本存下的，当 pair） */
+export type Step = 'pair' | 'models' | 'done';
 
 export interface SupMsg {
   kind: 'sup_msg';
@@ -33,7 +31,6 @@ export interface FirstRunDeps {
   dataDir: string;
   /** 账号是不是还没走过第一次引导（accounts 的 needsSetup） */
   isNew(acc: string): boolean;
-  username(acc: string): string;
   /** 已经接上过的电脑（在线的排前面）和它们的项目名 */
   machines(acc: string): { name: string; projects: string[] }[];
   memText(acc: string): string;
@@ -41,8 +38,18 @@ export interface FirstRunDeps {
   setShipAsk(acc: string, on: boolean): void;
   /** 照原话发进 Awen 聊天 */
   post(acc: string, body: SupMsg): void;
-  /** 交给 Awen 用自己的话说（她不在就照原话发） */
-  voice(acc: string, body: SupMsg): void;
+  /** 叫醒真的 Awen 跑带工具的一轮；note 是发生了什么 */
+  wake(acc: string, note: string): void;
+  /** 从 since 起 Awen 自己在聊天里说过话没有 */
+  spoke(acc: string, since: number): boolean;
+  /** 没接电脑也能回（借着别人共享的型号） */
+  /** 她说完第一句，系统接着和他约怎么分工（together.ts）：第一句就别带要他选的 */
+  agree?: (acc: string) => boolean;
+  canReply?(acc: string): boolean;
+  /** Awen 现在有型号能跑（登录状态一直查不出来、但没说用不了的也算）：别让她一直等着 */
+  usable?(acc: string): boolean;
+  /** 她正在跑一轮（看项目看得久）：先不照模板发 */
+  busy?(acc: string): boolean;
   /** 引导走完：清掉 needsSetup */
   finish(acc: string): void;
   /** 自己电脑上接好了哪几家（标签，如 Claude、ChatGPT）；null = 电脑还没报上来（等一会儿再看）；'unknown' = 老电脑端不报，照以前交给 Awen */
@@ -53,67 +60,52 @@ export interface FirstRunDeps {
   readyDelayMs?: number;
 }
 
-interface State { step: Step; at: number }
-
-export const SHIP_AUTO_RULE = '测试过了就直接合并、推送、部署，结果告诉我。';
-export const OPT_SHIP_ASK = '先问我';
-export const OPT_SHIP_AUTO = '测试过了直接上';
-export const OPT_ANY_NAME = '随便叫';
-
-/** 称呼：只认短短一句（“叫我在成”“老刘”“随便”）；长句、像在交代事情的返回 null */
-export function parseName(text: string): { name: string } | null {
-  const t = String(text ?? '').trim().replace(/[。.!！~～]+$/, '');
-  if (!t || t.length > 16 || /\n/.test(t)) return null;
-  if (/^(随便|都行|无所谓|不用|随你)/.test(t)) return { name: '' };
-  const n = t.replace(/^(你)?(就)?(叫|喊|称呼)我/, '').replace(/(就)?(行|好|可以)(了|吧)?$/, '').replace(/吧$/, '').trim();
-  if (!n || n.length > 8 || /[，,；;：:？?]/.test(n)) return null;
-  if (/(帮|给我|开个|事项|改一下|查一下|看看|怎么|什么|为什么|能不能|可以吗)/.test(n)) return null;
-  return { name: n };
+interface State {
+  step: Step;
+  at: number;
+  /** 接电脑前他说过的话（留给 Awen 第一件回） */
+  kept?: string[];
+  /** 已经叫醒 Awen，等她开口：她一直没说上话就照模板发 */
+  first?: { at: number; name: string; projects: string[] };
+  machine?: { name: string; projects: string[] };
 }
 
-/** 合并上线前问不问：'ask' / 'auto'；认不出（长句、在说别的）返回 null */
-export function parseShip(text: string): 'ask' | 'auto' | null {
-  const t = String(text ?? '').trim();
-  if (t === OPT_SHIP_ASK) return 'ask';
-  if (t === OPT_SHIP_AUTO) return 'auto';
-  if (!t || t.length > 24) return null;
-  if (/(不用问|别问|不用先问|直接(上|合|部署|发)|自动|测试过了?就?(直接|上)|不用管)/.test(t)) return 'auto';
-  if (/(问|确认|先说|看看再|我定|我点)/.test(t) || /^(要|好|嗯|行|对|是的?|可以)$/.test(t)) return 'ask';
-  return null;
-}
+/** 叫醒 Awen 后最多等这么久，还没开口就照模板发 */
+export const FIRST_WAIT_MS = Number(process.env.AWEN_FIRST_WAIT_MS) || 4 * 60_000;
 
-export function nameRule(name: string) {
-  return name ? `叫我${name}就行。` : '不用特意称呼我。';
-}
-
-export function openingMsg(username: string): SupMsg {
-  const u = String(username || '').trim();
+export function openingMsg(hasMachine: boolean, shared: SharedPick[] = []): SupMsg {
+  const share = shareLine(shared);
   return {
     kind: 'sup_msg',
     title: '你好，我是 Awen',
     text: [
-      '你好，我是 Awen，以后就跟着你了。',
-      '平时有事就在这儿跟我说，打字、语音都行。真要动手的活，我开个**事项**交给执行 AI 在你电脑上做，我在前面盯着、替你把关。',
-      '常规的事我自己定；要你授权、拍板或者验收的，我才放进**「待你处理」**，不会老来烦你。',
-      '先认识一下：我怎么称呼你？',
+      '你好，我是 Awen。',
+      '你把事丢给我，我去办，办完给你看结果。哪些要先问你、哪些我自己定，接上后咱们约好。',
+      '比如：改一改网站、把一张表算清楚、别人发来的消息先备好回复，或者随口丢一件怕忘的事。',
+      ...(share ? [share] : []),
+      hasMachine ? '你的电脑已经接进来了，我先去看一眼。' : '我在你自己的电脑上干活。先把它接上，两三分钟：',
     ].join('\n\n'),
-    options: [...(u && u.length <= 8 ? [{ label: `叫我${u}` }] : []), { label: OPT_ANY_NAME }],
-    firstRun: {},
+    firstRun: hasMachine ? {} : { pair: true },
   };
 }
 
-export function nameMsg(name: string, rule: string): SupMsg {
-  return {
-    kind: 'sup_msg',
-    title: name ? `好嘞，${name}` : '好嘞',
-    text: [
-      name ? `好嘞，${name}。` : '好嘞。',
-      '你刚才这句我记进「我的规矩」了（就是下面那条）。以后你跟我说的做法、纠正我的地方，我都这么记，越用越顺手。哪条不对，点进去改，或者直接跟我说“那条不对”。',
-      '再问一个：以后改完东西要合并、上线，要不要先问你一声？',
-    ].join('\n\n'),
-    options: [{ label: OPT_SHIP_ASK }, { label: OPT_SHIP_AUTO }],
-    firstRun: { rule },
-  };
+/** 还没接电脑时他说的话：留着，不猜 */
+export const keptMsg = (again: boolean): SupMsg => ({
+  kind: 'sup_msg',
+  title: again ? '也留着了' : '这句我留着了',
+  text: again ? '也留着了。' : '这句我留着了，电脑一接上，第一件就回你。',
+});
+
+/** 叫醒 Awen 时交给她的：刚发生了什么 */
+export function firstNote(machine: string, projects: string[], kept: string[], agree = false): string {
+  return [
+    `用户刚把第一台电脑「${machine}」接进来，他只看到过系统发的固定开场，这是你第一次真的跟他说话。`,
+    projects.length
+      ? `这台电脑上的项目：${projects.slice(0, 8).join('、')}。先只读看看里面现在的情况，再跟他说看到的一两件具体的事（用他看得懂的话）${agree ? '。你说完，系统接着问他三句怎么分工（带按钮），约好了会再叫你建议先办哪件，所以这一条先别问他要选的、别带按钮。' : '、你建议先办哪件，配上能直接点的按钮。'}`
+      : '这台电脑上还没有项目。',
+    kept.length ? `接电脑前他说过：${kept.map((x) => `「${x}」`).join('、')}，系统回他“接上后第一件就回你”。` : '',
+    agree ? '' : '还不知道怎么称呼他。',
+  ].filter(Boolean).join('');
 }
 
 /** 有人共享给你：说一句谁、哪台电脑、哪些型号 */
@@ -124,34 +116,6 @@ export function shareLine(shared: SharedPick[]): string {
   const models = ok.filter((x) => x.owner === first.owner).map((x) => x.model);
   const others = new Set(ok.map((x) => x.owner)).size - 1;
   return `对了，**${first.owner}**${others > 0 ? ` 等 ${others + 1} 个人` : ''}已经把${first.machine ? `他 ${first.machine} 上的 ` : ''}${models.slice(0, 3).join('、')}${models.length > 3 ? ` 等 ${models.length} 个型号` : ''} 共享给你了。所以就算你自己没有会员，电脑接上也能开工。`;
-}
-
-export function shipMsg(rule: string, hasMachine: boolean, shared: SharedPick[] = []): SupMsg {
-  const share = shareLine(shared);
-  return {
-    kind: 'sup_msg',
-    title: '记下了',
-    text: [
-      '记下了。「我的规矩」就是一份短文，在「设置 › 我的规矩」里，你自己也能改；新账号还自带几条默认做法，也都能改、能删。',
-      ...(share ? [share] : []),
-      hasMachine
-        ? '你的电脑已经接进来了，我这就去看看上面有哪些项目。'
-        : '接下来要真干活，得把你的电脑接进来：活都在你自己电脑上跑，代码不出你的电脑。照下面三步来，两三分钟的事。',
-    ].join('\n\n'),
-    firstRun: { rule, ...(hasMachine ? {} : { pair: true }) },
-  };
-}
-
-/** 答非所问（在交代事情）：不再追问，引到接电脑；这句话留着，电脑接上后 Awen 会接着办 */
-export function skipMsg(hasMachine: boolean): SupMsg {
-  return {
-    kind: 'sup_msg',
-    title: '这件事我先记着',
-    text: hasMachine
-      ? '这件事我先记着，电脑上的 Awen 一跑起来就去办。'
-      : '这件事我先记着。要真动手，得先把你的电脑接进来：活都在你自己电脑上跑。照下面三步来，接上我就去办。',
-    ...(hasMachine ? {} : { firstRun: { pair: true } }),
-  };
 }
 
 export const OPT_OWN_MODEL = '接我自己的会员';
@@ -191,8 +155,8 @@ export function ownModelsOf(ms: OwnMachine[]): string[] | null | 'unknown' {
 
 /** 自己接好的几家怎么说 */
 function ownLine(own: string[]): string {
-  if (own.length > 1) return `电脑上 ${own.map((x) => `**${x}**`).join('、')} 都接好了，我和执行 AI 就用这几家，一家额度用完换另一家，不用你管。`;
-  return `电脑上 **${own[0]}** 接好了，我和执行 AI 就用它干活。以后想多接一家（一家额度用完换另一家），在「设置 › AI 模型」里点一下就行。`;
+  if (own.length > 1) return `电脑上 ${own.map((x) => `**${x}**`).join('、')} 都接好了，我聊起来和办事项就用这几家，一家额度用完换另一家，不用你管。`;
+  return `电脑上 **${own[0]}** 接好了，我聊起来和办事项就用它。以后想多接一家（一家额度用完换另一家），在「设置 › AI 模型」里点一下就行。`;
 }
 
 /**
@@ -214,8 +178,8 @@ export function readyMsg(machine: string, projects: string[], own: string[] | 'u
     return {
       kind: 'sup_msg',
       title,
-      text: [base, ...ownText, `来试件最轻的：只看不改，跑一圈你就知道平时怎么交代事了。比如让我看看 ${first} 这周都改了啥，或者你自己说一件。`].join('\n\n'),
-      options: [{ label: `看看 ${first} 这周都改了啥` }],
+      text: [base, ...ownText, `先来件最轻的：我看看 ${first} 现在缺什么、哪里能改进，只看不动。或者你直接说一件。`].join('\n\n'),
+      options: [{ label: `看看 ${first} 哪里能改进` }],
       firstRun: {},
       awen: true,
     };
@@ -228,7 +192,7 @@ export function readyMsg(machine: string, projects: string[], own: string[] | 'u
       text: [
         base,
         `你这台电脑上还没接模型，先用 **${s.owner} 共享的 ${s.model}** 干活：它在${s.machine ? `他的 ${s.machine} ` : '他电脑'}上想，改文件、跑测试都在你这台电脑上，每次写入先问你。想接自己的会员，在「设置 › AI 模型」里点一下就行。`,
-        ...(ps.length ? [`来试件最轻的：只看不改，比如让它看看 ${first} 这周都改了啥。点下面开个事项，型号已经选好了。`] : []),
+        ...(ps.length ? [`先来件最轻的：让它看看 ${first} 哪里能改进，只看不动。点下面开个事项，型号已经选好了。`] : []),
       ].join('\n\n'),
       options: [{ label: `用 ${s.owner} 的 ${s.model} 开个事项`, href: '#/t/new/peer/' + encodeURIComponent(s.id) }, { label: OPT_OWN_MODEL, href: '#/settings/models' }],
       firstRun: {},
@@ -240,12 +204,14 @@ export function readyMsg(machine: string, projects: string[], own: string[] | 'u
     title,
     text: [
       base,
-      '还差一步：电脑上还没接任何一家模型，我和执行 AI 暂时都动不了脑子。Claude、ChatGPT、Gemini 接任一家就行，ChatGPT 和 Gemini 在手机上就能登录完；没有会员，也可以找有会员的人共享给你。先不接也行，以后在「设置 › AI 模型」里接。',
+      '还差一步：电脑上还没接任何一家模型，我暂时还动不了脑子。Claude、ChatGPT、Gemini 接任一家就行，ChatGPT 和 Gemini 在手机上就能登录完；没有会员，也可以找有会员的人共享给你。先不接也行，以后在「设置 › AI 模型」里接。',
     ].join('\n\n'),
     firstRun: { models: true },
     awen: false,
   };
 }
+
+const KEEP_MAX = 5;
 
 export class FirstRun {
   private file: string;
@@ -253,79 +219,62 @@ export class FirstRun {
   constructor(private d: FirstRunDeps) {
     this.file = path.join(d.dataDir, 'firstrun.json');
     try { this.st = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { this.st = {}; }
+    // 老版本停在“问称呼 / 问上线前问不问”的：当成等接电脑
+    for (const s of Object.values(this.st)) if (!['pair', 'models', 'done'].includes(s.step)) s.step = 'pair';
   }
   private save() {
     try { fs.writeFileSync(this.file, JSON.stringify(this.st)); } catch (err) { console.warn('[firstrun] 存不上', err); }
   }
   step(acc: string): Step | undefined { return this.st[acc]?.step; }
-  private set(acc: string, step: Step) { this.st[acc] = { ...this.st[acc], step, at: Date.now() }; this.save(); }
+  private set(acc: string, patch: Partial<State>) { this.st[acc] = { ...this.st[acc], at: Date.now(), ...patch } as State; this.save(); }
 
-  /** 网页打开时调：新账号还没开始就发报到消息。返回这次有没有发 */
+  /** 网页打开时调：新账号还没开始就发开场。返回这次有没有发 */
   start(acc: string): boolean {
     if (this.st[acc] || !this.d.isNew(acc)) return false;
-    this.set(acc, 'name');
-    this.d.post(acc, openingMsg(this.d.username(acc)));
+    this.set(acc, { step: 'pair' });
+    // 上线前先问，是默认：写进规矩看得见、能改，开关跟着开
+    this.d.setShipAsk(acc, true);
+    const cur = this.d.memText(acc), next = addLines(cur, [SHIP_ASK_RULE]);
+    if (next !== cur) this.d.memSet(acc, next);
+    const m = this.d.machines(acc)[0];
+    this.d.post(acc, openingMsg(!!m, this.d.shared?.(acc) ?? []));
+    if (m) this.ready(acc, m.name, m.projects);
     return true;
   }
 
-  private addRule(acc: string, line: string) {
-    const cur = this.d.memText(acc);
-    const next = addLines(cur, [line]);
-    if (next !== cur) this.d.memSet(acc, next);
-  }
-
-  /** 引导到接电脑这一步（已经有电脑就直接交给 Awen） */
-  private toPair(acc: string) {
-    this.set(acc, 'pair');
-    const m = this.d.machines(acc)[0];
-    if (m) this.ready(acc, m.name, m.projects);
-  }
-
   /**
-   * 用户在 Awen 聊天里说了一句（自己打的或点的按钮）。
-   * handled：引导接住了这句（是对问题的回答），不用再交给 Awen；keep：引导回了话，这句留给电脑接上后的 Awen；pass：照常走
+   * 用户在 Awen 聊天里说了一句。keep：留给电脑接上后的 Awen（这里回了一句“留着了”）；pass：照常走
    */
-  onUser(acc: string, text: string): 'handled' | 'keep' | 'pass' {
+  onUser(acc: string, text: string): 'keep' | 'pass' {
     const s = this.st[acc];
-    if (!s || s.step === 'done' || s.step === 'pair') return 'pass';
-    const has = this.d.machines(acc).length > 0;
-    if (s.step === 'name') {
-      const n = parseName(text);
-      if (!n) {
-        this.d.post(acc, skipMsg(has));
-        this.toPair(acc);
-        return has ? 'pass' : 'keep';
-      }
-      const rule = nameRule(n.name);
-      this.addRule(acc, rule);
-      this.set(acc, 'ship');
-      this.d.post(acc, nameMsg(n.name, rule));
-      return 'handled';
-    }
-    // ship
-    const v = parseShip(text);
-    if (!v) {
-      this.d.post(acc, skipMsg(has));
-      this.toPair(acc);
-      return has ? 'pass' : 'keep';
-    }
-    const rule = v === 'ask' ? SHIP_ASK_RULE : SHIP_AUTO_RULE;
-    this.d.setShipAsk(acc, v === 'ask');
-    this.addRule(acc, rule);
-    this.d.post(acc, shipMsg(rule, has, this.d.shared?.(acc) ?? []));
-    this.toPair(acc);
-    return 'handled';
+    if (!s || s.step === 'done' || this.d.canReply?.(acc)) return 'pass';
+    const kept = s.kept ?? [];
+    this.set(acc, { kept: [...kept, String(text).replace(/\s+/g, ' ').trim().slice(0, 200)].slice(-KEEP_MAX) });
+    // 电脑已经连上、正在等它报模型：马上就轮到 Awen，不用再说
+    if (s.step === 'models' || !this.d.machines(acc).length) this.d.post(acc, s.step === 'models'
+      ? { kind: 'sup_msg', title: '留着了', text: '留着了。接好一家模型，我就来回你。' } : keptMsg(kept.length > 0));
+    return 'keep';
+  }
+
+  /** 还在引导、或者叫醒了她还没开过口 */
+  unsettled(acc: string): boolean {
+    const s = this.st[acc];
+    return !!s && (s.step !== 'done' || !!s.first);
+  }
+
+  /** 电脑还没接好、模型还没报上来：先不叫 Awen（不然用默认型号空跑一轮、报一句“首选不可用”），接好了 begin 一次叫醒 */
+  holding(acc: string): boolean {
+    const s = this.st[acc];
+    return !!s && s.step !== 'done' && !this.d.canReply?.(acc);
   }
 
   private timers = new Map<string, NodeJS.Timeout>();
 
-  /** 电脑连上并报了项目：还在引导里的，过一会儿交给 Awen 说“接上了” */
-  machineReady(acc: string, name: string, projects: { name?: string }[]) {
-    const s = this.st[acc];
-    if (!s || s.step === 'done') return;
-    // 还在回答问题（先在电脑上配好才打开网页的）：答完问题走到接电脑那步时再说（toPair）
-    if (s.step !== 'pair') return;
-    const ps = (projects ?? []).map((p) => String(p?.name ?? '')).filter(Boolean);
+  /** 电脑连上并报了项目：还在引导里的，过一会儿叫醒 Awen */
+  machineReady(acc: string, name: string, projects: { name?: string; chat?: boolean }[]) {
+    if (this.st[acc]?.step !== 'pair') return;
+    // “普通对话”是内置的，不是用户的项目
+    const ps = (projects ?? []).filter((p) => !p?.chat).map((p) => String(p?.name ?? '')).filter(Boolean);
     clearTimeout(this.timers.get(acc));
     this.timers.set(acc, setTimeout(() => {
       this.timers.delete(acc);
@@ -341,20 +290,51 @@ export class FirstRun {
     const own = this.d.models ? this.d.models(acc) : [];
     const step = this.d.readyDelayMs ?? 2500;
     if (!this.waitFrom.has(acc)) this.waitFrom.set(acc, Date.now());
-    if (own === null && Date.now() - this.waitFrom.get(acc)! < step * 8) {
+    // 报了接着哪家、但型号还没查完，这会儿叫醒她只会报一句“用不了”：一样再等等
+    const loading = own === null || ((own === 'unknown' || own.length > 0) && this.d.usable?.(acc) === false);
+    if (loading && Date.now() - this.waitFrom.get(acc)! < step * 8) {
       clearTimeout(this.timers.get(acc));
       this.timers.set(acc, setTimeout(() => {
         this.timers.delete(acc);
-        if (this.st[acc]?.step !== 'done') this.ready(acc, name, projects);
+        if (this.st[acc]?.step === 'pair') this.ready(acc, name, projects);
       }, step));
       return;
     }
     this.waitFrom.delete(acc);
-    this.st[acc] = { step: 'done', at: Date.now() };
-    this.save();
     this.d.finish(acc);
-    const { awen, ...msg } = readyMsg(name, projects, own ?? [], this.d.shared?.(acc) ?? []);
-    if (awen) this.d.voice(acc, msg);
-    else this.d.post(acc, msg);
+    if (own === 'unknown' || own?.length || this.d.usable?.(acc)) {
+      this.d.post(acc, { kind: 'sup_msg', title: `${name} 接上了`, text: projects.length ? `${name} 接上了。我先看一眼上面的 ${projects.slice(0, 3).join('、')}${projects.length > 3 ? ` 等 ${projects.length} 个项目` : ''}。` : `${name} 接上了。` });
+      return this.begin(acc, name, projects);
+    }
+    const { awen: _a, ...msg } = readyMsg(name, projects, [], this.d.shared?.(acc) ?? []);
+    this.d.post(acc, msg);
+    // 有人共享的已经能干活；一家都没有的，接好了再叫醒 Awen
+    if (msg.firstRun?.models) this.set(acc, { step: 'models', machine: { name, projects } });
+    else this.set(acc, { step: 'done' });
+  }
+
+  /** 叫醒真的 Awen */
+  private begin(acc: string, name: string, projects: string[]) {
+    const kept = this.st[acc]?.kept ?? [];
+    this.set(acc, { step: 'done', first: { at: Date.now(), name, projects }, machine: undefined, kept: undefined });
+    this.d.wake(acc, firstNote(name, projects, kept, this.d.agree?.(acc)));
+  }
+
+  /** 隔几秒走一次：模型接好了就叫醒 Awen；叫醒了却一直没开口的，照模板发 */
+  tick(now = Date.now()) {
+    for (const [acc, s] of Object.entries(this.st)) {
+      if (s.step === 'models') {
+        const own = this.d.models?.(acc);
+        if (own === 'unknown' || own?.length || this.d.usable?.(acc)) this.begin(acc, s.machine?.name ?? this.d.machines(acc)[0]?.name ?? '电脑', s.machine?.projects ?? this.d.machines(acc)[0]?.projects ?? []);
+      } else if (s.first) {
+        const f = s.first;
+        const spoke = this.d.spoke(acc, f.at);
+        if (!spoke && (now - f.at < FIRST_WAIT_MS || (now - f.at < FIRST_WAIT_MS * 3 && this.d.busy?.(acc)))) continue;
+        this.set(acc, { first: undefined });
+        if (spoke) continue;
+        const { awen: _a, ...msg } = readyMsg(f.name, f.projects, this.d.models?.(acc) ?? 'unknown', this.d.shared?.(acc) ?? []);
+        this.d.post(acc, msg);
+      }
+    }
   }
 }

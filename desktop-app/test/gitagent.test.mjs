@@ -213,7 +213,7 @@ test('接管（Windows）：已有单独的 start.ps1 循环在跑 → 结束循
   assert.ok(alive(oldPid));
   assert.equal((await holdMutex()).held, false, '循环拿着锁');
   const logs = [];
-  const { h, events, statuses } = newHost(dir, { takeover: () => stopStandalone({ dirs: [dir], waitMs: 15_000, log: (...a) => logs.push(a.join(' ')) }) });
+  const { h, events, statuses } = newHost(dir, { takeover: () => stopStandalone({ policy: { git: dir }, dirs: [dir], waitMs: 15_000, log: (...a) => logs.push(a.join(' ')) }) });
   h.start();
   await until(() => statuses.some((s) => s && s.online), 60_000, '接管后 App 起的接活程序报状态');
   assert.equal(alive(loop.pid), false, 'start.ps1 循环被结束了');
@@ -234,7 +234,7 @@ test('接管：原来的接活程序不认 handover-request（旧版）就整棵
   const loop = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'start.ps1')], { cwd: dir, env: { ...process.env, ERRAND_LOOP_SLEEP_S: '1' }, stdio: 'ignore', windowsHide: true });
   await until(() => fs.existsSync(path.join(dir, '.local', 'agent.pid')), 30_000, 'start.ps1 循环起来');
   const oldPid = Number(fs.readFileSync(path.join(dir, '.local', 'agent.pid'), 'utf8').replace(/^\uFEFF/, '').trim());
-  const r = await stopStandalone({ dirs: [dir], waitMs: 2000 });
+  const r = await stopStandalone({ policy: { git: dir }, dirs: [dir], waitMs: 2000 });
   assert.deepEqual([r.loops, r.agents, r.forced], [1, 1, 1]);
   await until(() => !alive(oldPid), 10_000, '旧接活程序被结束');
   assert.equal(alive(loop.pid), false);

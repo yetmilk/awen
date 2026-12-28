@@ -9,7 +9,7 @@ import type { PeerCommand } from '../../shared/collaboration';
 function fixture(t: import('node:test').TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peer-relay-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const link = (accountId: string) => ({ key:accountId + ':mac', accountId, ws:{}, features:['peer_tools_v1'], name:'mac' });
+  const link = (accountId: string) => ({ key:accountId + ':mac', accountId, ws:{} as object | null, features:['peer_tools_v1'], name:'mac' });
   const a = link('owner'), b = link('guest');
   const log: { account: string; msg: PeerCommand | { t: 'stop' } }[] = [];
   const deps: ConstructorParameters<typeof Collaboration>[0] = {
@@ -136,4 +136,17 @@ test('重新配对的同名模型电脑不能沿用先前授权', t => {
   const { id } = peers.view('guest').incoming.find(x => x.automatic)!;
   Object.assign(a, { tokenId: 'second' });
   assert.throws(() => peers.choice('guest', b, id), /重新配对/);
+});
+
+test('项目电脑中途断开时回调 guestLost，明确记录协作断开原因', t => {
+  const { peers, b, start, deps } = fixture(t);
+  const lost: { sessionId: string; text: string; error: boolean }[] = [];
+  deps.guestLost = (sessionId, text, error) => lost.push({ sessionId, text, error });
+  start();
+  b.ws = null;
+  peers.sweep();
+  assert.equal(lost.length, 1);
+  assert.equal(lost[0].sessionId, 's');
+  assert.equal(lost[0].error, true);
+  assert.match(lost[0].text, /你的电脑断开了/);
 });

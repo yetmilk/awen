@@ -16,7 +16,7 @@ test('分类：显式 kind 为准；没写时挂在待办上的算 todo，否则
   assert.equal(w.set('u', { at: NOW + 3600_000, todoId: 't1', note: '备材料' }, NOW).kind, 'todo');
   const x = w.set('u', { daily: '21:00', note: '收尾', kind: 'todo' }, NOW);
   assert.equal(w.set('u', { id: x.id, daily: '21:30', note: '收尾' }, NOW).kind, 'todo');
-  assert.throws(() => w.set('u', { daily: '10:00', note: 'x', kind: 'life' }, NOW), /kind 只能是 todo 或 other/);
+  assert.throws(() => w.set('u', { daily: '10:00', note: 'x', kind: 'life' }, NOW), /kind 只能是 todo、watch 或 other/);
 });
 
 test('旧数据没 kind：读盘时按待办 / 其他归好（线上 12-21 那三条）', () => {
@@ -53,7 +53,7 @@ test('一张表：Awen 挂的、待办上没叫过的叫醒、没关的事项回
   const v = wakeBoard({
     wakes: [{ id: 'k2', daily: '21:00', note: '收尾', kind: 'todo', createdAt: 1 }, { id: 'k1', daily: '20:00', note: '健身', createdAt: 1 }],
     todos: [
-      { id: 't1', title: '定鼠王 Boss 方案', wake: { at: NOW + 5000, note: '备材料' } },
+      { id: 't1', title: '定狼王 Boss 方案', wake: { at: NOW + 5000, note: '备材料' } },
       { id: 't2', title: '叫过了', wake: { at: NOW - 5000, firedAt: NOW - 5000 } },
       { id: 't3', title: '做完了', done: true, wake: { at: NOW + 5000 } },
     ],
@@ -64,7 +64,7 @@ test('一张表：Awen 挂的、待办上没叫过的叫醒、没关的事项回
   });
   assert.deepEqual(v.map((x) => x.id), ['w:k1', 'w:k2', 't:t1', 'f:x1:f1']);
   assert.deepEqual(v.map((x) => x.kind), ['other', 'todo', 'todo', 'follow']);
-  assert.equal(v[2].todoTitle, '定鼠王 Boss 方案');
+  assert.equal(v[2].todoTitle, '定狼王 Boss 方案');
   assert.equal(v[3].after, 'restart');
   assert.equal(v[3].taskNo, 7);
 });

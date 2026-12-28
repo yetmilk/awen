@@ -4,7 +4,6 @@
 // - OpenAI：调 Responses API（要 API Key），开它自带的 web_search，结构化输出按 RESEARCH_SCHEMA。
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { AgentToRelay, RelayToAgent } from '../../shared/protocol';
@@ -12,8 +11,9 @@ import { RESEARCH_SCHEMA, cleanResearchOutput, researchPrompt, type Avail, type 
 import type { ClaudeAccounts } from './accounts';
 import type { AgentConfig } from './config';
 import { openAiAuth } from './providers';
+import { LOCAL_DIR } from './appdir';
 
-const RESEARCH_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/research');
+const RESEARCH_DIR = path.join(LOCAL_DIR, 'research');
 const TIMEOUT_MS = 15 * 60_000;
 const CLAUDE_MODEL = 'opus';
 /** OpenAI 调研用的型号：config 里 openai.researchModel 指定，否则用 API Key 列表里第一个 gpt 文字型号（列表按新的在前） */

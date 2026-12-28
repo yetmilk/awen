@@ -47,11 +47,32 @@ export interface GeminiQuota {
 /** 授权码的样子（Google 的一般是 4/0A… 这种） */
 export const GEMINI_CODE_RE = /^(?:[\w\-/.~]{10,300}|https:\/\/antigravity\.google\/oauth-callback\?\S{10,2000})$/;
 
-/** Gemini 这一轮不能插话：排到下一轮 */
-export const GEMINI_QUEUE_ONLY = 'Gemini 不支持中途插话，这条排到这一轮做完后发';
+/** Gemini 这一轮未开启交互插话：排到下一轮 */
+export const GEMINI_QUEUE_ONLY = '本轮 Gemini 未开启插话';
 
 /** 型号交给 Antigravity CLI 跑（gemini-4-carbon-high、gemini-4-neon-xhigh 这些也是 gemini- 开头） */
 export const isGeminiId = (id: string | undefined) => !!id && /^(gemini|gemma)-/i.test(id);
+
+/** Antigravity CLI / Gemini 媒体内联体积超限（如 24MB / 25165824）导致会话锁死的错误特征 */
+const MEDIA_BUDGET_RE =
+  /request inline media budget exceeded|request media exceeds limit|mediaresolve:.*(?:budget|exceed|limit)|inline media.*(?:budget|exceed|limit)|total media.*(?:exceed|limit)|(?:media|image) payload.*(?:too large|exceed)/i;
+
+/** 判断报错文本是否属于底层媒体预算超限锁死错误（用于 RPC error / stderr / result.error 等明确错误通道） */
+export function isMediaBudgetError(text?: string): boolean {
+  const s = String(text ?? '').trim();
+  return !!s && MEDIA_BUDGET_RE.test(s);
+}
+
+/**
+ * 识别供应商以普通回复文本吐出的媒体超限终止提示（例如 `⚠ agent executor error: ... mediaresolve: request inline media budget exceeded: ...`）。
+ * 严格限定前缀与长度，避免用户与 AI 正常讨论该报错时误触发切线程。
+ */
+export function terminalMediaBudgetError(text?: string): boolean {
+  const line = String(text ?? '').trim();
+  if (!line || line.length > 1000) return false;
+  if (!/^(?:⚠️?\s*)?(?:agent executor error|error|rpc error|mediaresolve)\b/i.test(line)) return false;
+  return MEDIA_BUDGET_RE.test(line);
+}
 
 export function cleanGeminiQuota(x: unknown): GeminiQuota | undefined {
   if (!x || typeof x !== 'object') return;

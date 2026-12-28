@@ -20,7 +20,7 @@ test('只收工作目录里的图片 / 视频', () => {
   fs.writeFileSync(path.join(ws, 'out/a.png'), PNG);
   fs.writeFileSync(path.join(ws, '.git/x.png'), PNG);
   fs.writeFileSync(path.join(ws, 'out/a.svg'), '<svg/>');
-  fs.writeFileSync(path.join(ws, 'out/a.txt'), 'x');
+  fs.writeFileSync(path.join(ws, 'out/a.exe'), 'x');
   fs.writeFileSync(path.join(ws, 'out/empty.png'), '');
   fs.writeFileSync(path.join(root, 'secret.png'), PNG);
   // Windows 没开开发者模式时普通用户建不了符号链接：那就跳过这一条
@@ -39,7 +39,7 @@ test('只收工作目录里的图片 / 视频', () => {
   if (canLink) assert.throws(() => checkDeliverable(ws, 'out/link.png'), /工作目录/, '符号链接指到外面');
   assert.throws(() => checkDeliverable(ws, '.git/x.png'), /\.git/);
   assert.throws(() => checkDeliverable(ws, 'out/a.svg'), /SVG/);
-  assert.throws(() => checkDeliverable(ws, 'out/a.txt'), /图片或视频/);
+  assert.throws(() => checkDeliverable(ws, 'out/a.exe'), /图片或视频/);
   assert.throws(() => checkDeliverable(ws, 'out/none.png'), /不存在/);
   assert.throws(() => checkDeliverable(ws, 'out/empty.png'), /空/);
   assert.throws(() => checkDeliverable(ws, 'out'), /不是文件/);
@@ -73,7 +73,7 @@ test('快照目录：超过保留天数、超过总量的删掉（先删旧的�
 
 const hasFfmpeg = !!findFfmpeg();
 
-test('图片、视频：快照、封面、帧和时间线、压缩版（H.264 MP4）；重复的只算一次；一次最多 6 件', { skip: !hasFfmpeg && '没有 ffmpeg' }, async () => {
+test('图片、视频：快照、封面、帧和时间线、压缩版（H.264 MP4）；重复的只算一次；一次最多 20 件', { skip: !hasFfmpeg && '没有 ffmpeg' }, async () => {
   const ws = tmp();
   const ff = findFfmpeg()!;
   const run = (args: string[]) => assert.equal(spawnSync(ff, ['-y', '-loglevel', 'error', ...args]).status, 0);
@@ -116,9 +116,9 @@ test('图片、视频：快照、封面、帧和时间线、压缩版（H.264 MP
     const head = fs.readFileSync(vid.play!).subarray(0, 4096).toString('latin1');
     assert.ok(head.indexOf('moov') >= 0 && head.indexOf('moov') < head.indexOf('mdat') || head.indexOf('mdat') < 0, 'faststart');
 
-    const many = await prepareDeliverables(ws, sid, Array.from({ length: 8 }, () => ({ path: 'small.png' })));
+    const many = await prepareDeliverables(ws, sid, Array.from({ length: 21 }, () => ({ path: 'small.png' })));
     assert.equal(many.items.length, 1);
-    assert.match(many.errors[0], /一次最多交 6 件/);
+    assert.match(many.errors[0], /一次最多交 20 件/);
   } finally {
     for (const it of r.items) fs.rmSync(path.dirname(it.path!), { recursive: true, force: true });
   }
@@ -170,4 +170,23 @@ test('大 GIF 截不出第一帧（文件坏了）：照样交 GIF，只是没�
   } finally {
     for (const it of r.items) fs.rmSync(path.dirname(it.path!), { recursive: true, force: true });
   }
+});
+
+test('办公文件快照保留原件，拒绝隐藏目录、密钥、超大文件', async () => {
+  const ws = tmp();
+  fs.mkdirSync(path.join(ws, '.private'));
+  const names = ['答辩.PPTX', '附件.pdf', '清单.xlsx', '总结.docx', '.private/a.pdf', '.a.txt', 'token.txt', 'id_rsa.txt', 'large.pdf'];
+  for (const name of names) fs.writeFileSync(path.join(ws, name), name);
+  fs.truncateSync(path.join(ws, 'large.pdf'), 100 * 1024 * 1024 + 1);
+  const r = await prepareDeliverables(ws, `office${process.pid}`, names.map(path => ({ path })));
+  assert.deepEqual(r.items.map(x => x.name), names.slice(0, 4));
+  assert.equal(r.errors.length, 5);
+  assert.match(r.errors.at(-1)!, /100MB/);
+  for (const x of r.items) {
+    assert.equal(x.kind, 'file');
+    fs.unlinkSync(path.join(ws, x.name));
+    assert.equal(fs.readFileSync(x.path!, 'utf8'), x.name);
+    fs.rmSync(path.dirname(x.path!), { recursive: true });
+  }
+  fs.rmSync(ws, { recursive: true });
 });

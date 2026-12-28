@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { IPty } from 'node-pty';
 import type { AgentTermInfo, AgentToRelay } from '../../shared/protocol';
+import { workerEnv } from './nodeenv';
 
 type PtyModule = typeof import('node-pty');
 
@@ -128,7 +129,7 @@ export class Terminals {
     cols = clampInt(cols, 2, 500, 80);
     rows = clampInt(rows, 1, 200, 24);
     const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) if (v != null) env[k] = v;
+    for (const [k, v] of Object.entries(workerEnv())) if (v != null) env[k] = v;
     Object.assign(env, { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Awen' });
     if (process.platform !== 'win32' && !env.LANG) env.LANG = 'en_US.UTF-8';
     let p: IPty | null = null;

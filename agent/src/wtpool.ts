@@ -13,6 +13,7 @@
 // - 预热：只给“新建一次很慢”的项目（上次 worktree add ≥ slowSec 秒，或跟踪文件 ≥ slowFiles 个）在后台补到 prewarm 个；
 //   Mac 上用 cp -c（APFS clonefile，写时复制，不额外占盘）从主目录克隆缓存目录（Library 等），主目录 Unity 开着时不克隆；
 //   不支持写时复制的盘（Windows 等）不克隆，不会真复制 50GB。
+// - 预热让着内存（wtpoolmem.ts）：可用内存不宽裕不建，途中快见底就停；整台电脑同一时间只预热一个（跨进程靠 wtpool/prewarm.lock），赶不上的不排队，等下次检查。
 // - 上限：每个项目空闲条目 ≤ maxIdle、总占用 ≤ maxGB（按实占统计，见 wtsize.ts：和主目录共享的克隆块不算，克隆后改写变大的部分算）、闲置超过 maxIdleDays 删掉；
 //   磁盘低于预警线时先清池子（diskmonitor.ts）。
 // - 总开关 enabled=false（或环境变量 ERRAND_WT_POOL=0）：不领、不回收、不预热，行为和以前完全一样。
@@ -24,11 +25,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectConfig } from './config';
 import { awenHome } from './datahome';
+import { isMigrating } from './datamove';
 import { worktreeSpaceProblem } from './diskguard';
 import { worktreeFitProblem } from './wtspace';
 import { gitRun, type GitRunOpts } from './git';
 import { removeExternalLinks } from './worktreelinks';
 import { measureDir } from './wtsize';
+import { memPaused, pauseForMem, prewarmMemProblem, watchPrewarmMem } from './wtpoolmem';
 
 // ---------------- 配置 ----------------
 
@@ -202,7 +205,8 @@ export function tryLock(root: string, id: string): (() => void) | undefined {
       let stale = false;
       try {
         const [pid, at] = fs.readFileSync(f, 'utf8').trim().split(/\s+/).map(Number);
-        stale = !pidAlive(pid) || Date.now() - at > 2 * 3600_000;
+        // 写到一半断电 / 磁盘满会留下空锁：没有有效的 pid 和时间，过了几秒还这样就算过期（别抢正在写的）
+        stale = pid > 0 && at > 0 ? !pidAlive(pid) || Date.now() - at > 2 * 3600_000 : Date.now() - fs.statSync(f).mtimeMs > 10_000;
       } catch {
         stale = true;
       }
@@ -544,6 +548,8 @@ function dropDir(main: string, dir: string): Promise<void> {
   return (async () => {
     try {
       if (fs.existsSync(dir)) removeExternalLinks(dir);
+      // 检出途中被杀掉的 git 会留着“正在初始化”的锁，不解开的话 remove / prune 都跳过它，登记一直留在用户的仓库里
+      await tryGit(main, ['worktree', 'unlock', dir]);
       if ((await tryGit(main, ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', dir])) == null && fs.existsSync(dir)) {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       }
@@ -619,6 +625,14 @@ async function sizeEntry(project: ProjectConfig, id: string) {
 
 /** 正在后台预热的项目（.filling 是它的，不当残留删） */
 const warming = new Set<string>();
+const warmingAborts = new Map<string, AbortController>();
+const warmingTasks = new Set<Promise<unknown>>();
+
+/** 中止所有正在进行的后台预热并等它们清理完（数据目录迁移前调用，避免复制中途 wtpool 被改写） */
+export async function stopPrewarms(): Promise<void> {
+  for (const ac of warmingAborts.values()) ac.abort(new Error('正在迁移数据目录'));
+  if (warmingTasks.size) await Promise.allSettled([...warmingTasks]);
+}
 
 /**
  * 清理池子：上次没准备完的 .filling、过期的锁、闲置太久的、超过个数 / 占用上限的（从最旧的删）；
@@ -702,7 +716,7 @@ export function canClone(src: string, dstDir: string): boolean {
 }
 
 /** 把主目录里的缓存目录（Library 等）用 cp -c 克隆进 dir；主目录 Unity 开着时不克隆（免得拷到写了一半的缓存）。返回克隆了哪些 */
-export async function cloneCaches(project: ProjectConfig, dir: string, keep: string[]): Promise<string[]> {
+export async function cloneCaches(project: ProjectConfig, dir: string, keep: string[], signal?: AbortSignal): Promise<string[]> {
   const done: string[] = [];
   const names = keep.filter((k) => validKeep(k) && !/[*?[\\/]/.test(k));
   const todo = names.filter((k) => fs.existsSync(path.join(project.path, k)) && fs.statSync(path.join(project.path, k)).isDirectory() && !fs.existsSync(path.join(dir, k)));
@@ -712,13 +726,14 @@ export async function cloneCaches(project: ProjectConfig, dir: string, keep: str
     return done;
   }
   for (const k of todo) {
+    if (signal?.aborted) break;
     const src = path.join(project.path, k);
     const dst = path.join(dir, k);
     if (!canClone(src, dir)) {
       log({ action: 'clone_skip', project: project.id, dir: k, reason: '这块盘不支持写时复制' });
       continue;
     }
-    const ok = await new Promise<boolean>((resolve) => execFile('cp', ['-c', '-R', src, dst], { timeout: 30 * 60_000 }, (err) => resolve(!err)));
+    const ok = await new Promise<boolean>((resolve) => execFile('cp', ['-c', '-R', src, dst], { timeout: 30 * 60_000, signal }, (err) => resolve(!err)));
     if (ok) done.push(k);
     else {
       fs.rmSync(dst, { recursive: true, force: true });
@@ -728,78 +743,120 @@ export async function cloneCaches(project: ProjectConfig, dir: string, keep: str
   return done;
 }
 
-/** 后台补齐预热条目（同一项目同时只跑一个）；返回补了几个 */
+/** 后台补齐预热条目（整台电脑同一时间只跑一个，已经有在跑的就不跑、不排队）；返回补了几个 */
 export async function prewarm(project: ProjectConfig): Promise<number> {
   const s = poolSettings(project.id);
-  if (project.chat || !s.enabled || s.prewarm <= 0 || warming.has(project.id)) return 0;
-  warming.add(project.id); // 先占上：同一项目同时只跑一个预热
-  let made = 0;
+  if (project.chat || !s.enabled || s.prewarm <= 0 || warming.size || isMigrating()) return 0;
+  // 会话可能跑在别的进程里（sessionhost），光看本进程的 warming 不够，再拿一把整机的锁
+  const base = path.dirname(poolRoot(project));
   try {
-    if (!(await isSlowProject(project))) return 0;
-    const root = poolRoot(project);
-    for (;;) {
-      const u = poolUsage(project);
-      if (u.idle + u.filling >= Math.min(s.prewarm, s.maxIdle) || u.bytes >= s.maxBytes) break;
-      fs.mkdirSync(root, { recursive: true });
-      if (worktreeSpaceProblem(root)) break;
-      // 预热的也按这次要检出的大小估算，放不下就不建（不为预热去回收别的）
-      const fit = await worktreeFitProblem(project.path, root, 'HEAD');
-      if (fit) {
-        log({ action: 'prewarm_skipped', project: project.id, reason: fit });
-        break;
+    fs.mkdirSync(base, { recursive: true });
+  } catch {}
+  const releaseAll = tryLock(base, 'prewarm');
+  if (!releaseAll) return 0;
+  warming.add(project.id);
+  const ac = new AbortController();
+  warmingAborts.set(project.id, ac);
+  const run = (async () => {
+    let made = 0;
+    try {
+      if (!(await isSlowProject(project))) return 0;
+      const root = poolRoot(project);
+      for (;;) {
+        if (isMigrating() || ac.signal.aborted) break;
+        const u = poolUsage(project);
+        if (u.idle + u.filling >= Math.min(s.prewarm, s.maxIdle) || u.bytes >= s.maxBytes) break;
+        fs.mkdirSync(root, { recursive: true });
+        if (worktreeSpaceProblem(root)) break;
+        if (memPaused(base)) break;
+        const tight = await prewarmMemProblem();
+        if (tight) {
+          log({ action: 'prewarm_skipped', project: project.id, reason: tight });
+          break;
+        }
+        // 预热的也按这次要检出的大小估算，放不下就不建（不为预热去回收别的）
+        const fit = await worktreeFitProblem(project.path, root, 'HEAD', { signal: ac.signal });
+        if (fit) {
+          log({ action: 'prewarm_skipped', project: project.id, reason: fit });
+          break;
+        }
+        if (isMigrating() || ac.signal.aborted) break;
+        const id = newId();
+        const filling = path.join(root, id + FILLING);
+        const t0 = Date.now();
+        const release = tryLock(root, id);
+        if (!release) break;
+        let low = '';
+        const unwatch = watchPrewarmMem((why) => {
+          low = why;
+          ac.abort(new Error(why));
+        });
+        try {
+          await gitRun(project.path, ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', filling, 'HEAD'], undefined, { timeoutMs: 45 * 60_000, signal: ac.signal });
+          if (isMigrating() || ac.signal.aborted) throw new Error(low || '正在迁移数据目录');
+          const caches = s.cloneCaches ? await cloneCaches(project, filling, s.keep, ac.signal) : [];
+          if (isMigrating() || ac.signal.aborted) throw new Error(low || '正在迁移数据目录');
+          await withProject(project, () => gitRun(project.path, ['-c', 'core.longpaths=true', 'worktree', 'move', filling, path.join(root, id)], undefined, { signal: ac.signal }));
+          unwatch();
+          const now = Date.now();
+          writeMeta(root, id, { createdAt: now, lastUsedAt: now, from: 'prewarm', caches });
+          log({ action: 'prewarmed', project: project.id, entry: id, ms: now - t0, caches });
+          console.log(`[wtpool] ${project.name} 预热好一个工作目录（${Math.round((now - t0) / 1000)}s${caches.length ? `，克隆了 ${caches.join('、')}` : ''}）`);
+          made++;
+          await sizeEntry(project, id);
+        } catch (err) {
+          unwatch();
+          if (low) {
+            pauseForMem(base);
+            console.log(`[wtpool] ${project.name} 预热停下：${low}`);
+          }
+          log({ action: low ? 'prewarm_stopped' : 'prewarm_failed', project: project.id, error: (err as Error).message });
+          if (!ac.signal.aborted) console.warn(`[wtpool] 预热失败：${(err as Error).message}`);
+          await dropDir(project.path, filling);
+          break;
+        } finally {
+          unwatch();
+          release();
+        }
       }
-      const id = newId();
-      const filling = path.join(root, id + FILLING);
-      const t0 = Date.now();
-      const release = tryLock(root, id);
-      if (!release) break;
-      try {
-        await gitRun(project.path, ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', filling, 'HEAD'], undefined, { timeoutMs: 45 * 60_000 });
-        const caches = s.cloneCaches ? await cloneCaches(project, filling, s.keep) : [];
-        await withProject(project, () => gitRun(project.path, ['-c', 'core.longpaths=true', 'worktree', 'move', filling, path.join(root, id)]));
-        const now = Date.now();
-        writeMeta(root, id, { createdAt: now, lastUsedAt: now, from: 'prewarm', caches });
-        log({ action: 'prewarmed', project: project.id, entry: id, ms: now - t0, caches });
-        console.log(`[wtpool] ${project.name} 预热好一个工作目录（${Math.round((now - t0) / 1000)}s${caches.length ? `，克隆了 ${caches.join('、')}` : ''}）`);
-        made++;
-        await sizeEntry(project, id);
-      } catch (err) {
-        log({ action: 'prewarm_failed', project: project.id, error: (err as Error).message });
-        console.warn(`[wtpool] 预热失败：${(err as Error).message}`);
-        await dropDir(project.path, filling);
-        break;
-      } finally {
-        release();
-      }
+    } finally {
+      releaseAll();
+      warming.delete(project.id);
+      warmingAborts.delete(project.id);
     }
-  } finally {
-    warming.delete(project.id);
-  }
-  return made;
+    return made;
+  })();
+  warmingTasks.add(run);
+  return run.finally(() => warmingTasks.delete(run));
 }
 
 /** 领取后在后台补一个（不等） */
 export function schedulePrewarm(project: ProjectConfig) {
-  if (project.chat || !poolSettings(project.id).enabled) return;
+  if (project.chat || !poolSettings(project.id).enabled || isMigrating()) return;
   setTimeout(() => void prewarm(project).catch(() => {}), 2000).unref?.();
 }
 
 /** 定期维护（diskmonitor 每次检查调）：磁盘快写满就清空池子；否则清理过期 / 超限的，再补预热 */
 let ticking = false;
 export async function poolTick(projects: ProjectConfig[], level: 'ok' | 'warn' | 'critical') {
+  if (isMigrating()) return;
   // 上一次还没跑完（du 大目录慢）就不叠着跑；磁盘快写满时照样跑（只删，不统计大小）
   if (ticking && level !== 'critical') return;
   ticking = true;
   try {
     for (const p of projects) {
-      if (p.chat) continue;
+      if (p.chat || isMigrating()) continue;
       try {
         await trimPool(p, { critical: level === 'critical', resize: level !== 'critical' });
-        if (level === 'ok') void prewarm(p).catch(() => {});
       } catch (err) {
         console.warn(`[wtpool] 维护 ${p.name} 失败：${(err as Error).message}`);
       }
     }
+    // 一个一个来（不等它们做完）：整机同时只预热一个，一起触发的话排在后面的项目永远轮不到
+    if (level === 'ok')
+      void (async () => {
+        for (const p of projects) if (!p.chat && !isMigrating()) await prewarm(p).catch(() => 0);
+      })();
   } finally {
     ticking = false;
   }
@@ -812,6 +869,7 @@ export function poolCounts(projects: ProjectConfig[]) {
 
 /** 设置页“现在清空预备池”：每个项目的空闲条目都删掉（正在领取 / 准备的不动）。返回删掉几个 */
 export async function clearPools(projects: ProjectConfig[]): Promise<number> {
+  if (isMigrating()) throw new Error('正在迁移数据目录，请等迁完再操作');
   let n = 0;
   for (const p of projects) {
     if (p.chat) continue;

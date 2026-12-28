@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { QuickInfo, SessionMeta, TaskInfo } from '../../shared/protocol';
 import { backEvent, backSection, fallbackBody, historyLine, pendingBacks } from './quickback';
-import { taskBackPlan, withTaskResult } from './quicktask';
+import { pickEscalatedQuick, taskBackPlan, withTaskResult } from './quicktask';
 
 const D = (x: unknown) => `«${String(x)}»`;
 const at = (ts: number) => `t${ts}`;
@@ -63,4 +63,14 @@ test('兜底模板：带事项卡片和结论', () => {
   assert.equal(b.quick.state, 'tasked');
   // 没有事项结论的照旧是“转成事项”的模板
   assert.match(String((fallbackBody('q1', tasked, { id: 'T9', title: 'x' }) as { title: string }).title), /转成事项/);
+});
+
+test('Awen 消化查询结果时自己 create_task：自动关联未转事项的那条快速查询', () => {
+  const doneQ: QuickInfo = { q: '查 zifufu 离线', state: 'done', at: 1, endedAt: 14_000, answer: '只读查不到线上日志' };
+  const failedQ: QuickInfo = { q: '查日志', state: 'failed', at: 1, endedAt: 5_000, reason: '权限受限' };
+  assert.equal(pickEscalatedQuick([{ id: 'q1', quick: doneQ }], undefined), 'q1', '纯快查结果叫醒轮：关联唯一未转的查询');
+  assert.equal(pickEscalatedQuick([{ id: 'q1', quick: doneQ }], '顺便改下首页按钮'), undefined, '用户同时发了新需求且查询已 done：不误绑');
+  assert.equal(pickEscalatedQuick([{ id: 'q1', quick: failedQ }], '帮我看下'), 'q1', '查询没查成（非 done）：仍可关联');
+  assert.equal(pickEscalatedQuick([{ id: 'q1', quick: tasked }], undefined), undefined, '已经 tasked 的不重复关联');
+  assert.equal(pickEscalatedQuick([{ id: 'q1', quick: doneQ }, { id: 'q2', quick: doneQ }], undefined), undefined, '多条未关联时不乱猜');
 });

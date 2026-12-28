@@ -122,7 +122,7 @@ document.addEventListener('click', async (e) => {
       const r = await L.setDataDir(DD.sel);
       if (wizard) {
         if (r.redeeming) { toast('数据目录已设好，正在用安装码接入…'); return; }
-        return go('account');
+        return go(startPage());
       }
       toast(r.restart === 'pending' ? '已改好：手头的活干完后 Awen 电脑端重启，新目录生效' : r.restart === 'done' ? '已改好，Awen 电脑端已重启' : '已改好');
       await enterDataDir();

@@ -141,7 +141,7 @@ function ddHtml(mid) {
   // 空间不足：放在最上面
   if (curVol && curVol.freeBytes < DD_LOW) {
     const best = [...st.volumes].filter((v) => v !== curVol).sort((a, b) => b.freeBytes - a.freeBytes)[0];
-    out.push(`<div class="dd-box warn">${ic('alert')}<span><b>工作目录所在的盘只剩 ${ddGB(curVol.freeBytes)}</b>新开的执行 AI 可能会排队。${
+    out.push(`<div class="dd-box warn">${ic('alert')}<span><b>工作目录所在的盘只剩 ${ddGB(curVol.freeBytes)}</b>新开的事项可能会排队。${
       best && best.freeBytes > curVol.freeBytes * 2 ? `建议搬到 ${esc(ddVolName(best))}（剩 ${ddGB(best.freeBytes)}），` : ''
     }也可以先清理没建完的工作目录。</span></div>`);
   }
@@ -150,22 +150,22 @@ function ddHtml(mid) {
   const roomy = [...(st.volumes || [])].sort((a, b) => b.freeBytes - a.freeBytes)[0];
   if (curLong && roomy && /^[A-Za-z]:/.test(roomy.path)) curLong.short = `${roomy.path.slice(0, 2).toUpperCase()}\\Awen`;
   if (curLong) out.push(`<div class="dd-box warn dd-long-now">${ic('alert')}<span><b>现在的位置路径太长</b>工作目录里最深的文件约 ${curLong.total} 个字符，超过 Windows 的 260（${esc(curLong.tail.project || curLong.tail.projectId)}），可能建不出工作目录。建议迁到短路径，例如 <code>${esc(curLong.short)}</code></span></div>`);
-  // 桌面 App 外壳太旧（Windows 上不会自动更新）：迁移照样能用，提示下载新安装包覆盖安装
+  // 桌面 App 外壳太旧：迁移照样能用，外壳由接活程序代它更新（agent/src/shellassist.ts），更新到哪了在电脑页「桌面 App」一行看
   if (st.appOutdated) {
     const win = ddWin(st.dataDir);
-    out.push(`<div class="dd-box warn dd-oldapp">${ic('alert')}<span><b>这台电脑的桌面 App 是旧版${st.appOutdated.version ? `（${esc(st.appOutdated.version)}）` : ''}</b>${win ? 'Windows 上 App 外壳不会自动更新。' : ''}迁移照样能用（接活程序自己记住新位置）；建议在那台电脑上<a href="/download/${win ? 'win' : 'mac'}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;font-weight:600">下载新安装包</a>覆盖安装，设置和配对都保留。</span></div>`);
+    out.push(`<div class="dd-box warn dd-oldapp">${ic('alert')}<span><b>这台电脑的桌面 App 是旧版${st.appOutdated.version ? `（${esc(st.appOutdated.version)}）` : ''}</b>迁移照样能用（接活程序自己记住新位置）。Awen 会自动更新它，空闲时装，一般不用管；想马上更新，在那台电脑上<a href="/download/${win ? 'win' : 'mac'}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;font-weight:600">下载新安装包</a>覆盖安装，设置和配对都保留。</span></div>`);
   }
   if (st.canMigrate === false) out.push(`<div class="dd-box warn">${ic('alert')}<span><b>这台电脑不能在这里迁移</b>${esc(st.why || '')}</span></div>`);
   // 清理
   out.push(setGroup('', `<div class="row sg-row"><div class="row-main"><div class="sg-title">清理没建完的工作目录</div>
-      <div class="sg-sub">中途失败、没有执行 AI 在用的工作目录（建到一半、删到一半的）。在用的、有没提交改动的都不碰。</div>
+      <div class="sg-sub">中途失败、没有事项在用的工作目录（建到一半、删到一半的）。在用的、有没提交改动的都不碰。</div>
       ${d.clean ? ddCleanHtml(d.clean) : ''}</div>
       <span class="sg-right"><button class="small-btn ghost" data-dd="clean"${d.cleaning || busy ? ' disabled' : ''}>${d.cleaning ? '<span class="spinner"></span>清理中' : '清理'}</button></span></div>`));
   // 现在的位置
   out.push(setHeading('换个盘', 'machine'), setGroup('文件放在哪个盘', [
     setRow('数据目录', `<code>${esc(st.dataDir)}</code><br>占用 ${ddGB(st.dataBytes)}${dataVol ? ` · ${esc(ddVolName(dataVol))} 剩 ${ddGB(dataVol.freeBytes)}` : ''}`),
     setRow('工作目录', `<code>${esc(st.worktreeDir)}</code><br>占用 ${ddGB(st.worktreeBytes)}${sameDir ? '（在数据目录里）' : ''}${curVol && curVol !== dataVol ? ` · ${esc(ddVolName(curVol))} 剩 ${ddGB(curVol.freeBytes)}` : ''}`,
-      st.runningWorkers ? `<span class="dd-run"><i></i>${st.runningWorkers} 个执行 AI 在跑</span>` : '<span class="muted">没有执行 AI 在跑</span>'),
+      st.runningWorkers ? `<span class="dd-run"><i></i>${st.runningWorkers} 个事项在跑</span>` : '<span class="muted">没有事项在跑</span>'),
   ].join('')));
   // 进度 / 结果
   if (d.run) out.push(ddRunHtml(d.run));
@@ -209,8 +209,8 @@ function ddCheckHtml(mid) {
       ? `<div class="dd-kv"><span>${esc(ddVolName(p.vol))} 剩</span><b class="${p.enough ? 'ok-text' : 'err-text'}">${ddGB(p.vol.freeBytes)}</b><small>${p.enough ? '够' : `不够，还差 ${ddGB(p.want - p.vol.freeBytes)}`}</small></div>`
       : '<div class="dd-kv"><span>目标盘</span><b>不在上面的盘里</b><small>电脑端开始前会再检查一次空间</small></div>');
     lines.push(st.runningWorkers
-      ? `<div class="dd-kv"><span>执行 AI</span><b class="dd-warn">${st.runningWorkers} 个在跑</b><small>先等最多 ${DD_WAIT_MIN} 分钟，还没停的暂停，迁移完自动接着做；搬的时候新开的执行 AI 排队</small></div>`
-      : '<div class="dd-kv"><span>执行 AI</span><b>没有在跑的</b><small>马上开始</small></div>');
+      ? `<div class="dd-kv"><span>进行中的事项</span><b class="dd-warn">${st.runningWorkers} 个在跑</b><small>先等最多 ${DD_WAIT_MIN} 分钟，还没停的暂停，迁移完自动接着做；搬的时候新开的事项排队</small></div>`
+      : '<div class="dd-kv"><span>进行中的事项</span><b>没有在跑的</b><small>马上开始</small></div>');
     const long = ddPathOverflow(st, d.target);
     if (long) lines.push(`<div class="dd-kv dd-long"><span>路径长度</span><b class="dd-warn">约 ${long.total} 个字符</b><small>超过 Windows 的 260（${esc(long.tail.project || long.tail.projectId)} 里有很深的文件），工作目录可能建不出来：建议换短路径，例如 <code>${esc(long.short)}</code></small></div>`);
   }
@@ -220,7 +220,7 @@ function ddCheckHtml(mid) {
     <button class="sg-save dd-go" data-dd="go"${can ? '' : ' disabled'}>开始迁移</button>`;
 }
 
-const DD_PHASE = { prepare: '准备', wait_workers: '等执行 AI 停下', cleanup: '清理半成品', copy: '复制中', verify: '核对中', repair: '修复工作目录', switch: '切换到新位置', remove_old: '删旧目录', rollback: '退回原位置' };
+const DD_PHASE = { prepare: '准备', wait_workers: '等进行中的事项停下', cleanup: '清理半成品', copy: '复制中', verify: '核对中', repair: '修复工作目录', switch: '切换到新位置', remove_old: '删旧目录', rollback: '退回原位置' };
 const DD_WAIT_MIN = 2; // 电脑端默认等多久（shared/datadir.ts DATADIR_WAIT_MIN）
 /** 还有几秒暂停（按收到进度的时刻倒数） */
 const ddLeft = (r) => (r && r.interruptIn != null && r.recvAt ? Math.max(0, Math.ceil(r.interruptIn - (Date.now() - r.recvAt) / 1000)) : null);
@@ -234,7 +234,7 @@ function ddRunHtml(r) {
   const pct = Math.max(0, Math.min(100, Math.round(r.pct || 0)));
   const left = r.phase === 'wait_workers' ? ddLeft(r) : null;
   const waiting = (r.workers || []).filter((w) => w.state === 'waiting').length;
-  const count = left != null && waiting ? `<div class="dd-count"><b data-dd-left>${left}</b> 秒后暂停还没停的 ${waiting} 个执行 AI，迁移完自动接着做</div>` : '';
+  const count = left != null && waiting ? `<div class="dd-count"><b data-dd-left>${left}</b> 秒后暂停还没停的 ${waiting} 个事项，迁移完自动接着做</div>` : '';
   return `<div class="dd-box run"><span class="spinner"></span><div class="grow"><b>${esc(DD_PHASE[r.phase] ?? '迁移中')} · ${pct}%</b>
     <div class="dd-bar big"><i style="width:${pct}%"></i></div>${count}${ddWorkersHtml(r.workers)}${r.phase === 'wait_workers' && r.workers?.length ? '' : `<small>${esc(r.message || '正在搬，别关电脑')}</small>`}</div></div>`;
 }
@@ -250,12 +250,12 @@ setInterval(() => {
 function ddCutText(res) {
   const n = res.interrupted.filter((w) => w.state !== 'bg_stopped').length;
   const b = res.interrupted.length - n;
-  return [n ? `迁移时暂停了 ${n} 个在干活的执行 AI，系统会自动让它们${res.ok ? '在新位置' : ''}接着做` : '', b ? `停掉了 ${b} 个执行 AI 的后台任务，已提醒它们重新启动` : ''].filter(Boolean).join('；') + '：';
+  return [n ? `迁移时暂停了 ${n} 个在跑的事项，系统会自动让它们${res.ok ? '在新位置' : ''}接着做` : '', b ? `停掉了 ${b} 个事项的后台任务，已提醒它们重新启动` : ''].filter(Boolean).join('；') + '：';
 }
 function ddResultHtml(res) {
   const cut = res.interrupted?.length ? `<small>${ddCutText(res)}</small>${ddWorkersHtml(res.interrupted, true)}` : '';
   if (res.ok)
-    return `<div class="dd-box ok">${ic('ok')}<span><b>迁移完成</b>已搬到 <code>${esc(res.dataDir || res.target || '')}</code>${res.bytes != null ? `（${ddGB(res.bytes)}${res.worktrees != null ? `，${res.worktrees} 个工作目录` : ''}）` : ''}，新开的执行 AI 在新位置干活。${
+    return `<div class="dd-box ok">${ic('ok')}<span><b>迁移完成</b>已搬到 <code>${esc(res.dataDir || res.target || '')}</code>${res.bytes != null ? `（${ddGB(res.bytes)}${res.worktrees != null ? `，${res.worktrees} 个工作目录` : ''}）` : ''}，新开的事项在新位置运行。${
       (res.warnings ?? []).map((w) => `<small>${esc(w)}</small>`).join('')}${cut}</span><button class="link" data-dd="dismiss">知道了</button></div>`;
   const nothing = res.rolledBack || res.noSpace;
   const retry = res.target && !res.noSpace ? `<button class="small-btn" data-dd="retry">重试</button>` : '';
@@ -282,7 +282,7 @@ async function ddMigrate(mid, again) {
   d.runTarget = target;
   d.runScope = scope;
   const n = st?.runningWorkers ?? 0;
-  d.run = { phase: n ? 'wait_workers' : 'prepare', pct: 0, message: n ? `等 ${n} 个在跑的执行 AI 停下…` : '开始…' };
+  d.run = { phase: n ? 'wait_workers' : 'prepare', pct: 0, message: n ? `等 ${n} 个在跑的事项停下…` : '开始…' };
   ddRefresh(mid);
   // 电脑端马上回复开始了；进度和结果由 datadir_progress 推来（ddOnProgress）
   try {
@@ -302,6 +302,11 @@ function ddFinish(mid, res) {
   d.vol = '';
   d.target = '';
   ddLoad(mid, true);
+  if (res.ok && typeof stLoad === 'function') {
+    const sd = typeof stState === 'function' ? stState(mid) : null;
+    if (sd) sd.rep = null;
+    stLoad(mid, true);
+  }
   ddRefresh(mid);
 }
 
@@ -365,8 +370,8 @@ document.addEventListener('click', (e) => {
     const what = d.scope === 'worktrees' ? '工作目录' : '数据目录和工作目录';
     sheet(`把${what}搬到 ${d.target.trim()}？`, [{
       label: '开始迁移',
-      sub: `复制 ${ddGB(p.need)}，核对无误才切换；失败会自动退回原位置。搬的时候新开的执行 AI 排队。${
-        d.st.runningWorkers ? `在跑的 ${d.st.runningWorkers} 个执行 AI 最多等 ${DD_WAIT_MIN} 分钟，还没停的先暂停，迁移完自动接着做。` : ''}`,
+      sub: `复制 ${ddGB(p.need)}，核对无误才切换；失败会自动退回原位置。搬的时候新开的事项排队。${
+        d.st.runningWorkers ? `在跑的 ${d.st.runningWorkers} 个事项最多等 ${DD_WAIT_MIN} 分钟，还没停的先暂停，迁移完自动接着做。` : ''}`,
       fn: () => ddMigrate(mid),
     }]);
   }

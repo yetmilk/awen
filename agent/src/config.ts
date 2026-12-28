@@ -1,3 +1,4 @@
+import { localMachineId } from './binding';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,8 @@ import type { UnityConfig } from './unityguard';
 import type { PoolConfig } from './wtpool';
 import type { MemConfig } from './memguard';
 import { applyDataDir } from './datahome';
+import { addOldLocalDirs } from './appdir';
+import { isProgram } from './nodeenv';
 
 export interface ProjectConfig {
   id: string;
@@ -32,6 +35,8 @@ export const CHAT_PROJECT: ProjectConfig = {
 };
 
 export interface AgentConfig {
+  /** 接在哪个账号上（配对时写的；手填令牌的没有） */
+  username?: string;
   relayUrl: string;
   agentToken: string;
   /** 这台电脑的唯一标识（字母、数字、横线），默认用计算机名。多台电脑必须各不相同。 */
@@ -46,6 +51,8 @@ export interface AgentConfig {
   claudeAccounts?: ClaudeProfileConfig[];
   claudeSelection?: { active: string; rotation: string[] };
   projects: ProjectConfig[];
+  /** 以前放附件、成品的目录（源码版转成安装包版时 App 记下的，接着能读），见 appdir.ts */
+  oldLocalDirs?: string[];
   /** 设为 false 关掉这台电脑的终端（网页上就开不了） */
   terminal?: boolean;
   /** 终端没人看多久后自动结束（小时，默认 24） */
@@ -83,7 +90,7 @@ export interface OpenAiConfig {
   disabled?: boolean;
 }
 
-const configFile = path.resolve(process.argv[2] ?? 'config.json');
+export const configFile = path.resolve(process.argv[2] ?? 'config.json');
 
 function saveConfigSetting(key: 'projects' | 'claudeAccounts' | 'dataDir' | 'claudeSelection', value: NonNullable<AgentConfig['claudeSelection']> | ProjectConfig[] | ClaudeProfileConfig[] | string) {
   const raw = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^﻿/, ''));
@@ -116,6 +123,11 @@ export function saveDiskPolicy(disk: Partial<DiskConfig>, pool: Partial<PoolConf
   return { disk: raw.disk, worktreePool: raw.worktreePool };
 }
 
+export function readClaudeProfiles(): ClaudeProfileConfig[] {
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')) as AgentConfig;
+  return config.claudeAccounts ?? [];
+}
+
 export function saveClaudeAccounts(profiles: ClaudeProfileConfig[]) {
   saveConfigSetting('claudeAccounts', profiles);
 }
@@ -133,14 +145,11 @@ export function loadConfig(): AgentConfig {
     process.exit(1);
   }
   const host = os.hostname();
-  cfg.machineId =
-    String(cfg.machineId || host)
-      .toLowerCase()
-      .replace(/[^a-z0-9.-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'pc';
+  cfg.machineId = localMachineId(cfg);
   cfg.machineName ||= host;
   console.log(`[agent] 电脑：${cfg.machineName}（machineId: ${cfg.machineId}）`);
   console.log(`[agent] 数据目录：${applyDataDir(cfg.dataDir)}`);
+  addOldLocalDirs(cfg.oldLocalDirs);
   const ids = new Set<string>();
   cfg.projects = Array.isArray(cfg.projects) ? cfg.projects : [];
   for (const p of cfg.projects) {
@@ -157,7 +166,7 @@ export function loadConfig(): AgentConfig {
   // 安装包版（桌面 App 启动的）：没有 SDK 自带的 Claude Code，再到 PATH 里找（例如 Homebrew 装的）
   if (!cfg.claudePath && process.env.ERRAND_PACKAGED === '1') {
     const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
-    cfg.claudePath = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, exe)).find((f) => fs.existsSync(f));
+    cfg.claudePath = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, exe)).find(isProgram);
   }
   console.log(`[agent] Claude Code：${cfg.claudePath ?? 'SDK 自带版本'}`);
   return cfg;

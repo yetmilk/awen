@@ -278,7 +278,7 @@ export function sendToDevices(accountId: string, title: string, body: string, ur
       // iOS：苹果那边会替离线的手机存着（同一个 collapse-id 只留最新一条），这里不排队
       if (!apns.config().apns) continue; // 服务器没配 APNs：设置页的设备列表会写原因
       online++;
-      void sendApns(d, { id: crypto.randomUUID(), title: title || 'Awen', body: body ?? '', url: url ?? '', ...(tag ? { tag } : {}) });
+      void sendApns(d, { id: crypto.randomUUID(), title: title || 'Awen', body: body ?? '', url: url ?? '', ...(tag ? { tag } : {}), ...(extra?.level === 'info' ? { level: 'info' as const } : { level: 'ask' as const }) });
       continue;
     }
     const m: QueuedPush = { id: crypto.randomUUID(), title: title || 'Awen', body: body ?? '', url: url ?? '', ts: Date.now(), ...(tag ? { tag } : {}), ...pushExtra(extra) };

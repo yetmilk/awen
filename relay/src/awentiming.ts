@@ -23,7 +23,16 @@ export interface TimingBegin {
   taskId?: string;
 }
 
+interface ContextSize {
+  mode: 'chat' | 'background' | 'call';
+  sources: string[];
+  parts: Record<string, number>;
+  deltaChars?: number;
+  priorRounds: number;
+}
+
 interface Rec extends TimingBegin {
+  context?: ContextSize;
   id: string;
   beginAt: number;
   /** 开始排队（判断轮：managerAsk 被调用时）；不写同 beginAt */
@@ -36,6 +45,7 @@ interface Rec extends TimingBegin {
 }
 
 export interface TimingEnd {
+  usage?: { cacheWrite?: number; input: number; cached: number; output: number };
   ok: boolean;
   error?: string;
   model?: string;
@@ -43,6 +53,8 @@ export interface TimingEnd {
 }
 
 export interface TimingRecord {
+  context?: ContextSize;
+  usage?: TimingEnd['usage'];
   at: string;
   roundId: string;
   acc: string;
@@ -82,7 +94,7 @@ export class AwenTimings {
   }
 
   /** 补充：拼输入花了多久、输入多大、带了几条消息、消息最早什么时候到的 */
-  note(id: string, p: Partial<Pick<Rec, 'buildMs' | 'promptChars' | 'msgs' | 'arriveAt'>>) {
+  note(id: string, p: Partial<Pick<Rec, 'context' | 'buildMs' | 'promptChars' | 'msgs' | 'arriveAt'>>) {
     const r = this.live.get(id);
     if (r) Object.assign(r, Object.fromEntries(Object.entries(p).filter(([, v]) => v != null)));
   }
@@ -103,6 +115,8 @@ export class AwenTimings {
     const arrive = Math.min(r.arriveAt ?? r.queuedAt ?? r.beginAt, r.queuedAt ?? r.beginAt, r.beginAt);
     const agent = cleanAgentTiming(e.timing);
     const rec: TimingRecord = {
+      ...(r.context ? { context: r.context } : {}),
+      ...(e.usage ? { usage: { ...(e.usage.cacheWrite != null ? { cacheWrite: Number(e.usage.cacheWrite) } : {}), input: Number(e.usage.input), cached: Number(e.usage.cached), output: Number(e.usage.output) } } : {}),
       at: new Date(end).toISOString(),
       roundId: id,
       acc: r.acc,

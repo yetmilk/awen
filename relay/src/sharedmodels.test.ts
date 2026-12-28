@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { SharedPush, toShared } from './sharedmodels';
 import type { Borrowable } from './collaboration';
 
-const b = (o: Partial<Borrowable> = {}): Borrowable => ({ id: 'o1', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, automatic: true, ...o });
+const b = (o: Partial<Borrowable> = {}): Borrowable => ({ id: 'o1', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, automatic: true, ...o });
 
 test('toShared 只留界面要的字段', () => {
-  assert.deepEqual(toShared([b({ trusted: true, problem: '对方电脑不在线' })]), [{ id: 'o1', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, problem: '对方电脑不在线' }]);
+  assert.deepEqual(toShared([b({ trusted: true, problem: '对方电脑不在线' })]), [{ id: 'o1', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, problem: '对方电脑不在线' }]);
 });
 
 test('只推给在线、认 local_models 的电脑；没变不重推；连上时强推', () => {

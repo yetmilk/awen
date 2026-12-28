@@ -27,11 +27,21 @@ test('声明 done：后面有像样的回复就用它；没有、是占位、或
     assert.equal(R.pick([text(PRE), report('done', REP), text(t)]), 1, t);
 });
 
-test('要你决定 / 卡住：声明单独显示，配之后的正文；太空洞就配之前那段；都没有就只有声明', () => {
+test('要你决定 / 卡住：保留完整方案正文，不因短报告或短尾句把方案藏进查看过程', () => {
   assert.equal(R.pick([text(PRE), report('blocked', REP), text(POST)]), 2);
   assert.equal(R.pick([text(PRE), report('needs_decision', '选哪个方案？要你定一下再继续做'), text("I'll wait.")]), 0);
-  assert.equal(R.pick([report('needs_decision', '选哪个方案？要你定一下再继续做'), text('等你选。')]), 1);
-  assert.equal(R.pick([text(PRE), report('needs_decision', '选哪个？')]), -1);
+  assert.equal(R.pick([report('needs_decision', '选哪个方案？要你定一下再继续做'), text('等你选。')]), 0);
+  // 紧挨在 report 前的长方案正文（无工具间隔）应保留为主角正文，不被简短的 report 压掉
+  assert.equal(R.pick([text(PRE), report('needs_decision', '选哪个？')]), 0);
+  assert.equal(R.pick([tool, report('blocked', '请先打开 open.feishu.cn/app 开通权限')]), 1);
+  // report 与前面 text 之间有工具调用时，前面的 text 属于上一步过程，不得跨工具回退旧内容
+  assert.equal(R.pick([text('#1868 已结单'), tool, report('needs_decision', '#1874 最小改动方案只改发版平台，选哪个？'), text('等你选。')]), 2);
+  // report 很长（如含上一单结单摘要），后面跟一段有实质内容的方案说明时，不被 0.6 比例误杀
+  const longPrev = '#1868 两仓已上线并提结单，详细核对记录：' + '已完成验证并合并发布上线记录确认无误。'.repeat(12);
+  const nextPlan = '#1874 推荐最小改动方案：只改发版平台，不改动规划脚本，请确认是否按推荐方案开做。';
+  assert.equal(R.pick([report('needs_decision', longPrev), text(nextPlan)]), 1);
+  // 无 post 时紧挨在 report 前的详细方案正文应保留，不被截断的 report 折叠进查看过程
+  assert.equal(R.pick([text(nextPlan), report('needs_decision', longPrev)]), 0);
 });
 
 test('没有声明，或者先声明在等、之后又接着干活：最后一段文字', () => {

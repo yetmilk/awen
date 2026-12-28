@@ -8,10 +8,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { mediaType } from '../../shared/media';
+import { LOCAL_DIR, localRoots } from './appdir';
 
-const CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/preview-cache');
+const CACHE_DIR = path.join(LOCAL_DIR, 'preview-cache');
 const CACHE_LIMIT = 2 * 1024 ** 3; // 缓存最多 2GB，超出删最旧的
 const IMAGE_MIN = 300 * 1024; // 小于这个的图片不压缩
 const VIDEO_MIN = 2 * 1024 * 1024; // 小于这个的视频不压缩
@@ -24,7 +24,7 @@ export function findFfmpeg(): string | null {
   if (ffmpegPath !== undefined) return ffmpegPath;
   const candidates = [
     process.env.FFMPEG_PATH,
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/ffmpeg/ffmpeg.exe'),
+    ...localRoots('ffmpeg').map((d) => path.join(d, 'ffmpeg.exe')),
     path.join(os.homedir(), 'AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe'),
     'ffmpeg',
   ].filter(Boolean) as string[];
@@ -51,7 +51,7 @@ export function findFfmpeg(): string | null {
   }
   console.warn('[preview] 没找到 ffmpeg，图片和视频将按原文件传输（会很慢）');
   // 不缓存“没找到”，装好 ffmpeg 后无需重启 agent；但 1 分钟内不重复查找
-  setTimeout(() => (ffmpegPath = undefined), 60_000);
+  setTimeout(() => (ffmpegPath = undefined), 60_000).unref();
   return (ffmpegPath = null);
 }
 

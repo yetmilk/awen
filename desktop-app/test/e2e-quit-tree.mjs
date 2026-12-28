@@ -1,7 +1,7 @@
 // 实测：桌面 App 退出时，接活程序和它管的 Claude Code 工人（连同工人开的命令）整棵进程树都结束，不留孤儿；服务器马上不再显示工人运行中。
 // 真 relay（临时端口 + 临时数据目录）+ 真接活程序代码（本仓库 agent/src，用 tsx 跑，由 App 的守护 AgentHost 启动，走安装包版的本地通道）
 // + 假 Claude Code（一个 .js：开一个一直跑的孙进程，模拟工人开的 npm / 开发服务器，然后挂着不说话），不跑模型。
-// 只结束测试自己开的进程。用法（在仓库根目录，agent/ 和 relay/ 装好依赖，Node 25.5+）：node desktop-app/test/e2e-quit-tree.mjs [crash]
+// 只结束测试自己开的进程。用法（在仓库根目录，agent/ 和 relay/ 装好依赖，Windows 需要 Node 25.5+）：node desktop-app/test/e2e-quit-tree.mjs [crash]
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,11 +48,18 @@ process.stdin.resume();
 setInterval(() => {}, 1000);
 `);
 fs.writeFileSync(path.join(tmp, 'sea.json'), JSON.stringify({ main: 'fake-claude.js', output: process.platform === 'win32' ? 'claude.exe' : 'claude', disableExperimentalSEAWarning: true }));
-execFileSync(process.execPath, ['--build-sea', 'sea.json'], { cwd: tmp, stdio: 'ignore' });
+if (process.platform === 'win32') execFileSync(process.execPath, ['--build-sea', 'sea.json'], { cwd: tmp, stdio: 'ignore' });
+else fs.writeFileSync(path.join(tmp, 'claude'), '#!/bin/sh\nexec "' + process.execPath + '" "' + fakeJs + '" "$@"\n', { mode: 0o755 });
 const fakeClaude = path.join(tmp, process.platform === 'win32' ? 'claude.exe' : 'claude');
 // App 自带的“接活程序”：用 tsx 直接跑本仓库的 agent/src/index.ts
-const tsxApi = pathToFileURL(path.join(ROOT, 'agent', 'node_modules', 'tsx', 'dist', 'esm', 'api', 'index.mjs')).href;
-fs.writeFileSync(path.join(bundled, 'agent.mjs'), `import { register } from ${JSON.stringify(tsxApi)};\nregister();\nawait import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'agent', 'src', 'index.ts')).href)});\n`);
+const tsxEsm = require.resolve('tsx/esm/api', { paths: [path.join(ROOT, 'agent')] });
+const tsxCjs = require.resolve('tsx/cjs/api', { paths: [path.join(ROOT, 'agent')] });
+fs.writeFileSync(path.join(bundled, 'agent.mjs'), [
+  `import { createRequire } from 'node:module';`,
+  `createRequire(import.meta.url)(${JSON.stringify(tsxCjs)}).register();`, // shared/ 是 CommonJS
+  `const { register } = await import(${JSON.stringify(pathToFileURL(tsxEsm).href)}); register();`,
+  `await import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'agent/src/index.ts')).href)});`,
+].join('\n'));
 fs.writeFileSync(path.join(bundled, 'build.json'), JSON.stringify({ version: '9.9.9', commit: 'test' }));
 fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
   relayUrl: `ws://127.0.0.1:${port}/ws`, agentToken: 'agtok-123456', machineId: 'quit-test', machineName: '退出测试',
@@ -83,7 +90,7 @@ try {
 
   const statuses = [];
   host = new AgentHost({
-    home, bundledDir: bundled, execPath: process.execPath, env: { ERRAND_HOME: path.join(tmp, 'errand-home') },
+    home, bundledDir: bundled, execPath: process.execPath, env: { HOME: home, USERPROFILE: home, AGY_BIN: path.join(home, 'no-agy'), ERRAND_DATA_DIR: '', ERRAND_PREV_DATA_DIRS: '', ERRAND_AGENT_TOKEN: '', RELAY_AGENT_TOKEN: '' },
     onStatus: (s) => statuses.push(s),
   });
   host.start();

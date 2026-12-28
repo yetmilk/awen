@@ -17,7 +17,7 @@ const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const cfg: AgentConfig = { relayUrl: 'ws://x', agentToken: 't', machineId: 'pc', machineName: 'pc', projects: [] };
 
 /** 假的 agy：记下参数和输入，按 stream-json 吐事件。mode：done 正常交 JSON；plain 只说话不交 JSON（第二次再交）；fail 报额度错；nosession 续聊失败；login 没登录 */
-function fakeGemini(mode: 'done' | 'plain' | 'fail' | 'nosession' | 'login' = 'done') {
+function fakeGemini(mode: 'done' | 'quota' | 'plain' | 'fail' | 'nosession' | 'login' | 'delivery' = 'done') {
   const dir = tmp('fakeagy-');
   const f = path.join(dir, 'agy.mjs');
   const log = path.join(dir, 'calls.jsonl');
@@ -47,10 +47,10 @@ process.stdin.on('end', () => {
   step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'npm test' }, output: 'ok 3 passed' } });
   step({ step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'edit_file', tool_info: { name: 'edit_file', parameters: { Path: 'src/a.ts' } } });
   step({ step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'edit_file', tool_info: { name: 'edit_file', parameters: { Path: 'src/a.ts' }, output: '' } });
-  const usage = { input_tokens: 10, output_tokens: 3, thinking_tokens: 2, cache_read_tokens: 2, total_tokens: 17 };
+  const usage = { input_tokens: 10, output_tokens: 5, thinking_tokens: 2, cache_read_tokens: 2, total_tokens: 15 };
   if (mode === 'fail') { out({ event: 'result', result: { conversation_id: cid, status: 'ERROR', response: '', error: 'RESOURCE_EXHAUSTED: Model quota reached', usage } }); process.exit(1); }
-  const json = JSON.stringify({ status: 'done', message: '改好了 a.ts', goal_done: false, waiting_for: null, options: [], tests: '3 通过', commit: null, deliverables: [], handoff: false, endpoint: null, remember: [] });
-  const text = mode === 'plain' && n === 1 ? '都改好了。' : json;
+  const json = JSON.stringify({ status: 'done', message: '改好了 a.ts', goal_done: false, waiting_for: null, options: [], tests: '3 通过', commit: null, deliverables: mode === 'delivery' ? ['missing.pptx'] : [], handoff: false, endpoint: null, remember: [] });
+  const text = mode === 'quota' ? '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 45m7s.' : mode === 'plain' && n === 1 ? '都改好了。' : json;
   step({ step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: text.slice(0, 10) });
   step({ step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: text.slice(10) + '\\n' });
   out({ event: 'result', result: { conversation_id: cid, status: 'SUCCESS', response: '先跑一下测试\\n' + text + '\\n', usage } });
@@ -87,11 +87,17 @@ test('Gemini 4（Carbon / Neon）的原始 ID 也认成 Gemini', () => {
   }
 });
 
-test('参数：stream-json、跳过确认、不展开斜杠命令；只读用 plan；续聊带 --conversation；提示太长走 stdin', () => {
+test('参数：stream-json、跳过确认、不展开斜杠命令；只读用 --settings 而不是 plan；续聊带 --conversation；提示太长走 stdin', () => {
   assert.deepEqual(geminiArgs({ model: 'gemini-4-carbon-high' }, 'hi'), { args: ['-p=hi', '--output-format', 'stream-json', '--model', 'gemini-4-carbon-high', '--disable-slash-commands', '--dangerously-skip-permissions'] });
-  const ro = geminiArgs({ model: 'm', readOnly: true, resume: 's1' }, 'x').args;
-  assert.deepEqual(ro.slice(-4), ['--mode', 'plan', '--conversation', 's1']);
+  const ro = geminiArgs({ model: 'm', readOnly: true, resume: 's1', addDir: '/tmp/ro' }, 'x').args;
   assert.ok(!ro.includes('--dangerously-skip-permissions'));
+  assert.ok(!ro.includes('--mode'));
+  const si = ro.indexOf('--settings');
+  assert.ok(si >= 0);
+  const parsed = JSON.parse(ro[si + 1]!);
+  assert.deepEqual(parsed.permissions.allow, ['read_file(*)', 'command(*)', 'read_url(*)', 'mcp(errand/*)']);
+  assert.deepEqual(parsed.permissions.deny, ['write_file(*)']);
+  assert.deepEqual(ro.slice(-4), ['--add-dir', '/tmp/ro', '--conversation', 's1']);
   const long = geminiArgs({ model: 'm' }, 'x'.repeat(ARGV_PROMPT_MAX + 1));
   assert.equal(long.args[0], '-p=');
   assert.ok(long.args.includes('--input-format'));
@@ -117,7 +123,7 @@ test('事件映射：分段的回复拼起来；工具步骤开始 / 结束各�
     { event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: 'f' } } } },
     { event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: 'f' }, error: { type: 'x', message: 'no' } } } },
     { event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '整段' } },
-    { event: 'result', result: { conversation_id: 's', status: 'SUCCESS', response: 'ab\n整段', usage: { input_tokens: 3, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 1 } } },
+    { event: 'result', result: { conversation_id: 's', status: 'SUCCESS', response: 'ab\n整段', usage: { input_tokens: 3, output_tokens: 5, thinking_tokens: 1, cache_read_tokens: 1 } } },
   ]) mapGeminiEvent(e, 'gemini-4-neon-high', (x) => ev.push(x), st);
   assert.deepEqual(ev.map((e) => e.kind), ['init', 'text', 'tool', 'tool_result', 'text']);
   assert.equal((ev[1] as any).text, 'ab');
@@ -187,6 +193,18 @@ test('没按格式交结论：同一会话追问一次', async () => {
   assert.match(calls[1].prompt, /只输出那个 JSON/);
   assert.ok(t.events.some((e) => e.kind === 'report'));
   assert.ok(t.events.some((e) => e.kind === 'text' && (e as any).text === '都改好了。'));
+});
+
+test('#426 成功退出但最终文本提示额度耗尽，不追问格式、不计成功', async () => {
+  const g = fakeGemini('quota');
+  const t = turn(g.cmd);
+  const start = Date.now();
+  assert.equal(await t.run(), 'error');
+  assert.equal(g.calls().length, 1);
+  const intr = t.events.find(e => e.kind === 'interrupt');
+  assert.ok(intr?.reason === 'quota' && intr.until && intr.until >= start + 2707000 && intr.until <= Date.now() + 2707000);
+  assert.equal(t.events.find(e => e.kind === 'result')?.ok, false);
+  assert.ok(!t.events.some(e => e.kind === 'report'));
 });
 
 test('额度用完：报错说清楚', async () => {
@@ -330,4 +348,14 @@ test('relay 收到的状态、额度整理一遍', () => {
   assert.deepEqual(cleanGeminiQuota({ at: 5, tier: 'Google AI Pro', buckets: [{ model: 'gemini-3.5-flash', remaining: 2 }, { model: '' }] }), { at: 5, tier: 'Google AI Pro', buckets: [{ model: 'gemini-3.5-flash', remaining: 1 }] });
   const st = cleanGeminiState({ installed: true, loggedIn: false, login: { phase: 'url', url: 'https://evil.example/x' } });
   assert.deepEqual(st?.login, { phase: 'url' }, '只认 accounts.google.com 的网址');
+});
+
+test('Gemini 交付全被拦时也要发回校验结果', async () => {
+  const { prepareDeliverables } = await import('./deliver');
+  const cwd = tmp('gemini-delivery-');
+  const t = turn(fakeGemini('delivery').cmd, { cwd, deliver: reqs => prepareDeliverables(cwd, 'gemini', reqs) });
+  await t.run();
+  const event = t.events.find(e => e.kind === 'deliver');
+  assert.deepEqual(event?.items, []);
+  assert.match(event?.errors?.[0] ?? '', /missing.pptx：文件不存在/);
 });

@@ -49,7 +49,7 @@ test('主目录有没提交的改动：从工人分支直接推到 origin/main�
   assert.ok(info.mergeBlocked, '手动合并照旧拦');
   assert.equal(info.shipBlocked, undefined, '有远端时一键收尾不拦');
   const r = (await gitOp(project, sid, spec, 'main', 'ship', { message: 'feat' })) as { text: string; commit?: string };
-  assert.match(r.text, /没动主目录，从工人分支直接推到 origin\/main/);
+  assert.match(r.text, /没动主目录，从事项分支直接推到 origin\/main/);
   git(remote, 'merge-base', '--is-ancestor', r.commit!, 'main');
   assert.ok(fs.existsSync(path.join(main, 'a.txt')) && fs.readFileSync(path.join(main, 'a.txt'), 'utf8') === 'dirty\n', '主目录的改动没动');
   // 再来一次：远端已经包含，不重复推

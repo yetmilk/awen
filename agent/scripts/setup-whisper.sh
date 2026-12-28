@@ -6,7 +6,8 @@
 # 装好后重启 Awen 电脑端即可，上传视频时自动转文字。
 set -e
 agent="$(cd "$(dirname "$0")/.." && pwd)"
-dir="$agent/.local/whisper"
+# 安装包版（旁边有 agent.mjs）的程序目录会随更新换掉，装到 ~/.awen/whisper
+if [ -f "$agent/agent.mjs" ]; then dir="$HOME/.awen/whisper"; else dir="$agent/.local/whisper"; fi
 py="$dir/venv/bin/python"
 mkdir -p "$dir"
 

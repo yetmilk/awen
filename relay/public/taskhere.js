@@ -57,7 +57,7 @@
   function page() {
     try {
       const r = route();
-      if (r.name === 'sup') return { name: 'chat' };
+      if (r.name === 'sup' || (r.name === 'home' && isSupView())) return { name: 'chat' }; // 首页 #/ 就是 Awen 聊天
       if (r.name === 'task') return { name: 'task', id: r.id || undefined };
       if (r.name === 'session' || r.name === 'diff' || r.name === 'files' || r.name === 'term')
         return { name: r.name, id: r.id || undefined, taskId: r.taskId || taskOfSession(r.id)?.id || undefined };

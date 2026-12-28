@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { REPORT_FILES_MAX, REPORT_HTML_MAX } from '../../shared/chatfiles';
 import type { DeliverItem } from '../../shared/protocol';
 
 const num = (name: string, def: number) => {
@@ -28,7 +29,7 @@ export const DELIVER_LIMITS = {
   /** 一个事项每小时最多显示几件（只防工人失控刷屏；副本总量另有 totalMax 管着）。超出的会提示并告诉工人，见 deliverlimit.ts */
   perTaskHour: num('DELIVER_PER_TASK_HOUR', 100),
   /** 一次最多几件 */
-  perReport: 6,
+  perReport: REPORT_FILES_MAX,
   /** 看图链接有效期 */
   linkMs: 24 * 3600_000,
 };
@@ -44,8 +45,9 @@ export interface DeliverRec {
   machineKey: string;
   /** 取文件时用的项目（网页的完整项目 id） */
   projectId: string;
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'markdown' | 'file';
   name: string;
+  title?: string;
   caption?: string;
   hash?: string;
   size?: number;
@@ -98,6 +100,11 @@ export class DeliverStore {
     let n = 0;
     for (const r of this.recs.values()) if (r.acc === acc && (taskId ? r.taskId === taskId : r.sessionId === sessionId) && now - r.at < 3600_000) n++;
     return n;
+  }
+
+  /** 这个事项从某个时间起交的，先交的在前 */
+  since(acc: string, taskId: string, at: number): DeliverRec[] {
+    return [...this.recs.values()].filter((r) => r.acc === acc && r.taskId === taskId && r.at >= at).sort((a, b) => a.at - b.at);
   }
 
   /** 最近一小时里最早那件再过多久（毫秒）满一小时：额度空出一件 */
@@ -234,7 +241,9 @@ export function viewItem(r: DeliverRec): DeliverItem {
     id: r.id,
     kind: r.kind,
     name: r.name,
+    ...(r.title ? { title: r.title } : {}),
     ...(r.caption ? { caption: r.caption } : {}),
+    ...(r.size ? { size: r.size } : {}),
     ...(r.duration ? { duration: r.duration } : {}),
     ...(r.width && r.height ? { width: r.width, height: r.height } : {}),
   };
@@ -250,7 +259,7 @@ export function cleanItem(x: unknown): DeliverItem | null {
   const o = x as Record<string, unknown>;
   // 交互稿（单文件 HTML）：内容直接带来，没有电脑上的路径（存法见 artifacts.ts）
   if (o.kind === 'html') {
-    if (typeof o.html !== 'string' || !o.html.length || o.html.length > 2 * 1024 * 1024) return null;
+    if (typeof o.html !== 'string' || !o.html.length || Buffer.byteLength(o.html) > (o.src ? 2 * 1024 * 1024 : REPORT_HTML_MAX)) return null;
     return {
       kind: 'html',
       name: str(o.name, 300) || 'index.html',
@@ -259,6 +268,18 @@ export function cleanItem(x: unknown): DeliverItem | null {
       html: o.html,
       // React 源码（.tsx / .jsx）：relay 收稿时先编译成 HTML（见 tsxcompile.ts）
       ...(o.src === 'tsx' || o.src === 'jsx' ? { src: o.src } : {}),
+    };
+  }
+  if (o.kind === 'markdown') {
+    if (typeof o.text !== 'string' || !o.text.length || o.text.length > 2 * 1024 * 1024) return null;
+    return {
+      kind: 'markdown',
+      name: str(o.name, 300) || 'document.md',
+      ...(str(o.title, 80) ? { title: str(o.title, 80) } : {}),
+      ...(str(o.caption, 200) ? { caption: str(o.caption, 200) } : {}),
+      ...(/^[0-9a-f]{64}$/.test(str(o.hash, 64)) ? { hash: str(o.hash, 64) } : {}),
+      ...(posNum(o.size) ? { size: posNum(o.size) } : {}),
+      text: o.text,
     };
   }
   const kind = o.kind === 'image' || o.kind === 'video' ? o.kind : null;
@@ -314,7 +335,7 @@ export function mediaUrl(secret: string, r: Pick<DeliverRec, 'acc' | 'id'>, v: M
 // ---------- 发文件（支持 Range） ----------
 
 /** 发 relay 上存的副本：支持 Range（视频拖进度条要），HEAD 只发头 */
-export function serveBlob(req: http.IncomingMessage, res: http.ServerResponse, b: { file: string; size: number; mime: string }) {
+export function serveBlob(req: http.IncomingMessage, res: http.ServerResponse, b: { file: string; size: number; mime: string }, extra: http.OutgoingHttpHeaders = {}) {
   const size = b.size;
   const headers: http.OutgoingHttpHeaders = {
     'content-type': b.mime,
@@ -322,6 +343,7 @@ export function serveBlob(req: http.IncomingMessage, res: http.ServerResponse, b
     'cache-control': 'private, max-age=3600',
     'x-content-type-options': 'nosniff',
     'content-disposition': 'inline',
+    ...extra,
   };
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? '').trim());
   let start = 0;

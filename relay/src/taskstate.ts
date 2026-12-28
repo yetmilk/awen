@@ -5,6 +5,7 @@
 //  - observing 观察中：旧事项留下的观察期（watch.ts）
 // 没有新事件时状态也会按时间降级（server.ts 定时重算），{d} / {t} 由网页按现在的时间换成文字。
 import type { TaskBoardState, TaskInfo, TaskStopReason, TaskWaitOn } from '../../shared/protocol';
+import { isDismissedIdle } from './dismissed';
 import { taskParked } from './secretary';
 
 const num = (name: string, def: number) => {
@@ -44,12 +45,14 @@ export interface TSWorker {
   decisionSince?: number;
   /** 出错 / 卡住时的说明 */
   outcomeText?: string;
+  /** Awen 自己起的事项里问的，还归她定（starter.ts） */
+  held?: boolean;
   /** 停下没声明状态（待处理是“没说清楚”）：Awen 看管的事项算等 Awen，不算等你（unclear.ts） */
   unclear?: boolean;
   /** 被打断、系统会自动继续（额度 / 网络 API 出错 / 电脑重启）：什么时候继续 */
   resume?: { reason: 'quota' | 'api' | 'restart'; at?: number; since: number };
   /** 等资源（内存快耗尽）排队，资源够了系统自动开始 */
-  resWait?: { reason: string; since: number };
+  resWait?: { reason: string; since: number; cap?: true };
   /** 工人声明在等的条件（report_status 的 waiting_for / waiting） */
   waiting?: { reason: string; since: number };
   /** 有排队的消息等着执行 */
@@ -109,6 +112,7 @@ export function deriveTaskState(v: TSView, cfg: TaskStateCfg = TASK_STATE): Task
   const { now, task: t } = v;
   if (t.status === 'closed' || !t.direct) return undefined;
 
+  if (t.takenOver) return wait('parked', `已由 ${t.takenOver.no ? `#${t.takenOver.no} ` : ''}「${one(t.takenOver.title, 24)}」接手`, t.takenOver.at, 'taken');
   if (t.pauseState) return wait('parked', '已暂停，等用户恢复', t.pauseState.at, 'pause');
   if (t.blockedOn && !t.awaiting && !t.confirm && !v.workers.some(w => w.running))
     return wait('parked', t.blockedOn.reason, t.blockedOn.at, 'evidence');
@@ -119,7 +123,7 @@ export function deriveTaskState(v: TSView, cfg: TaskStateCfg = TASK_STATE): Task
   const modelWait = t.switchWait ?? v.workers.find(w => w.switchWait?.backup)?.switchWait ??
     (!v.workers.some(w => w.running) ? v.workers.find(w => w.switchWait)?.switchWait : undefined);
   if (modelWait) {
-    const actor = t.switchWait ? '事项' : '工人';
+    const actor = '事项';
     return wait(modelWait.backup ? 'user' : 'parked', actor + (modelWait.backup ? '等你选择接手模型' : '等待首选模型恢复'), modelWait.since, modelWait.id);
   }
   if (v.observe) return st('observing', one(v.observe.text, 80), v.observe.since, { key: String(v.observe.since) });
@@ -127,64 +131,68 @@ export function deriveTaskState(v: TSView, cfg: TaskStateCfg = TASK_STATE): Task
   const ws = v.workers;
   // 2. 工人在跑但很久没有任何动作、也没声明在等什么：已停
   const hung = ws.filter((w) => w.running && !w.waiting && now - w.lastAt >= cfg.idleMs).sort((a, b) => a.lastAt - b.lastAt)[0];
-  if (hung) return stop('idle', `工人${q(hung.title)}在跑，但 {d}没有任何动作，也没声明在等什么`, hung.lastAt, hung.id);
+  if (hung) return stop('idle', `事项${q(hung.title)}在跑，但 {d}没有任何动作，也没声明在等什么`, hung.lastAt, hung.id);
 
   // 3. 在干活
   const active = ws.filter((w) => w.running && !w.waiting);
   if (active.length) {
     const last = Math.max(...active.map((w) => w.lastAt));
-    const who = active.length === 1 ? `工人${q(active[0].title)}在干活` : `${active.length} 个工人在干活`;
+    const who = active.length === 1 ? `事项${q(active[0].title)}在干活` : `${active.length} 个会话在干活`;
     return st('working', `${who}，{d}前有动作`, last, { key: active.map((w) => w.id).join(',') });
   }
 
   // 4. 在等条件（系统知道的 + 工人声明的）
   const pc = (w: TSWorker) => (w.machine ? `「${one(w.machine, 12)}」` : '电脑');
   for (const w of ws) {
-    if (w.running && w.waiting) return wait('worker', `工人${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
-    if (w.resWait) return wait('resource', `工人${q(w.title)}排队等资源：${one(w.resWait.reason, 60)}，已等 {d}`, w.resWait.since, w.id);
+    if (w.running && w.waiting) return wait('worker', `事项${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
+    if (w.resWait?.cap) return wait('resource', `事项${q(w.title)}排队等 Claude 空位：${one(w.resWait.reason, 60)}，已等 {d}`, w.resWait.since, w.id);
+    if (w.resWait) return wait('resource', `事项${q(w.title)}排队等资源：${one(w.resWait.reason, 60)}，已等 {d}`, w.resWait.since, w.id);
     if (w.resume) {
       const r = w.resume;
       const why = r.reason === 'quota' ? '额度用完被打断' : r.reason === 'api' ? '网络 / API 出错被打断' : '被电脑端重启打断';
       // 电脑不在线：真在等电脑上线，写明是哪台
-      if (!w.online) return wait('machine', `等${pc(w)}上线：工人${q(w.title)}${why}，电脑连上后自动继续，已等 {d}`, r.since, w.id);
-      if (w.blockedBy) return wait('resume', `工人${q(w.title)}${why}，等${one(w.blockedBy, 40)}后自动继续，已等 {d}`, r.since, w.id);
-      if (r.reason === 'quota') return wait('resume', `工人${q(w.title)}额度用完，${r.at ? '{t} 自动继续' : '额度恢复后自动继续'}`, r.since, w.id, r.at);
-      if (r.reason === 'api') return wait('resume', `工人${q(w.title)}网络 / API 出错，${r.at ? '{t} 自动重试' : '稍后自动重试'}`, r.since, w.id, r.at);
+      if (!w.online) return wait('machine', `等${pc(w)}上线：事项${q(w.title)}${why}，电脑连上后自动继续，已等 {d}`, r.since, w.id);
+      if (w.blockedBy) return wait('resume', `事项${q(w.title)}${why}，等${one(w.blockedBy, 40)}后自动继续，已等 {d}`, r.since, w.id);
+      if (r.reason === 'quota') return wait('resume', `事项${q(w.title)}额度用完，${r.at ? '{t} 自动继续' : '额度恢复后自动继续'}`, r.since, w.id, r.at);
+      if (r.reason === 'api') return wait('resume', `事项${q(w.title)}网络 / API 出错，${r.at ? '{t} 自动重试' : '稍后自动重试'}`, r.since, w.id, r.at);
       // 电脑重启、已经重新连上、没东西挡着：系统几秒内就会让它接着做（不是死等）；过了时限还没续上算已停
       const due = r.at ?? r.since;
-      if (now - due < cfg.followMs) return st('working', `电脑已重新上线，工人${q(w.title)}马上自动接着做`, r.since, { key: `resume:${w.id}` });
-      return stop('unhandled', `工人${q(w.title)}被电脑端重启打断，电脑已重新上线，但 {d}没自动续上`, due, `${w.id}:resume`, due);
+      if (now - due < cfg.followMs) return st('working', `电脑已重新上线，事项${q(w.title)}马上自动接着做`, r.since, { key: `resume:${w.id}` });
+      return stop('unhandled', `事项${q(w.title)}被电脑端重启打断，电脑已重新上线，但 {d}没自动续上`, due, `${w.id}:resume`, due);
     }
     if (w.queued) {
       const since = w.finishedAt ?? w.lastAt;
-      if (!w.online) return wait('machine', `等${pc(w)}上线：工人${q(w.title)}有活排着，它的电脑不在线，已等 {d}`, since, w.id);
-      if (w.blockedBy) return wait('resource', `工人${q(w.title)}有活排着，等${one(w.blockedBy, 40)}，已等 {d}`, since, w.id);
+      if (!w.online) return wait('machine', `等${pc(w)}上线：事项${q(w.title)}有活排着，它的电脑不在线，已等 {d}`, since, w.id);
+      if (w.blockedBy) return wait('resource', `事项${q(w.title)}有活排着，等${one(w.blockedBy, 40)}，已等 {d}`, since, w.id);
       // 电脑在线、没东西挡着：马上就发出去（几分钟还没开始算已停）
-      if (now - since < cfg.followMs) return st('working', `工人${q(w.title)}有活排着，马上开始`, since, { key: `queued:${w.id}` });
-      return stop('unhandled', `工人${q(w.title)}有排着的消息，电脑在线，但 {d}没开始`, since, `${w.id}:queued`);
+      if (now - since < cfg.followMs) return st('working', `事项${q(w.title)}有活排着，马上开始`, since, { key: `queued:${w.id}` });
+      return stop('unhandled', `事项${q(w.title)}有排着的消息，电脑在线，但 {d}没开始`, since, `${w.id}:queued`);
     }
-    if (!w.running && w.waiting) return wait('worker', `工人${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
+    if (!w.running && w.waiting) return wait('worker', `事项${q(w.title)}在等：${one(w.waiting.reason, 60)}，已等 {d}`, w.waiting.since, w.id);
   }
   if (v.exec) return wait('merge', `等系统执行「${v.exec.label}」的结果，已等 {d}`, v.exec.since, v.exec.label);
   if (t.workLog?.review && t.workLog.review.generation === t.generation)
     return st('working', 'Awen 正在核对约定', t.workLog.review.at, { key: 'review:' + t.workLog.review.seq });
     const w = ws[0];
-    if (!w) return stop('idle', '执行会话不可用', t.updatedAt, t.id);
+    if (!w) return stop('idle', '事项会话不可用', t.updatedAt, t.id);
     const plan = t.workLog?.delivery?.phase === 'plan' || !!t.discussing;
     // 执行 AI 停下没说清楚：Awen 看管的球在她手里（她判断要不要找你，真要你处理的她用 ask_user 登记）；讨论方案中 / 没有终点的等你接着说
     if (w.unclear) {
       if (t.handoff && !plan)
-        return wait('awen', t.statusText?.startsWith('Awen 在看') ? t.statusText : '等 Awen 看下一步：执行 AI 这一轮停下没说清楚结果', w.finishedAt ?? w.lastAt, w.id);
+        return wait('awen', t.statusText?.startsWith('Awen 在看') ? t.statusText : '等 Awen 看下一步：这一轮停下没说清楚结果', w.finishedAt ?? w.lastAt, w.id);
       return wait('next', `${plan ? '讨论中，等你接着说' : '等你接着说'}：${one(w.outcomeText || '这一轮没有说明结果', 60)}`, w.lastAt, w.id);
     }
+    if (w.held) return wait('awen', `等 Awen 定：${one(w.outcomeText || '', 60)}`, w.decisionSince ?? w.finishedAt ?? w.lastAt, w.id);
     if (w.outcomeText) return wait('user', one(w.outcomeText, 80), w.decisionSince ?? w.lastAt, w.id);
     if (w.outcome === 'stopped') return stop('idle', '已停止', w.lastAt, w.id);
+    if (t.workLog?.dismissed && isDismissedIdle(t, { state: w.running ? 'running' : 'idle', queued: w.queued ? [1] : undefined, finishedAt: w.finishedAt }))
+      return wait('parked', '已划掉待处理，等你接着说', t.workLog.dismissed.at, `dismissed:${t.workLog.dismissed.at}`);
     // 执行 AI 停了、不在等你也不在等条件：Awen 看管的事项球在 Awen 手里（事项 254，见 ball.ts）。
     // 从执行 AI 停下算起（她每看一次会往会话里记一笔，不能因此把“停了多久”重新算）
     // 讨论方案期间、普通对话（没有终点）：这一轮聊完就是等你接着说，Awen 不推
     // 给网页的事项（tasks.view）去掉了 workLog，讨论中看 discussing
     if (t.handoff && !plan && (w.outcome === 'done' || w.outcome === 'ended'))
-      return wait('awen', t.statusText?.startsWith('Awen 在看') ? t.statusText : `等 Awen 看下一步：${one(t.statusText || '执行 AI 这一轮做完了', 60)}`, w.finishedAt ?? w.lastAt, w.id);
+      return wait('awen', t.statusText?.startsWith('Awen 在看') ? t.statusText : `等 Awen 看下一步：${one(t.statusText || '这一轮做完了', 60)}`, w.finishedAt ?? w.lastAt, w.id);
     const talk = plan ? '讨论中，等你接着说' : '这一轮做完了，可以接着说';
     return wait('next', w.outcome === 'done' || t.handoff ? `${talk}：${one(t.statusText || '本轮已完成', 60)}` : '等你接着说', w.lastAt, w.id);
 }

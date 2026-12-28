@@ -70,6 +70,8 @@ export interface ProviderInfo {
   quota?: GeminiQuota;
   /** 订阅额度窗口（OpenAI：Codex 的 5 小时 / 每周窗口，已用 % 和重置时间；见 agent/src/codexquota.ts） */
   usage?: import('./protocol').PlanUsage;
+  /** 电脑端发现登录凭据变了、而且现在是登录着的时间（外部重新登录 / 换号）：relay 据此解除之前的暂停使用 */
+  loginAt?: number;
 }
 
 export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: 'Claude', openai: 'ChatGPT / OpenAI', google: 'Gemini（Google）' };
@@ -81,7 +83,7 @@ export const ROUTING_ROLES: { id: RoutingRole; label: string; desc: string }[] =
   { id: 'ui', label: '前端界面', desc: '网页、App 界面' },
   { id: 'art', label: '美术 / 画图', desc: '角色、图标、插图' },
   { id: 'vision', label: '看截图检查', desc: '看图找问题' },
-  { id: 'lead', label: '负责 AI（分活、把关）', desc: '管事项' },
+  { id: 'lead', label: '事项默认模型', desc: '办事项' },
   { id: 'secretary', label: 'Awen（和你聊天）', desc: '' },
   { id: 'light', label: '轻活（整理记忆、摘要）', desc: '' },
 ];

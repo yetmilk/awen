@@ -1,7 +1,4 @@
-// Awen 的默认做法（2026-12-17）：以前写死在 Awen 提示词里的做事规定（验收看证据、技术细节替你定、推不动就来问、等外部条件不催、
-// 收尾前要不要你看），挪进“我的规矩”通用一节，当成默认条目：你能看到、能改、能删，Awen 照着办，也随你的纠正变。
-// 产品内置的只留“谁说了算”（Awen 提示词开头那段，agent/src/secretary.ts 的 AWEN_IDENTITY）。
-// 每个账号只放一次（删了不会再回来）；规矩里已经有意思相同的就不放。
+// 历史批次快照，仅用于准确重放旧版写入。现行目录见 rulelayers.ts。
 export const DEFAULTS_HEAD = 'Awen 的默认做法（可以改、可以删）';
 
 export const AWEN_DEFAULTS = [
@@ -14,7 +11,7 @@ export const AWEN_DEFAULTS = [
 ];
 
 /** 两句话是不是一个意思（共有的两字组占比） */
-function similar(a: string, b: string) {
+export function similar(a: string, b: string) {
   const pairs = (t: string) => {
     const s = t.replace(/[\s，。、；：:,.!?！？“”"'（）()【】/／\-]/g, '');
     return new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)));
@@ -105,4 +102,10 @@ export const AWEN_DEFAULTS_6 = [
 export const AWEN_DEFAULTS_7 = [
   '我自己分享、快捷键投进收件箱的：攒一会儿一起看，拆待办、排期、查情况，明确能办的直接开事项，每条写清去向。',
   '外部推进收件箱的（别人说的话）：先查、归类、更新待办、起草回复和方案；对外回复、给权限、改线上、花钱这类收不回来的事，备好卡片放进“待你处理”等我点。',
+];
+
+export const AWEN_DEFAULTS_8 = [
+  '同一目标换模型在原事项接着做，先查当前执行，已经在跑就不重复开。暂停和等待额度的事项不因重启提前恢复。',
+  '长事项阶段成果可核验、旧上下文负担大时，留短交接，在原事项开新线程。写清约束、成果路径、验证、外部操作回执和下一步。优先沿用原生压缩。',
+  '电脑端连续上线时合并更新（默认 90 秒，不等空闲），同版请求合并核对，运行代码没变就保留进程。明确要求重启时直接重启。',
 ];

@@ -44,7 +44,7 @@ export function repeatHint(chat: SessionEvent[], msg: UserEv, tz: string): strin
   for (const e of chat) {
     if (e.seq <= prev.seq) continue;
     if (e.kind === 'user' && !e.source) break;
-    if (e.kind === 'sup_msg' && !e.result) {
+    if (e.kind === 'sup_msg' && !e.result && e.quick?.state !== 'running') {
       reply = e;
       break;
     }

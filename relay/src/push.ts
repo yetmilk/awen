@@ -4,6 +4,7 @@ import webpush, { type PushSubscription } from 'web-push';
 import { config } from './env';
 import { getAccount, legacyAccountId } from './accounts';
 import { clearOnDevices, sendToDevices, type PushExtra } from './devicepush'; // [app-push]
+import { plainText } from './plaintext';
 
 const keysFile = path.join(config.dataDir, 'vapid.json');
 const subsFile = path.join(config.dataDir, 'push-subscriptions.json');
@@ -171,6 +172,10 @@ export function clearNotify(accountId: string, tag: string): boolean {
  * tag：同一件事的推送用同一个 tag，手机上新的替换旧的（网页推送、新版 App；旧版 App 忽略它，照旧一条条显示）
  */
 export async function notify(accountId: string, title: string, body: string, url: string, tag?: string, extra?: PushExtra) {
+  // 通知栏只能显示纯文字：Markdown 符号在这个总出口去掉（plaintext.ts）
+  title = plainText(title);
+  body = plainText(body);
+  if (extra?.lines) extra = { ...extra, lines: extra.lines.map(plainText) };
   if (tag) markPushed(accountId, tag);
   const app = sendToDevices(accountId, title, body, url, tag, extra); // [app-push]
   const [webPush, ntfy] = await Promise.all([

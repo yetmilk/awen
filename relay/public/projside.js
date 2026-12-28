@@ -24,10 +24,9 @@
   }
 
   /**
-   * 按项目分组：items 是 [{ t, k }]（k 是 sidedrawer.js 的分类：run / wait / stale）。
-   * 组里先进行中、再等待中、搁着；组按最近有动静的排在前面，“其他”放最后。
+   * 按项目分组：items 是 [{ t, k }]（k 是 quietlist.js 的分类：run / ask / watch / paused）。
+   * 组里按最近有动静的在前；组也按最近有动静的排在前面，“其他”放最后。
    */
-  const ORDER = { run: 0, wait: 1, stale: 2 };
   function byProject(items, keyOf) {
     const map = new Map();
     for (const x of items) {
@@ -38,15 +37,14 @@
       e.at = Math.max(e.at, x.t.updatedAt ?? 0);
     }
     const out = [...map.values()];
-    for (const e of out) e.items.sort((a, b) => (ORDER[a.k] ?? 9) - (ORDER[b.k] ?? 9) || (b.t.updatedAt ?? 0) - (a.t.updatedAt ?? 0));
+    for (const e of out) e.items.sort((a, b) => (b.t.updatedAt ?? 0) - (a.t.updatedAt ?? 0));
     return out.sort((a, b) => (a.key === OTHER.key) - (b.key === OTHER.key) || b.at - a.at);
   }
 
-  /** 组标题后面那一句：进行中 N · 等待中 N（都没有就写“没有在做的”） */
+  /** 组标题后面那一句：在跑 N · 等你 N（为 0 的不写） */
   function counts(items) {
-    const n = (k) => items.filter((x) => x.k === k).length;
-    const parts = [n('run') && `进行中 ${n('run')}`, n('wait') && `等待中 ${n('wait')}`, n('stale') && `搁着 ${n('stale')}`].filter(Boolean);
-    return parts.join(' · ') || '没有在做的';
+    return [['run', '在跑'], ['ask', '等你']].map(([k, label]) => [label, items.filter((x) => x.k === k).length])
+      .filter(([, n]) => n).map(([label, n]) => `${label} ${n}`).join(' · ');
   }
 
   root.AwenProj = { OTHER, groupOfProject, groupOfTask, byProject, counts };

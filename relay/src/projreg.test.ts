@@ -35,14 +35,14 @@ test('新建没有位置的项目：照样列出，名字、简介对', () => {
 });
 
 test('挂文件夹：覆盖自动分组；移出 / 删除项目后回到自动分组', () => {
-  let { reg, key } = op(emptyReg(), { op: 'create', name: 'Builda' });
+  let { reg, key } = op(emptyReg(), { op: 'create', name: 'DemoApp' });
   reg = op(reg, { op: 'assign', key, folderId: 'pc/notes' }).reg;
   reg = op(reg, { op: 'assign', key, folderId: 'pc/site' }).reg;
   let g = effectiveGroups(list, reg);
   assert.deepEqual(g.find((x) => x.key === key)!.folders.sort(), ['pc/notes', 'pc/site']);
   assert.ok(!g.some((x) => x.key === 'r:github.com/me/site'), 'site 的自动组没了');
-  assert.equal(folderGroups(g).get('pc/site')!.name, 'Builda');
-  assert.deepEqual(groupAliasesOf(g, list, 'pc/site').sort(), ['Builda', 'notes', 'site'].sort());
+  assert.equal(folderGroups(g).get('pc/site')!.name, 'DemoApp');
+  assert.deepEqual(groupAliasesOf(g, list, 'pc/site').sort(), ['DemoApp', 'notes', 'site'].sort());
   reg = op(reg, { op: 'unassign', folderId: 'pc/site' }).reg;
   g = effectiveGroups(list, reg);
   assert.equal(folderGroups(g).get('pc/site')!.key, 'r:github.com/me/site');
@@ -70,18 +70,18 @@ test('改名、改简介只能改用户项目', () => {
 
 test('按名字 / key / 文件夹名找项目；在电脑上找干活的地方', () => {
   let { reg, key } = op(emptyReg(), { op: 'create', name: '写书' });
-  const b = op(reg, { op: 'create', name: 'Builda', folderId: 'pc/notes' });
+  const b = op(reg, { op: 'create', name: 'DemoApp', folderId: 'pc/notes' });
   reg = b.reg;
   const g = effectiveGroups(list, reg);
   assert.equal(findGroup(g, list, '写书')!.key, key);
   assert.equal(findGroup(g, list, key)!.key, key);
-  assert.equal(findGroup(g, list, 'builda')!.key, b.key);
+  assert.equal(findGroup(g, list, 'demoapp')!.key, b.key);
   assert.equal(findGroup(g, list, 'NOTES')!.key, b.key, '按挂着的文件夹名也认');
   assert.equal(findGroup(g, list, '游戏项目')!.key, 'r:github.com/me/game');
   assert.equal(findGroup(g, list, '不存在'), undefined);
   assert.deepEqual(userPlace(g, list, 'pc', '写书'), { group: g.find((x) => x.key === key), chat: true });
-  assert.equal(userPlace(g, list, 'pc', 'Builda')!.folderId, 'pc/notes');
-  assert.throws(() => userPlace(g, list, 'mac', 'Builda'), /「mac」上没有项目「Builda」的文件夹/, '有位置但不在这台电脑上');
+  assert.equal(userPlace(g, list, 'pc', 'DemoApp')!.folderId, 'pc/notes');
+  assert.throws(() => userPlace(g, list, 'mac', 'DemoApp'), /「mac」上没有项目「DemoApp」的文件夹/, '有位置但不在这台电脑上');
   assert.equal(userPlace(g, list, 'pc', 'game'), undefined, '不是用户项目：交给调用方按文件夹名找');
   assert.equal(autoPlace(g, list, 'pc', 'game')!.folderId, 'pc/g2', '自动分组按组名找');
   assert.equal(autoPlace(g, list, 'pc', '写书'), undefined);

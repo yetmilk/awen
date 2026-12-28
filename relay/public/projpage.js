@@ -1,7 +1,7 @@
 'use strict';
 // 项目页（#/pg/<组 key>）：交互稿里的「事项 / 规矩 / 做过的事」。同一个仓库在几台电脑上算一个项目（projside.js 分组）。
 // 只读页面：规矩在 设置 › 我的规矩 里改；“做过的事”就是这个项目已关闭的事项，一行一件。
-// 用到 app.js 的全局函数（S、esc、ic、setView、taskGroup、taskLineHtml、AwenSide、loadMemory）。
+// 用到 app.js 的全局函数（S、esc、ic、setView、AwenQuiet、AwenSide、loadMemory）。
 
 /** 规矩里属于这个项目的那一节：按组名和各台电脑上的文件夹名认（不分大小写） */
 function pgRuleLines(doc, names) {
@@ -41,13 +41,12 @@ function renderProjGroup(key) {
     .join('');
   let body = '';
   if (tab === '事项') {
-    const g = { needs: [], in_progress: [], waiting: [], stale: [] };
-    for (const t of tasks) if (t.status !== 'closed') (g[taskGroup(t)] ?? g.in_progress).push(t);
     const closed = tasks.filter((t) => t.status === 'closed').length;
-    const group = (label, list) => (list.length ? `<div class="tgroup-h">${label}</div><div class="list tlines">${list.map((t) => AwenSide.taskItem(t)).join('')}</div>` : '');
     body = plocTaskBar(key) +
-      group('需要你', g.needs) + group('进行中', g.in_progress) + group('等待中', g.waiting) + group('搁着 · 5 天没动静', g.stale) +
-      (closed ? `<button class="small-btn ghost tclosed" data-action="pg-tab" data-tab="做过的事">已完成 ${closed} ›</button>` : '') +
+      AwenQuiet.listHtml(AwenQuiet.groups(tasks), {
+        scope: key, proj: false,
+        tail: closed ? `<button type="button" class="qt-fold" data-action="pg-tab" data-tab="做过的事"><span>已完成</span><i>${closed}</i><span class="chev">${ic('right')}</span></button>` : '',
+      }) +
       (tasks.length ? '' : '<div class="empty-state">这个项目还没有事项。跟 Awen 说要做什么就行。</div>');
   } else if (tab === '位置') {
     body = plocTabHtml(key, members); // projloc.js

@@ -42,11 +42,12 @@ function renderNewTask() {
         <div class="hello">
           <div class="hello-mark">${ic('mark')}</div>
           <div class="hello-title">这件事要做什么？</div>
-          <div class="hello-sub">选好项目和模型，消息会直接发到执行会话。进度、问题和结果都在这里看。</div>
+          <div class="hello-sub">选好项目和模型，消息会直接发进这个事项。进度、问题和结果都在这里看。</div>
         </div>
       </main></div>
       <footer class="composer">
-        <label id="nt-disclosure" hidden><input type="checkbox" id="nt-agree"> 同意将项目名、本事项消息和近期记录、所读文件与工具输出交给对方电脑和模型。<span id="nt-peer-access"></span>修改和测试须我逐次同意。</label>
+        <label id="nt-disclosure" hidden><input type="checkbox" id="nt-agree"> <span><span id="nt-peer-scope"></span><span id="nt-peer-access"></span></span></label>
+        <label id="nt-ask-row" class="nt-ask" hidden><input type="checkbox" id="nt-ask"> 每次动手前都问我</label>
         <div class="new-hints"><span id="nt-hint"></span></div>
         <div class="composer-actions">
           <label class="chip pick" title="在哪个项目 / 哪台电脑"><span>${ic('folder')}</span><span class="pick-text" id="nt-proj-text"></span><span class="caret"></span>
@@ -101,7 +102,7 @@ function lmNewSync() {
   const m = p && machineOf(p.id);
   const pk = p && addpTaskKeyFor(p.id).projectKey ? addpTaskProject()?.groupName : ''; // 从项目页开的：写项目名（addproj.js）
   $('#nt-proj-text').textContent = p ? `${m?.name ?? ''} · ${pk || (p.chat ? '不选项目' : p.name)}` : '选择项目';
-  const selected = mpResolve(lmNt().model || lmDefault());
+  const selected = mpResolve(lmNt().model || qsTaskModel(machineOf($('#nt-project').value)?.id));
   $('#nt-chips').innerHTML = `<button type="button" class="chip pick mp-btn lm-chip" data-action="lm-new-model" aria-label="执行模型">${mpDot(selected)}<span class="pick-text">${esc(lmNt().model ? modelName(selected) : '默认 · ' + modelName(selected))}</span><span class="caret"></span></button>` + mpEffortChip(selected, lmNt().effort, 'lm-new-effort');
   const hint = $('#nt-hint');
   if (!p) hint.innerHTML = '<span class="err-text">选择在哪个项目 / 哪台电脑做</span>';
@@ -127,7 +128,7 @@ async function lmCreate() {
       t: 'task_create',
       title,
       text, projectId: p.id, machineId: p.machineId, ...addpTaskKeyFor(p.id), // 从项目页开的：带上项目 key（addproj.js）
-      ...(peerId ? { peerId } : lmNt().model ? { model: mpResolve(lmNt().model) } : {}),
+      ...(peerId ? { peerId, ...peerNewScope() } : lmNt().model ? { model: mpResolve(lmNt().model) } : {}),
       ...(!peerId && lmNt().effort ? { effort: lmNt().effort } : {}),
     });
     if (typeof S.addpTask !== 'undefined') S.addpTask = null;
@@ -165,7 +166,7 @@ function lmImpact() {
     const session = task && S.sessions.get(task.sessionIds[0]);
     const run = session?.state === 'running' ? { model: session.actualModel || session.model } : null;
     const chosen = session?.fixedModel ? session.model : '';
-    const next = mpResolve(chosen || lmDefault());
+    const next = mpResolve(chosen || (task ? (session?.quotaFrom != null && session.model) || lmDefault() : qsTaskModel()));
     const id = task && esc(task.id);
     const name = task ? `<a href="#/t/${encodeURIComponent(task.id)}">${tnoHtml(task)}${esc(task.title)} ${ic('right')}</a>` : '新事项';
     const action = task ? `<a class="link" href="#/t/${encodeURIComponent(task.id)}">在会话里修改</a>` : '';
@@ -197,13 +198,13 @@ const LEADMODEL_ACTIONS = {
     pickSessionModel(lmNt().model, machineOf($('#nt-project').value)?.name, (id) => {
       peerUnpick(); // 选了自己的型号：不再用别人授权的（collaboration.js）
       lmNt().model = id;
-      lmNt().effort = mpFitEffort(mpResolve(id || lmDefault()), lmNt().effort);
+      lmNt().effort = mpFitEffort(mpResolve(id || qsTaskModel(machineOf($('#nt-project').value)?.id)), lmNt().effort);
       lmNewSync();
     }, true, peerPickerExtra()),
   'lm-new-effort': () =>
     openEffortPicker({
       title: '执行模型的思考强度',
-      model: mpResolve(lmNt().model || lmDefault()),
+      model: mpResolve(lmNt().model || qsTaskModel(machineOf($('#nt-project').value)?.id)),
       cur: lmNt().effort,
       onPick: (e) => {
         lmNt().effort = e;

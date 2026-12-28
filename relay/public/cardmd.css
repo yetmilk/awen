@@ -1,0 +1,27 @@
+/* 要你处理的卡片里那段说明（cardmd.js）：字号贴合卡片，小标题只比正文略重；长路径、代码、表格不撑破卡片 */
+.card-md { font-size: 14.5px; line-height: 1.6; color: var(--text); white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.card-md.raw { white-space: pre-wrap; }
+.card-md .cmd-sec + .cmd-sec { margin-top: 10px; }
+.card-md .cmd-sec > :first-child { margin-top: 0; }
+.card-md .cmd-sec > :last-child { margin-bottom: 0; }
+.card-md p { margin: 2px 0; }
+.card-md :is(h3, h4, h5, h6) { margin: 10px 0 3px; font-size: 14.5px; font-weight: 650; letter-spacing: 0; }
+.card-md h3 { font-size: 15.5px; }
+.card-md :is(ul, ol) { margin: 4px 0; padding-left: 22px; }
+.card-md ol + ul { margin-left: 18px; }
+.card-md li { margin: 3px 0; }
+.card-md li::marker { color: var(--muted); }
+.card-md code { font-size: .88em; }
+.card-md :not(pre) > code { white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.card-md pre code { padding: 0; border: 0; background: none; font-size: inherit; }
+.card-md .code-wrap { margin: 6px 0; max-width: 100%; }
+.card-md pre.code { max-height: 260px; overflow: auto; }
+.card-md .table-wrap { margin: 6px 0; max-width: 100%; }
+.card-md :is(th, td) { min-width: 72px; padding: 6px 10px; overflow-wrap: break-word; }
+.card-md blockquote { margin: 0; padding: 2px 10px; }
+.card-md hr { margin: 8px 0; }
+.ua-item .card-md { font-size: 14px; color: var(--text-2); }
+.brief-body .card-md { font-size: inherit; color: var(--text-2); }
+.brief-opts .card-md { color: var(--muted); }
+.ic-msg .card-md { font-size: inherit; color: inherit; }
+.ua-source .card-md { margin: 6px 0 10px; }

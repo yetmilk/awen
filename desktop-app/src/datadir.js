@@ -18,7 +18,7 @@ const GB = 1024 ** 3;
 /** 剩余空间少于这个就警告（Unity 等大项目一个工人就要十几到几十 GB） */
 const WARN_FREE = 10 * GB;
 /** 搬到新数据目录的小东西（不含 wt / wtpool：那些留在原处） */
-const SMALL = ['secrets', 'reclaim-confirmed'];
+const SMALL = ['secrets', 'reclaim-confirmed', 'wt-pinned.json', 'stowed.jsonl'];
 /** 非系统盘上默认建的文件夹名 */
 const FOLDER = 'AwenData';
 

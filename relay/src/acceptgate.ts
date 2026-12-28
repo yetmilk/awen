@@ -3,8 +3,12 @@
 // 事项到终点时 Awen 不能自己收尾关掉：先在她的聊天里提醒你，附上视频 / 截图卡片，事项显示“等你验收”，
 // 你回“验收通过”才关闭；你说要改，就接着改。“不需要我拍板的停顿一律接着做”盖不过你亲自验收这一步。
 // 这里是纯函数（方便测）；接线在 server.ts（directResult / directMessage / supOption）。
+import type { DeliverItem } from '../../shared/protocol';
 
 export type AcceptKind = 'video' | 'image' | 'play' | 'check';
+
+/** 验收卡片单次最多携带多少件成品（防止超长任务撑爆卡片；核心视频优先保留） */
+export const ACCEPT_MEDIA_MAX = 20;
 
 /** 你要亲自验收：看什么、依据哪句话 */
 export interface AcceptNeed {
@@ -103,13 +107,37 @@ export function mediaPaths(text: string, kind?: 'video' | 'image'): string[] {
   for (const m of String(text ?? '').matchAll(re1)) add(m[1]);
   const re2 = new RegExp('(?:^|[\\s(（：:])((?:[~.]?/)?[\\w.\\-\\u4e00-\\u9fa5/]+\\.(?:' + ext + '))(?=$|[\\s)）。，,;；])', 'gim');
   for (const m of String(text ?? '').replace(/https?:\/\/\S+/gi, ' ').matchAll(re2)) add(m[1]);
-  return out.slice(0, 4);
+  return out.slice(0, 12);
+}
+
+/**
+ * 从这次任务（开事项 / 重开以来）交上来的成品里挑出放进验收卡的媒体：
+ * - 按 id 去重（同文件重复交的不占名额，保留最新那次的说明）；
+ * - 视频排在截图 / 文档前面，避免中途补交截图把核心验收视频顶掉，也避免视频与两列图片交错出空洞；
+ * - 总数超过上限时，优先保住核心视频，再用最新的截图 / 文档补齐余下名额。
+ */
+export function selectAcceptMedia(delivered: DeliverItem[], kind: AcceptKind, max = ACCEPT_MEDIA_MAX): DeliverItem[] {
+  const want = (k: string) => (kind === 'video' ? k === 'video' : kind === 'image' ? k === 'image' : k !== 'html');
+  const byId = new Map<string, DeliverItem>();
+  for (const x of delivered) {
+    if (!x?.id || !want(x.kind)) continue;
+    byId.set(x.id, x);
+  }
+  const unique = [...byId.values()];
+  if (!unique.length || max <= 0) return [];
+  const videos = unique.filter((x) => x.kind === 'video');
+  const others = unique.filter((x) => x.kind !== 'video');
+  if (unique.length <= max) return [...videos, ...others];
+  const keptVideos = videos.slice(-max);
+  const rem = Math.max(0, max - keptVideos.length);
+  const keptOthers = rem > 0 ? others.slice(-rem) : [];
+  return [...keptVideos, ...keptOthers];
 }
 
 /** 事项里的问题（会话的待处理）和 Awen 聊天里那条提醒的正文 */
 export function gateText(o: { kind: AcceptKind; title: string; summary: string; hasMedia: boolean; basis: string }) {
   const what = acceptWhat(o.kind);
-  const look = o.hasMedia ? `请看下面的${what}` : o.kind === 'video' || o.kind === 'image' ? `执行 AI 没交上${what}，请进事项看看` : '请看一下结果';
+  const look = o.hasMedia ? `请看下面的${what}` : o.kind === 'video' || o.kind === 'image' ? `还没交上${what}，请进事项看看` : '请看一下结果';
   return {
     question: `做好了，等你验收：${look}，没问题点“${ACCEPT_PASS}”我再收尾；要改直接说`,
     title: `「${o.title}」做好了，等你看${what}`,

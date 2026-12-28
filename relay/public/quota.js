@@ -6,7 +6,7 @@
 // - 浮层：电脑上是圆环上方的浮层，手机上是底部弹层；三家用页签切，默认停在当前这家；Claude 多账号时单选切“新开的默认账号”。
 // - Awen 在用的那家用完时，输入框上方一条提示：几点恢复，有别的 Claude 账号可用就给“换账号”，再给“换模型”。
 // 数据：MachineInfo.usage + claudeAccounts（Claude）、MachineInfo.quotas.openai（Codex 窗口）、MachineInfo.quotas.google（agy usage 按型号剩余）。
-// 用到的 S、esc、request、toast、isDesk、mpProv、mpResolve、timeAgo、fmtClock、fmtTokens、claudeLoginPending、CLAUDE_LOGIN_STATUS、pickSupModel 都是全局的，调用时才取。
+// 用到的 S、esc、request、toast、isDesk、mpProv、mpResolve、timeAgo、fmtClock、fmtTokens、claudeLoginPending、claudeLoginText、pickSupModel 都是全局的，调用时才取。
 
 (function () {
   const PN = { claude: 'Claude', openai: 'OpenAI', google: 'Gemini' };
@@ -16,8 +16,14 @@
   const lv = (p) => (p >= 100 ? 'out' : p >= 90 ? 'hi' : p >= 70 ? 'mid' : 'ok');
   /** 窗口名去掉“额度”两个字：5 小时额度 → 5 小时 */
   const wname = (w) => String(w.label || w.key).replace(/\s*额度$/, '') || w.key;
-  /** 圆环上的短名：5 小时 → 5h，本周 → 周 */
-  const short = (w) => (w.mono ? String(w.label).replace(/^gemini-/, '') : wname(w).replace(/^(\d+) 小时$/, '$1h').replace(/^本周$/, '周').replace(/^本周 /, '周 '));
+  /** 圆环上的短名：5 小时 → 5h，本周 → 周，英文长窗口名也收短 */
+  const short = (w) => {
+    const raw = String(w.label || w.key || '');
+    if (/five\s*hour|5\s*h\b/i.test(raw)) return '5h';
+    if (/weekly|7\s*d\b|seven.?day/i.test(raw)) return '周';
+    if (w.mono) return raw.replace(/^gemini-/, '');
+    return wname(w).replace(/^(\d+) 小时$/, '$1h').replace(/^本周$/, '周').replace(/^本周 /, '周 ');
+  };
 
   /** 一台电脑上一家的额度：{ windows: [{ key, label, percent(已用), resetsAt, mono }], plan, at, error } */
   function provData(m, p) {
@@ -29,7 +35,7 @@
     }
     if (p === 'openai') {
       const u = m.quotas?.openai;
-      return u?.windows?.length ? { windows: u.windows, plan: u.plan, at: u.at } : null;
+      return u?.windows?.length ? { windows: u.windows, plan: u.plan, at: u.at, codex: true, online: m.online } : null;
     }
     const g = m.quotas?.google;
     if (!g) return null;
@@ -40,11 +46,33 @@
   /** 最紧的那个窗口；Gemini 给了型号就先看这个型号的 */
   function tightest(d, model) {
     if (!d?.windows?.length) return null;
+    if (d.codex) {
+      const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const own = (w) => /^(?:five_hour|seven_day|window|d\d+|h\d+)_(.+)$/.exec(w.key)?.[1];
+      const mine = model ? d.windows.filter(w => own(w) && slug(own(w)) === slug(model)) : [];
+      const group = mine.length ? mine : d.windows.filter(w => !own(w));
+      if (!group.length) return null;
+      const w = group.reduce((a, b) => b.percent > a.percent ? b : a);
+      const age = Date.now() - d.at;
+      const fresh = d.online && age >= -60000 && age <= 25 * 60000 && !(w.resetsAt && w.resetsAt <= Date.now());
+      return { ...w, codex: true, credits: fresh ? w.credits : undefined };
+    }
     if (model) {
       const hit = d.windows.find((w) => w.mono && w.key === model);
       if (hit) return hit;
     }
     return d.windows.reduce((a, w) => (w.percent > a.percent ? w : a));
+  }
+
+  function creditText(w) {
+    const c = w?.credits;
+    const amount = c?.unlimited ? '积分不限量' : c?.balance != null
+      ? '积分余额 ' + c.balance.toLocaleString('zh-CN', { maximumFractionDigits: c.balance > 0 && c.balance < 0.01 ? 10 : 2 })
+      : c?.state === 'empty' ? '无可用积分' : '积分未知';
+    if (c?.state === 'blocked') return amount + ' · 使用受限';
+    if (c?.state === 'unknown' && c.balance != null) return amount + ' · 能否使用未知';
+    if (c?.state === 'empty' && c.balance > 0) return amount + ' · 当前不可用';
+    return w?.percent >= 100 && c?.state === 'available' ? amount + ' · 可继续用，将消耗积分' : amount;
   }
 
   /** 型号属于哪家（Awen / 事项用的型号） */
@@ -60,7 +88,7 @@
     if (!w.resetsAt) return '';
     const d = w.resetsAt - Date.now();
     if (d <= 0) return '即将重置';
-    if (w.percent >= 100) return `${clock(w.resetsAt)} 恢复`;
+    if (w.percent >= 100 && d < 86400e3) return `${clock(w.resetsAt)} 恢复`;
     const all = Math.floor(d / 60e3);
     const h = Math.floor(all / 60);
     const mi = all % 60;
@@ -96,9 +124,10 @@
     const w = p && tightest(provData(machine, p), model);
     if (!w) return '';
     const l = lv(w.percent);
-    const txt = l === 'out' ? `用完${w.resetsAt ? ' · ' + clock(w.resetsAt) : ''}` : l === 'ok' ? `${w.percent}%` : `${short(w)} ${w.percent}%`;
-    const tip = `${PN[p]} ${wname(w)}已用 ${w.percent}%${w.resetsAt ? '，' + resetText(w) : ''}（点开看三家额度）`;
-    return `<button type="button" class="aq-chip aq-${l} ${cls}" data-aq-open data-machine="${esc(machine.id)}" data-prov="${p}"${model ? ` data-model="${esc(model)}"` : ''} title="${esc(tip)}" aria-label="${esc(tip)}">${ring(w.percent)}<span>${esc(txt)}</span></button>`;
+    const pct = `${w.percent}%`;
+    const txt = w.codex && l === 'out' ? (w.credits?.state === 'available' ? '用积分' : '订阅 0%') : l === 'out' ? `用完${w.resetsAt ? ' · ' + clock(w.resetsAt) : ''}` : l === 'ok' ? pct : `${short(w)} ${pct}`;
+    const tip = (w.codex ? creditText(w) + ' · 订阅 ' : '') + `${PN[p]} ${wname(w)}已用 ${w.percent}%${w.resetsAt ? '，' + resetText(w) : ''}（点开看三家额度）`;
+    return `<button type="button" class="aq-chip aq-${l} ${cls}" data-aq-open data-machine="${esc(machine.id)}" data-prov="${p}"${model ? ` data-model="${esc(model)}"` : ''} title="${esc(tip)}" aria-label="${esc(tip)}">${ring(w.percent)}<span class="aq-full">${esc(txt)}</span><span class="aq-pct-only">${w.codex && l === 'out' ? txt : pct}</span></button>`;
   }
 
   // ---------------- Awen 聊天框 ----------------
@@ -125,6 +154,7 @@
     const p = provOf(supModel());
     const w = tightest(provData(m, p), mpResolveSafe(supModel()));
     if (!m || !w || w.percent < 100) return '';
+    if (w.codex) return `<div class="aq-banner" role="status"><span class="aq-banner-t">GPT ${esc(wname(w))}订阅用完 · ${esc(creditText(w))}</span>${w.credits?.state === 'available' ? '' : '<button type="button" class="aq-btn ghost" data-aq-model>换模型</button>'}</div>`;
     const acct = p === 'claude' ? m.claudeAccounts?.profiles.find((x) => x.id === m.claudeAccounts.active)?.label : '';
     const spare = p === 'claude' && m.online ? spareClaude(m) : null;
     return `<div class="aq-banner" role="status"><span class="aq-banner-t">${esc(PN[p])}${acct ? ' ' + esc(acct) : ''} ${esc(wname(w))}额度用完${w.resetsAt ? `，${esc(clock(w.resetsAt))} 恢复` : ''}</span>
@@ -173,13 +203,13 @@
     const plan = m.usage?.plan ? m.usage.plan[0].toUpperCase() + m.usage.plan.slice(1) : '';
     if (a.profiles.length === 1) {
       const x = a.profiles[0];
-      return `<div class="aq-acct1"><b>${esc(x.label)}</b>${plan ? `<span class="aq-plan">${esc(plan)}</span>` : ''}${claudeLoginPending(x) ? `<span class="aq-st">${esc(CLAUDE_LOGIN_STATUS[x.auth] || '')}</span>` : ''}</div>`;
+      return `<div class="aq-acct1"><b>${esc(x.label)}</b>${plan ? `<span class="aq-plan">${esc(plan)}</span>` : ''}${claudeLoginPending(x) ? `<span class="aq-st">${esc(claudeLoginText(x) || '')}</span>` : ''}</div>`;
     }
     return `<div class="aq-sub">新开的会话默认用哪个账号</div>` + a.profiles.map((x) => {
       const on = x.id === a.active;
       const limited = x.limitedUntil > Date.now();
       const pending = claudeLoginPending(x);
-      const st = pending ? CLAUDE_LOGIN_STATUS[x.auth] || '未登录' : limited ? `用完 · ${clock(x.limitedUntil)} 恢复` : on ? '在用' : '';
+      const st = pending ? claudeLoginText(x) || '未登录' : limited ? `用完 · ${clock(x.limitedUntil)} 恢复` : on ? '在用' : '';
       const dis = !m.online || pending || on;
       return `<button type="button" class="aq-acct${on ? ' on' : ''}" data-aq-acct="${esc(x.id)}" data-machine="${esc(m.id)}"${dis ? ' disabled' : ''}><span class="aq-radio"></span><b>${esc(x.label)}</b>${on && plan ? `<span class="aq-plan">${esc(plan)}</span>` : ''}<span class="aq-st${limited ? ' out' : ''}">${esc(st)}</span></button>`;
     }).join('');
@@ -191,7 +221,7 @@
     const has = PROVS.filter((p) => provData(m, p) || p === st.cur);
     const seg = has.map((p) => {
       const w = tightest(provData(m, p), p === st.cur ? st.model : undefined);
-      return `<button type="button" class="aq-tab${p === st.prov ? ' on' : ''}" data-aq-tab="${p}"><i class="aq-dot aq-${p}"></i>${PN[p]}${w ? `<span class="aq-mini aq-${lv(w.percent)}">${w.percent}%</span>` : ''}</button>`;
+      return `<button type="button" class="aq-tab${p === st.prov ? ' on' : ''}" data-aq-tab="${p}"><i class="aq-dot aq-${p}"></i>${PN[p]}${w ? `<span class="aq-mini aq-${lv(w.percent)}">${w.codex ? `剩${100 - w.percent}%` : `${w.percent}%`}</span>` : ''}</button>`;
     }).join('');
     const d = provData(m, st.prov);
     const ctx = st.ctx
@@ -199,9 +229,9 @@
       : '';
     let body = '';
     if (st.prov === 'claude') body += accountsHtml(m);
-    else if (d?.plan) body += `<div class="aq-acct1"><b>${st.prov === 'openai' ? 'ChatGPT' : 'Google'}</b><span class="aq-plan">${esc(d.plan)}</span></div>`;
+    else if (d?.plan || d?.codex) body += `<div class="aq-acct1"><b>${st.prov === 'openai' ? 'ChatGPT 订阅' : 'Google'}</b><span class="aq-plan">${esc(d.plan || '')}</span></div>`;
     if (d?.windows?.length) {
-      body += `<div class="aq-rows">${d.windows.map((w) => `<div class="aq-wrow${w.mono ? ' mono' : ''}"><span class="aq-lab"${w.mono ? ` title="${esc(w.label)}"` : ''}>${w.mono ? `<code>${esc(w.label)}</code>` : esc(wname(w))}</span>${bar(w.percent)}<span class="aq-pct aq-${lv(w.percent)}">${w.percent >= 100 ? '用完' : `已用 ${w.percent}%`}</span>${w.resetsAt ? `<span class="aq-reset">${esc(resetText(w))}</span>` : ''}</div>`).join('')}</div>`;
+      body += `<div class="aq-rows">${d.windows.map((w) => `<div class="aq-wrow${w.mono ? ' mono' : ''}"><span class="aq-lab"${w.mono ? ` title="${esc(w.label)}"` : ''}>${w.mono ? `<code>${esc(w.label)}</code>` : esc(wname(w))}</span>${bar(w.percent)}<span class="aq-pct aq-${lv(w.percent)}">${d.codex ? `剩 ${100 - w.percent}%` : w.percent >= 100 ? '用完' : `已用 ${w.percent}%`}</span>${w.resetsAt ? `<span class="aq-reset">${esc(resetText(w))}</span>` : ''}</div>`).join('')}</div>`;
     } else {
       body += `<div class="aq-empty">${
         d?.error ? esc(`查不到额度：${d.error}`)
@@ -210,6 +240,10 @@
           : st.prov === 'openai' ? '还没查到（要用 ChatGPT 账号登录 Codex，电脑端也要是新版；API Key 没有额度窗口）'
           : '还没查到（要用 Google 账号登录 Antigravity CLI）'
       }</div>`;
+    }
+    if (st.prov === 'openai') {
+      const w = tightest(d, st.cur === st.prov ? st.model : undefined);
+      body += `<div class="aq-acct1">${esc(creditText(w))}</div>`;
     }
     const at = d?.at ? `${timeAgo(d.at)}更新` : '';
     const who = st.cur && st.model ? `<small>${esc(st.who || '在用')} <code>${esc(st.modelLabel || st.model)}</code></small>` : '';

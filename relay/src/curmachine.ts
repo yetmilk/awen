@@ -71,14 +71,14 @@ export function memHogs(m: MemStatus | undefined, n = 3): string {
   if (!m) return '';
   const parts: string[] = [];
   if (m.top?.length) parts.push(`占内存最多：${m.top.slice(0, n).map((g) => `${g.name} ${fmtGB(g.bytes)}`).join('、')}`);
-  if (m.workers?.length) parts.push(`工人占用：${m.workers.slice(0, n).map((w) => `「${w.label}」${fmtGB(w.bytes)}`).join('、')}`);
+  if (m.workers?.length) parts.push(`事项占用：${m.workers.slice(0, n).map((w) => `「${w.label}」${fmtGB(w.bytes)}`).join('、')}`);
   return parts.join('；');
 }
 
 /** 给秘书 / 提醒看的一句话：内存快耗尽时才说（正常、偏紧时 undefined）。只是告知：系统已经在自动处理 */
 export function memAlertLine(m: MemStatus | undefined, now = Date.now()): string | undefined {
   if (!m || !memExhausted(m, now)) return undefined;
-  const head = `内存快耗尽：可用只剩 ${fmtGB(m.avail)}（兜底线 ${fmtGB(memFloorOf(m))}），系统正在自动关空闲的 Unity、新工人排队，资源回来自动开始`;
+  const head = `内存快耗尽：可用只剩 ${fmtGB(m.avail)}（兜底线 ${fmtGB(memFloorOf(m))}），系统正在自动关空闲的 Unity、新开的事项排队，资源回来自动开始`;
   const hogs = memHogs(m);
   return `${head}${hogs ? `；${hogs}` : ''}`.slice(0, 600);
 }

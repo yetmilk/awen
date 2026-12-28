@@ -4,6 +4,7 @@
 (function () {
   /** s：会话；tasks：事项列表（S.tasks） */
   function hidden(s, tasks) {
+    if (s?.pending?.held) return true; // Awen 自己起的事项里问的，先归她定（relay/src/starter.ts）
     if (s?.pending?.kind !== 'unreported') return false;
     const owner = (tasks ?? []).find((t) => t.sessionIds?.includes(s.id));
     return !!owner?.direct;

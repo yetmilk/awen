@@ -37,6 +37,13 @@ jobs:
         working-directory: agent
       - name: Type check
         run: npx tsc --noEmit
+      - name: Install FFmpeg for image compression tests
+        if: matrix.pkg == 'agent'
+        run: |
+          if ! command -v ffmpeg; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Unit tests
         run: npx tsx --test src/*.test.ts
   checks:

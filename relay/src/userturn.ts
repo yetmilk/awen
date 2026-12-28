@@ -269,16 +269,23 @@ export class UserTurnStore {
     return { items: all.filter((r) => !stale.includes(r)), stale };
   }
 
-  /** 开始一轮：记下这一轮带的消息（重启时用） */
+  /** 开始一轮：记下这一轮带的消息（重启时用；并行双通道按 seq 合并，互不覆盖） */
   begin(acc: string, items: Pick<RedoItem, 'seq' | 'fails' | 'misses' | 'at'>[], now = Date.now()) {
-    this.acc(acc).inflight = { items, at: now };
+    if (!items.length) return;
+    const st = this.acc(acc);
+    const merged = new Map((st.inflight?.items ?? []).map((x) => [x.seq, x]));
+    for (const it of items) merged.set(it.seq, it);
+    st.inflight = { items: [...merged.values()].sort((a, b) => a.seq - b.seq), at: st.inflight?.at ?? now };
     this.save();
   }
 
-  /** 一轮结束：按核对结果更新补处理清单（这一轮带的都先拿掉，要再补的放回去） */
+  /** 一轮结束：按核对结果更新补处理清单（只移除这一轮带的 seq，保留并行通道的 inflight） */
   finish(acc: string, seqs: number[], plan: { redo: RedoItem[] }) {
     const st = this.acc(acc);
-    st.inflight = undefined;
+    if (st.inflight) {
+      const left = st.inflight.items.filter((x) => !seqs.includes(x.seq));
+      st.inflight = left.length ? { items: left, at: st.inflight.at } : undefined;
+    }
     const rest = (st.redo ?? []).filter((r) => !seqs.includes(r.seq));
     st.redo = [...rest, ...plan.redo].sort((a, b) => a.seq - b.seq);
     if (!st.redo.length) delete st.redo;

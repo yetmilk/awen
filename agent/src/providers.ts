@@ -61,6 +61,7 @@ export function providerInfos(
   saved: string | undefined = readOpenAiKey(),
   gemini: { quota?: GeminiQuota; loggedIn?: boolean } = {},
   openaiUsage?: PlanUsage,
+  loginAt: Partial<Record<ProviderId, number>> = {},
 ): ProviderInfo[] {
   const out: ProviderInfo[] = [];
   if (cfg.claude !== false) {
@@ -88,6 +89,7 @@ export function providerInfos(
       note: [o.chatgpt ? 'ChatGPT 账号已登录' : '', o.apiKey ? `API Key …${o.apiKey.slice(-4)}` : ''].filter(Boolean).join(' · ') + (o.apiKey ? '' : '（联网调研要 API Key）'),
       ...(models.openai?.length ? { models: models.openai } : {}),
       ...(o.chatgpt && openaiUsage ? { usage: openaiUsage } : {}),
+      ...(loginAt.openai ? { loginAt: loginAt.openai } : {}),
     });
   // Gemini：装了 Antigravity CLI、用 Google 账号登录过（geminirun.ts 跑事项）
   const gLogged = gemini.loggedIn ?? (!cfg.gemini?.disabled && !!findGemini(cfg) && geminiLoggedIn());
@@ -101,6 +103,7 @@ export function providerInfos(
       note: [acct ? `${acct} 已登录` : 'Google 账号已登录', gemini.quota?.tier].filter(Boolean).join(' · '),
       ...(models.google?.length ? { models: models.google } : {}),
       ...(gemini.quota ? { quota: gemini.quota } : {}),
+      ...(loginAt.google ? { loginAt: loginAt.google } : {}),
     });
   }
   return out;

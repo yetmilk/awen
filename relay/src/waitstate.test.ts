@@ -27,7 +27,7 @@ function feed(evs: Ev[], busy = true) {
   return { m, after };
 }
 
-// 2026-12-10 事项「归尘持续加怪物」工人「归尘新怪物（逐只做扎实）」的真实时间线（Claude Code 会话记录，Asia/Taipei，同一轮）：
+// 2026-12-10 事项「星岛持续加怪物」工人「星岛新怪物（逐只做扎实）」的真实时间线（Claude Code 会话记录，Asia/Taipei，同一轮）：
 // 23:02:20 report_status waiting「等 Unity 首次导入完成」→ 每次 PowerShell 循环 sleep 8～9 分钟轮询，23:19 说一句“还在等”
 // → 23:24:49 Unity 起来了，接着编译、写 Buff 表、改组装脚本、跑测试……没再声明，看板 23:33 还显示“在等条件”
 const POLL: Ev[] = [
@@ -49,10 +49,10 @@ const RESUMED: Ev[] = [
   tool('23:26:27', 'Edit'),
 ];
 
-const task: TaskInfo = { id: 'T', title: '归尘持续加怪物', status: 'in_progress', sessionIds: ['W'], createdAt: 1, updatedAt: 1, createdBy: 'user', direct: true };
+const task: TaskInfo = { id: 'T', title: '星岛持续加怪物', status: 'in_progress', sessionIds: ['W'], createdAt: 1, updatedAt: 1, createdBy: 'user', direct: true };
 const board = (now: number, waiting: WaitMeta['waiting'], lastAt: number) =>
   deriveTaskState(
-    { now, task, workers: [{ id: 'W', title: '归尘新怪物（逐只做扎实）', running: true, lastAt, online: true, ...(waiting ? { waiting } : {}) }] },
+    { now, task, workers: [{ id: 'W', title: '星岛新怪物（逐只做扎实）', running: true, lastAt, online: true, ...(waiting ? { waiting } : {}) }] },
     TASK_STATE,
   )!;
 

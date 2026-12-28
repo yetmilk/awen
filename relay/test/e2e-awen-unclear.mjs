@@ -1,5 +1,5 @@
 // node relay/test/e2e-awen-unclear.mjs relay — 事项执行 AI 停下没说清楚（unreported）归 Awen：不推手机、不进“待你处理”，
-// 看板“等 Awen”，她没接上 / 回不动走补叫（ball.ts）；真要你处理的她用 ask_user 登记。普通会话照旧推送。
+// 看板“等 Awen”，她没接上 / 回不动走补叫（ball.ts）；真要你处理的她用 ask_user 登记。普通会话照旧进“等你”（12-21 推送收口后会话等你不再推送）。
 // 真 relay，模拟电脑、网页和手机；Awen 的判断由测试代替模型回答。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -137,16 +137,17 @@ try {
   await until(() => !sess(sid)?.pending, '推它以后待处理清掉');
   console.log('✔ 判断没完成：不推送，补叫她；她推执行 AI 后“没说清楚”清掉');
 
-  // 不属于事项的普通会话：照旧推送、进“等你”
+  // 不属于事项的普通会话：照旧进“等你”；推送收口（pushpolicy.ts）后不再推到手机
   const cs = await web.request({ t: 'create_session', projectId: 'mac/p', text: '整理一下日志' });
   const W = cs.session.id;
   await agent.take('run', m => m.sessionId === W);
   ev(W, { kind: 'status', state: 'running' });
   ev(W, { kind: 'status', state: 'idle' });
-  await until(() => pushes.some(p => p.tag === 's:' + W), '普通会话的推送');
-  assert.equal(sess(W)?.pending?.kind, 'unreported');
-  console.log('✔ 不属于事项的普通会话没说清楚：照旧推送');
+  await until(() => sess(W)?.pending?.kind === 'unreported', '普通会话进“等你”');
+  await sleep(800);
+  assert.ok(!pushes.some(p => p.tag === 's:' + W), '会话等你不再推送 ' + JSON.stringify(pushes));
+  console.log('✔ 不属于事项的普通会话没说清楚：照旧进“等你”，但不推送（推送收口）');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

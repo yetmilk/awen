@@ -27,7 +27,7 @@ test('parseDecision 带上 createTasks，不影响 action', () => {
 });
 
 test('spawnCheck：同标题开着的不重开，指回那个；关了的可以再开', () => {
-  const src = task('s', '归尘篝火', { related: ['c1'] });
+  const src = task('s', '星岛篝火', { related: ['c1'] });
   const c1 = task('c1', '补「篝火」音效', { createdAt: 2000 });
   const now = 10 * 86400_000;
   const r = spawnCheck([src, c1], src, { title: '补篝火音效', text: '' }, now);
@@ -53,7 +53,7 @@ test('spawnCheck：从一个事项另开、没关的到上限就不开', () => {
 });
 
 test('spawnText 写明从哪来、不扩大授权', () => {
-  assert.match(spawnText({ title: 'a', text: '做 A' }, { title: '归尘篝火', no: 301 }), /做 A[\s\S]*#301「归尘篝火」另开的，不扩大用户授权/);
+  assert.match(spawnText({ title: 'a', text: '做 A' }, { title: '星岛篝火', no: 301 }), /做 A[\s\S]*#301「星岛篝火」另开的，不扩大用户授权/);
 });
 
 const ask = (o: Partial<UserAsk>): UserAsk => ({ id: 'a', sessionId: 's1', taskId: 't1', kind: 'decision', title: 'x', since: 1, state: 'open', ...o });
@@ -70,10 +70,10 @@ test('关事项：Awen 挂的 / 系统转的没时效的留着解绑，其余撤
   assert.equal(keptOnClose(ask({ by: 'direct', expiresAt: 5 })), false, '有倒计时的撤');
   assert.equal(keptOnClose(ask({ by: 'awen', kind: 'accept' })), false, '等验收的撤');
   assert.equal(keptOnClose(ask({})), false, '执行 AI 自己登记的撤');
-  const d = detachOnClose(ask({ id: 'open-new', by: 'direct', text: '用户要另开' }), '归尘篝火');
+  const d = detachOnClose(ask({ id: 'open-new', by: 'direct', text: '用户要另开' }), '星岛篝火');
   assert.equal(d.sessionId, '');
   assert.equal(d.taskId, 't1', '来历留着');
   assert.equal(d.id, 'open-new@t1');
-  assert.match(d.text!, /用户要另开\n原事项「归尘篝火」已关闭/);
+  assert.match(d.text!, /用户要另开\n原事项「星岛篝火」已关闭/);
   assert.equal(detachOnClose(ask({ id: 'awen-t1', by: 'awen' }), 'x').id, 'awen-t1');
 });

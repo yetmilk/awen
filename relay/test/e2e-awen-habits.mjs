@@ -112,9 +112,11 @@ try {
   const doc = (await web.request({ t: 'mem_get' })).text;
   assert.ok(doc.indexOf('改了界面先截图给我看') > doc.indexOf('# 项目：proj'), doc);
   assert.equal(doc.match(/先说结论/g).length, 1, '意思已有的不重复');
-  await until(() => web.msgs.some(m => m.t === 'events' && m.events?.some(e => e.kind === 'notice' && /Awen 从最近的相处里记下了：结果说短一点；改了界面先截图给我看/.test(e.text))), '聊天里记一笔');
-  assert.ok(!web.msgs.some(m => m.t === 'events' && m.events?.some(e => e.kind === 'sup_msg' && e.options?.length && /记下/.test(e.text))), '不问你');
-  console.log('✔ 你说过的话：Awen 自己回看，看出来的习惯直接写进规矩（对应项目那一节、带日期、不重复），聊天里记一笔，不问你');
+  const cards = () => web.msgs.filter(m => m.t === 'events').flatMap(m => m.events).filter(e => e.kind === 'sup_msg' && e.learned?.length);
+  await sleep(300);
+  assert.equal(cards().length, 0, '规矩动了不往聊天里发（12-23）');
+  assert.ok(!web.msgs.some(m => m.t === 'events' && m.events?.some(e => e.kind === 'sup_msg' && e.options?.some(o => o.habit))), '不问你');
+  console.log('✔ 你说过的话：Awen 自己回看，看出来的习惯直接写进规矩（对应项目那一节、带日期、不重复），聊天里不发、不问你');
 
   await sleep(1200);
   assert.ok(!agent.msgs.some(m => m.t === 'sup_run' && m.trigger === 'habits'), '没有你的新话就不再回看');
@@ -123,31 +125,25 @@ try {
   const r2 = await habits();
   assert.ok(!JSON.parse(r2.prompt).said.some(x => x.user === '太长了，结果说短一点'), '只看上次之后的新话');
   answer(r2, { edits: [{ section: '通用', line: '结果先给结论，再给细节', replaces: '结果说短一点' }] });
-  await until(async () => /结果先给结论，再给细节/.test((await web.request({ t: 'mem_get' }))?.text ?? ''), '替换');
-  assert.doesNotMatch((await web.request({ t: 'mem_get' })).text, /结果说短一点/);
-  console.log('✔ 只看上次之后的新话；被你推翻的旧条目换成新的');
+  // 要改已有的：不直接改，攒着等一起过（together.ts）
+  const held = () => { try { return Object.values(JSON.parse(fs.readFileSync(path.join(data, 'together.json'), 'utf8'))).flatMap(a => a.pending); } catch { return []; } };
+  await until(() => held().some(p => p.line === '结果先给结论，再给细节'), '攒着');
+  const kept = (await web.request({ t: 'mem_get' })).text;
+  assert.match(kept, /结果说短一点/);
+  assert.doesNotMatch(kept, /结果先给结论，再给细节/);
+  console.log('✔ 只看上次之后的新话；想改已有的先攒着，规矩原样不动');
 
-  // 涉及谁说了算的、她觉得重要的：出来问你，点了记下才写（写成你自己的条目，不带日期）
+  // 涉及谁说了算的也直接写（12-23）
   await say('这种小改动直接上线就行，不用再问我');
   await say('好');
   const r3 = await habits();
-  answer(r3, { edits: [{ section: 'proj', line: '小改动直接上线，不用再问我', ask: true, why: '你说这种小改动直接上线就行' }, { section: '通用', line: '回复用中文', ask: true, why: '你一直用中文' }] });
-  const asked = () => web.msgs.filter(m => m.t === 'events').flatMap(m => m.events).filter(e => e.kind === 'sup_msg' && e.options?.some(o => o.habit));
-  await until(() => asked().length === 2, '出来问你');
-  assert.doesNotMatch((await web.request({ t: 'mem_get' })).text, /小改动直接上线/, '没点之前不写');
-  const q = asked().find(e => /小改动直接上线/.test(e.text));
-  assert.match(q.text, /你说这种小改动直接上线就行/);
-  const kept = await web.request({ t: 'sup_option', seq: q.seq, index: 0 });
-  assert.match(kept.note, /记下了/);
-  const doc2 = (await web.request({ t: 'mem_get' })).text;
-  assert.match(doc2, /^- 小改动直接上线，不用再问我$/m, '你点了记下：不带日期，算你的');
-  assert.ok(doc2.indexOf('小改动直接上线') > doc2.indexOf('# 项目：proj'));
-  const q2 = asked().find(e => /回复用中文/.test(e.text));
-  await web.request({ t: 'sup_option', seq: q2.seq, index: 1 });
-  assert.doesNotMatch((await web.request({ t: 'mem_get' })).text, /回复用中文/);
-  console.log('✔ 涉及谁说了算的、她觉得重要的：出来问你，点了记下才写（算你的条目），点不用就不写');
+  answer(r3, { edits: [{ section: 'proj', line: '小改动直接上线，不用再问我', why: '你说这种小改动直接上线就行' }] });
+  await until(async () => /小改动直接上线，不用再问我（\d{2}-\d{2}）/.test((await web.request({ t: 'mem_get' })).text), '直接写进规矩');
+  console.log('✔ 涉及谁说了算的：也直接写，不先问');
+  assert.equal(cards().length, 0);
 } finally {
   clearInterval(auto);
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  await sleep(300);
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

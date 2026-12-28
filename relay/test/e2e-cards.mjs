@@ -78,8 +78,9 @@ try {
   agent.send(JSON.stringify({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } }));
   const wr = await waitEv((e) => e.cards?.includes(W), '工人在等你的提醒');
   check(wr.title === '看看「整理一下日志」的结果' && wr.needsYou, '工人提醒：开头一句说要你做什么 + 工人卡片', JSON.stringify(wr).slice(0, 300));
-  const pw = await waitPush((p) => p.tag === `s:${W}`, '工人的推送');
-  check(pw.title === '看看「整理一下日志」的结果' && pw.url === `/#/s/${W}`, '工人推送：标题 + 点开进会话', JSON.stringify(pw));
+  // 12-21 推送收口（pushpolicy.ts）：会话等你不再推送到手机
+  await sleep(800);
+  check(!pushes.some((p) => p.tag === `s:${W}`), '工人在等你：不再推送（推送收口）', JSON.stringify(pushes));
 
   // ---------- 2d. 电脑上的 Awen 更新失败：提醒，附电脑卡片 ----------
   agent.send(JSON.stringify({ t: 'update_status', phase: 'failed', text: 'merge 冲突' }));

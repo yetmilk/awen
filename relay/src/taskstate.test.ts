@@ -22,12 +22,12 @@ test('等资源 / 声明在等条件：在等，写明等什么、等了多久',
   const s = derive({ workers: [worker({ resWait: { reason: '电脑可用内存 3.1GB，低于 8GB', since: NOW - 12 * MIN } })] });
   assert.equal(s.kind, 'waiting');
   assert.equal(s.on, 'resource');
-  assert.equal(stateText(s, NOW, fmt), '工人「改看板」排队等资源：电脑可用内存 3.1GB，低于 8GB，已等 12 分钟');
+  assert.equal(stateText(s, NOW, fmt), '事项「改看板」排队等资源：电脑可用内存 3.1GB，低于 8GB，已等 12 分钟');
   const p = derive({ workers: [worker({ running: true, lastAt: NOW - 20 * MIN, waiting: { reason: '等内存≥8GB', since: NOW - 12 * MIN } })] });
   assert.equal(p.on, 'worker');
-  assert.equal(stateText(p, NOW, fmt), '工人「改看板」在等：等内存≥8GB，已等 12 分钟');
+  assert.equal(stateText(p, NOW, fmt), '事项「改看板」在等：等内存≥8GB，已等 12 分钟');
   const quota = derive({ workers: [worker({ resume: { reason: 'quota', at: NOW + 60 * MIN, since: NOW - MIN } })] });
-  assert.equal(stateText(quota, NOW, fmt), '工人「改看板」额度用完，01:49 自动继续');
+  assert.equal(stateText(quota, NOW, fmt), '事项「改看板」额度用完，01:49 自动继续');
 });
 
 test('在跑但超过 10 分钟无动作、没声明在等什么：已停；10 分钟内算在干活', () => {

@@ -120,7 +120,7 @@ try {
   check(await js(`!!document.querySelector('.task-home')`), '电脑：全部事项页打开了');
   await looks('电脑 · 全部事项');
   await shot('out/no-closing-desk-tasks.png');
-  await js(`(() => { const b = document.querySelector('.task-home .tclosed'); b?.click(); return 1; })()`); await sleep(500);
+  await js(`(() => { const b = document.querySelector('.task-home .qt-fold[data-tid="g:closed"]'); b?.click(); return 1; })()`); await sleep(500);
   check(await js(`document.querySelector('.task-home').innerText.includes('导出报表格式')`), '电脑：做完的在“已完成”里');
   await looks('电脑 · 全部事项（展开已完成）');
   for (const [t, name] of [[done, '已关闭的事项'], [ask, '等你回答的事项'], [run, '在干活的事项']]) {
@@ -142,8 +142,7 @@ try {
   await js(`document.querySelector('.dr-btn')?.click(); 1`); await sleep(600);
   check(await js(`document.body.classList.contains('drawer-open')`), '手机：抽屉打开了');
   check(!(await js(`!!document.querySelector('#side [data-g="ready"], [data-action^="done-"]')`)), '手机：抽屉里没有「待关闭」分组和关闭按钮');
-  await js(`document.querySelector('#side [data-action=side-grp][data-g=closed]')?.click(); 1`); await sleep(400);
-  await looks('手机 · 抽屉（展开已完成）');
+  await looks('手机 · 抽屉');
   await shot('out/no-closing-phone-drawer.png');
   await js(`document.elementFromPoint(370, 500).click(); 1`); await sleep(600);
   await go('#/tasks');

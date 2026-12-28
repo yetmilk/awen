@@ -6,6 +6,7 @@
 //    设置的层级按设置树一级级往上数（以前所有设置子页都算同一层，子页之间返回会按“前进”播）。
 // 2. 从抽屉点进去、在 Awen 和全部事项之间切换：不滑动，只淡入（抽屉自己在往左收，再叠一个滑动就乱了）。
 // 3. 顶栏不跟着整页滑：换页时给顶栏单独起名，View Transitions 把它原地淡入淡出，只有内容推入推出。
+// 4. 电脑上所有换页（点左栏、进出事项、进出分屏、浏览器前进后退）都不滑，只淡入内容（navFlat）。
 // 本文件在 app.js 之前加载：用到的 DEPTH、PAGE_DOC、route、settingsParent、isDesk 都在调用时才取。
 
 /** 一个设置地址（#/settings/xxx/yyy）在设置树里第几层：设置首页 1，往下每一级 +1 */
@@ -84,7 +85,7 @@ function navGrow(el) {
 // 直接换页，内容区 180ms 淡入，顶栏和标签条原地不动（不截图、不滑动）。进出层级（进事项、进设置子页、返回）照旧滑动。
 
 /** 首页这一层的几个平级入口：Awen 聊天、全部事项、待你处理、待办 */
-const NAV_TABS = new Set(['home', 'sup', 'tasks', 'needs', 'todo', 'inbox']);
+const NAV_TABS = new Set(['home', 'sup', 'tasks', 'needs', 'todo', 'inbox', 'fbpool']);
 
 /** 设置页在设置树里的上一级（memory / prefs 也是设置的子页） */
 function navSetParent(r) {
@@ -93,10 +94,20 @@ function navSetParent(r) {
   return null;
 }
 
+/**
+ * 电脑上没有“从右边推进来”这回事：左栏、顶栏一直在，换的只是中间那块。navRender 统一过这一道，方向怎么算出来的都一样。
+ * 用户 12-22：以前 navSibling 按页面层级放行（≤1 才算平级），可事项打开的其实是执行会话页（session，第 2 层），
+ * 于是事项和待办、设置、Awen 之间照样整页滑。
+ * 电脑上把窗口拉窄（< 1100）也算电脑：用鼠标、又比手机宽的不滑；手机照旧。
+ */
+function navFlat(dir) {
+  if (dir === 'none' || dir === 'swap') return dir;
+  return isDesk() || (ENTER_SENDS && innerWidth >= 700) ? 'swap' : dir;
+}
+
 /** 两个页面是不是同级：平级入口之间、设置里同一级的分类之间、事项 / 会话 / 项目页换成另一个 */
 function navSibling(from, to) {
   if (!from || !to) return false;
-  if (isDesk() && navDepth(from) <= 1 && navDepth(to) <= 1) return true; // 电脑：左栏点来点去都是平级（首页、事项、待办、项目、设置）
   if (NAV_TABS.has(from.name) && NAV_TABS.has(to.name)) return from.name !== to.name || from.id !== to.id;
   const pf = navSetParent(from);
   if (pf && pf === navSetParent(to)) return true;

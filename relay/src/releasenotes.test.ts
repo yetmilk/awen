@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ReleaseNotes, readNoteFiles } from './releasenotes';
+import { KEEP_RELEASES, ReleaseNotes, readNoteFiles } from './releasenotes';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rn-'));
 const note = (dir: string, id: string, group: string, items: string[]) => fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ group, items }));
@@ -86,4 +86,20 @@ test('本地开发 / 测试（没有版本号）启动的：记进历史但不�
   const v = rn.view('u1');
   assert.equal(v.releases.length, 1);
   assert.equal(v.seen, 1, '当作看过');
+});
+
+test('历史满了以后重启，不把移出的旧文件重新发成最新公告', () => {
+  const data = tmp(), notes = tmp();
+  note(notes, 'old', '旧', ['旧内容']);
+  note(notes, 'new', '新', ['新内容']);
+  const releases = Array.from({ length: KEEP_RELEASES }, (_, i) => ({
+    seq: i + 1, at: i, ids: [i ? String(i) : 'old'], items: [],
+  }));
+  fs.writeFileSync(path.join(data, 'release-notes.json'), JSON.stringify({ releases }));
+  const rel = { version: '2026.12.28.1' };
+  new ReleaseNotes(data, notes, rel);
+  const view = new ReleaseNotes(data, notes, rel).view('u');
+  assert.equal(view.releases.length, KEEP_RELEASES);
+  assert.equal(view.latest, KEEP_RELEASES + 1);
+  assert.equal(view.releases[0].items[0].text, '新内容');
 });

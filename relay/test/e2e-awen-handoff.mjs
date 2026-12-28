@@ -1,7 +1,7 @@
 // node relay/test/e2e-awen-handoff.mjs relay — 流转断档（12-20）：
 // 1) 刚发出还没开始电脑端就重启：那条重新发一次，不再停成“等你决定”却没有卡片；
 // 2) Awen 判断时要用工具才办得成的（to_awen，relay/src/awentodo.ts）：交来的 ask_awen 不当成办完，叫醒聊天里的她去办，办了才告诉执行 AI；
-//    她没动手就挂进待你处理，不悄悄丢；
+//    她没动手（只往事项页留一句话也算没动手）就挂进待你处理，不悄悄丢；
 // 3) 事项关了 / 会话归档了，执行 AI 交给 Awen、还没办的：转成聊天里的卡片（点了交给 Awen），不悄悄删。
 // 真 relay，模拟电脑和网页；Awen 的判断由测试代替模型回答。
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const versionFile = path.join(data, 'VERSION');
 fs.writeFileSync(versionFile, JSON.stringify({ commit: 'b'.repeat(40) }));
 const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
   cwd: process.argv[2] || 'relay', stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
+  env: { ...process.env, AASK_USER_RETRY_MS: '100', AASK_OWN_RETRY_MS: '100', AASK_TICK_MS: '100', AWEN_TODO_TICK_MS: '200', AWEN_TODO_AGAIN_MS: '300', ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
     PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456' },
 });
 let log = '', n = 0;
@@ -74,7 +74,7 @@ async function connect(role, token) {
 try {
   await until(() => fetch('http://' + host + '/api/version').catch(() => false), '启动');
   const features = ['providers', 'codex_worker', 'claim', 'ship', 'lead', 'secretary', 'supervisor', 'files', 'report_status', 'worktree', 'help',
-    'work_progress', 'manager', 'ruledoc', 'manager_claim', 'ship_direct', 'self_update', 'restart', 'restart_now', 'update_restart', 'inject_now'];
+    'work_progress', 'manager', 'ruledoc', 'manager_claim', 'ship_direct', 'self_update', 'restart', 'restart_now', 'update_restart', 'inject_now', 'claude_accounts'];
   const hello = (a, bootAt) => a.send({ t: 'hello', machine: { id: 'mac', name: 'Mac' }, running: [], bootAt,
     projects: [{ id: 'p', name: 'proj', path: data, isGit: true, errand: true }], features,
     version: { commit: 'd'.repeat(40), originMain: 'd'.repeat(40), fetchedAt: Date.now(), behind: 0, ahead: 0 } });
@@ -93,8 +93,11 @@ try {
   const toWorker = (sid, re) => agent.msgs.find(m => (m.t === 'run' || m.t === 'inject') && m.sessionId === sid && re.test(JSON.stringify(m)));
   const notices = sid => web.msgs.filter(m => m.t === 'events' && m.sessionId === sid).flatMap(m => m.events).filter(e => e.kind === 'notice').map(e => e.text);
   await web.request({ t: 'mem_set', text: '# 通用\n- 先说结论\n\n# 项目：proj\n- 默认终点：上线\n' });
+  // 放权档：切账号直接切，不用先挂卡问你
+  const { version } = await web.request({ t: 'mem_get' });
+  await web.request({ t: 'mem_set', layer: 'autonomy_preset', id: 'delegate', version });
 
-  const { task } = await web.request({ t: 'task_create', title: 'Builda 接入', text: '接上 Builda 登录，做完上线', projectId: 'mac/p', machineId: 'mac' });
+  const { task } = await web.request({ t: 'task_create', title: 'DemoApp 接入', text: '接上 DemoApp 登录，做完上线', projectId: 'mac/p', machineId: 'mac' });
   const sid = task.sessionIds[0];
   await agent.take('run', m => m.sessionId === sid);
   ev(sid, { kind: 'status', state: 'running' });
@@ -128,22 +131,29 @@ try {
   await sleep(1800);
   assert.ok(!uasks().some(a => a.id === 'acct-1'), '那边在办，不兜底转给你');
   assert.ok(!toWorker(sid, /用工具办了/), '还没办就不说办了');
-  await call(sec1, 'post_message', { title: '账号切好了' });
+  // 真动手才算办了：只写 post_message 是往事项页留一句话，不算（见第 3 步）
+  agent.send({ t: 'usage', claudeAccounts: { active: 'main-acct', profiles: [
+    { id: 'main-acct', label: '主号', auth: 'signed_in' }, { id: 'backup-acct', label: '备用号', auth: 'signed_in' }] } });
+  const switched = await call(sec1, 'switch_claude_account', { machine: 'Mac', accountId: 'backup-acct', reason: '额度快用完了' });
+  assert.ok(switched.ok && !switched.pendingConfirm, JSON.stringify(switched));
+  await agent.take('select_claude_account', m => m.accountId === 'backup-acct');
   agent.send({ t: 'sup_done', roundId: sec1.roundId, ok: true, text: '' });
   await until(() => toWorker(sid, /这件交给聊天里的 Awen 用工具办了：把 Mac 的 Claude 账号切到备用号/), '办了再告诉执行 AI');
   console.log('✔ to_awen：交来的 ask 不当成办完；聊天里的她动手办了才告诉执行 AI');
 
-  // 3) 聊天里的她没动手：再交一轮，还不行原样挂进待你处理
+  // 3) 聊天里的她没动手（只留了句话 / 什么都没做）：再交一轮，隔一阵再来一回，还不行记在事项页、告诉执行 AI；不变成你的卡片（innerasks.ts）
   ev(sid, { kind: 'awen_ask', id: 'acct-2', ask: 'machine', title: '要更新另一台电脑', text: 'Win 那台落后了' });
   answer(await askRun(), { action: 'none', reason: '要用工具', to_awen: '更新 Win 那台的电脑端' });
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 4; i++) {
     const r = await secRun();
     assert.match(r.prompt, /更新 Win 那台的电脑端/);
+    if (!i) await call(r, 'post_message', { title: '我去更新 Win 那台' });
     agent.send({ t: 'sup_done', roundId: r.roundId, ok: true, text: '' });
   }
-  const u2 = await until(() => uasks().find(a => a.id === 'acct-2'), '没办成挂进待你处理');
-  assert.equal(u2.by, 'direct');
-  console.log('✔ to_awen：她没动手，再交一轮还没办，原样挂进待你处理（不悄悄丢）');
+  await until(() => toWorker(sid, /要更新另一台电脑」叫了几次都没办成/), '告诉执行 AI 没办成');
+  assert.ok(!toWorker(sid, /用工具办了：更新 Win/), '只留了句话，不能告诉执行 AI 办了');
+  assert.ok(!uasks().some(a => a.id === 'acct-2'), '她自己没办成的，不拿来找你');
+  console.log('✔ to_awen：她没动手，再来几轮还没办，记在事项页、告诉执行 AI，不挂给你');
 
   // 4) 事项关了，执行 AI 交给 Awen 还没办的：转成聊天里的卡片（点了交给 Awen），不悄悄删
   ev(sid, { kind: 'awen_ask', id: 'later-1', ask: 'decision', title: '要不要顺手把文档也改了' });
@@ -154,15 +164,16 @@ try {
   const u3 = await until(() => uasks().find(a => a.id === `later-1@${task.id}`), '事项关了转成卡片', 600);
   assert.equal(u3.sessionId, '');
   assert.match(u3.text, /事项.*关了/);
-  const u4 = await until(() => uasks().find(a => a.id === `acct-2@${task.id}` || (a.id === 'acct-2' && a.sessionId === '')), '已转出的卡事项关了留着交给 Awen', 600);
-  assert.equal(u4.sessionId, '');
-  console.log('✔ 事项关了：没办完的 ask_awen、挂着的卡都转成聊天里的卡片，不悄悄删');
+  console.log('✔ 事项关了：没办完的 ask_awen 转成聊天里的卡片，不悄悄删');
 
   console.log('\n全部通过');
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
 } finally {
+  // 等它退干净再删临时目录，不然它还在写，删目录报 ENOTEMPTY 会盖住真正的结果
+  const exited = relay.exitCode != null || relay.signalCode != null ? null : new Promise(resolve => relay.once('exit', resolve));
   relay.kill();
+  await exited;
   fs.rmSync(data, { recursive: true, force: true });
 }

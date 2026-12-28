@@ -1,7 +1,6 @@
 ﻿// 端到端：真 relay + 假 agent / 假网页 / 假手机。处理完的事，手机通知栏里的推送要撤掉：
-// 1. 工人要你决定 → 推送（tag s:<id>）；同一件事再推送用同一个 tag
-// 2. 归档（不是“回答”这条路径）也发 clear
-// 3. relay 重启（部署）后：重启前推送的事处理完也发 clear；还在等你的不清
+// 1. 12-21 推送收口（pushpolicy.ts）：工人要你决定不再推送，也不记“推送过”；归档不发 clear
+// 2. 升级前推送过、还记在 pushed-tags.json 里的旧推送（s:<id>）：relay 重启后处理完照样发 clear；还在等你的不清
 // 用法（在仓库根目录）：node relay/test/e2e-notif-clear.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -71,21 +70,21 @@ try {
   await startRelay();
   await connect();
 
-  // ---------- 1. 推送带 tag ----------
+  // ---------- 1. 会话等你不推送 ----------
   const S1 = await ask('用方案 A 还是 B？');
-  check(await waitFrame(isPush(S1)), '工人要你决定：推送带 tag s:<id>', JSON.stringify(frames));
-
-  // ---------- 2. 归档也撤掉 ----------
+  check(!(await waitFrame(isPush(S1), 1500)), '工人要你决定：不再推送（推送收口）', JSON.stringify(frames));
   client.send(JSON.stringify({ t: 'archive', sessionIds: [S1], archived: true }));
-  check(await waitFrame(isClear(S1)), '归档后手机收到 clear', JSON.stringify(frames));
+  check(!(await waitFrame(isClear(S1), 800)), '没推送过的：归档不发 clear', JSON.stringify(frames));
 
-  // ---------- 3. 重启后 ----------
+  // ---------- 2. 升级前推送过的旧推送：重启后处理完照样撤掉 ----------
   const S2 = await ask('要不要删旧数据？');
   const S3 = await ask('端口用 8080 吗？');
-  check((await waitFrame(isPush(S2))) && (await waitFrame(isPush(S3))), 'S2、S3 推送了');
-  await sleep(800); // pushed-tags 写盘（500ms 防抖）
+  await sleep(800);
   for (const w of [agent, client, pws]) w.close();
   await stopRelay();
+  // 模拟升级前推送过这两条（推送记录存盘的格式：账号\ntag → 时间）
+  const acc = JSON.parse(fs.readFileSync(path.join(data, 'accounts.json'), 'utf8')).accounts.find((a) => a.role === 'admin').id;
+  fs.writeFileSync(path.join(data, 'pushed-tags.json'), JSON.stringify({ [`${acc}\ns:${S2}`]: Date.now(), [`${acc}\ns:${S3}`]: Date.now() }));
   frames.length = 0;
   cmsgs.length = 0;
   await startRelay();

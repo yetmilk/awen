@@ -14,6 +14,8 @@ for (const k of ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME']) process.env[k] = 't';
 for (const k of ['GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL']) process.env[k] = 't@t';
 
 const pool = await import('./wtpool');
+const { prewarmMem } = await import('./wtpoolmem');
+prewarmMem.read = async () => ({ total: 64 * 1024 ** 3, avail: 32 * 1024 ** 3 }); // 不看跑测试这台电脑的真实内存
 const { prepareWorkspace, cleanupWorktree, worktreePath, creatingMarker } = await import('./workspace');
 const { setDiskSettings, diskSettings, diskProbe } = await import('./diskguard');
 setDiskSettings(diskSettings({}, {}));
