@@ -1,3 +1,4 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 真跑一遍：迁移时有一个一直在忙的工人（前台长轮询那种）。本机起隔离的 relay + 真电脑端（临时 HOME、临时 git 仓库、临时数据目录），
 // 假 Claude Code 第一次一直不结束；在网页（无头 Chrome，390 宽）的“设置 → 电脑 → 选择电脑 → 硬盘和文件位置”里迁移：显示在等哪个工人、几秒后暂停 →
 // 到点打断 → 迁移完成（结果里写着暂停了谁）→ relay 自动让它接着做：在新位置、带 --resume、Claude 会话记录接得上。
@@ -49,7 +50,7 @@ procs.push(relay); let rlog = ''; relay.stdout.on('data', (d) => (rlog += d)); r
 for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 const cfgFile = path.join(tmp, 'config.json');
 fs.writeFileSync(cfgFile, JSON.stringify({ relayUrl: `ws://127.0.0.1:${port}/ws`, agentToken: 'agtok-123456', machineId: 'm1', machineName: '测试电脑', claudePath: fakeClaude, claudeAccounts: [], dataDir: data1, projects: [{ id: 'proj', name: 'Proj', path: proj }] }, null, 2));
-const agent = spawn(path.join(ROOT, 'agent/node_modules/.bin/tsx'), ['src/index.ts', cfgFile], { cwd: path.join(ROOT, 'agent'), env: { ...process.env, HOME: home, USERPROFILE: home, ERRAND_HOME: '', ERRAND_PACKAGED: '', ERRAND_DATA_DIR: '', CLAUDE_CONFIG_DIR: '', ERRAND_DATADIR_WAIT_MIN: '0.25' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const agent = spawn(path.join(ROOT, 'agent/node_modules/.bin/tsx'), ['src/index.ts', cfgFile], { cwd: path.join(ROOT, 'agent'), env: { ...testAgentEnv(home, cfgFile), CLAUDE_CONFIG_DIR: '', ERRAND_DATADIR_WAIT_MIN: '0.25' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 procs.push(agent); let alog = ''; agent.stdout.on('data', (d) => (alog += d)); agent.stderr.on('data', (d) => (alog += d));
 const login = await (await fetch(`http://127.0.0.1:${port}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'pw123456' }) })).json();
 // 一个 WebSocket 客户端：等电脑在线、开工人

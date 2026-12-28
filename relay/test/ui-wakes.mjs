@@ -13,7 +13,7 @@ import net from 'node:net';
 const RELAY = process.argv[2] ?? 'relay';
 const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-wakes-'));
-const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0', PUSH_WS_QUERY_TOKEN: '1', AUTO_UPDATE_AGENTS: '0', TODO_TICK_MS: '300', TODO_EVENT_DELAY_MS: '600' };
+const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0', PUSH_WS_QUERY_TOKEN: '1', AUTO_UPDATE_AGENTS: '0', TODO_TICK_MS: '300', TODO_EVENT_DELAY_MS: '600', TOGETHER_TICK_MS: '600000' };
 const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
@@ -34,7 +34,7 @@ agent.onmessage = (e) => {
   if (m.reqId && m.t !== 'sup_run') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} }));
 };
 await new Promise((r) => (agent.onopen = r));
-agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: 'MacBook Pro' }, projects: [{ id: 'p1', name: 'mygame', path: '/tmp/proj', isGit: true }, { id: 'p2', name: 'builda-workflow', path: '/tmp/wf', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'inject'] }));
+agent.send(JSON.stringify({ t: 'hello', machine: { id: 'mac', name: 'MacBook Pro' }, projects: [{ id: 'p1', name: 'mygame', path: '/tmp/proj', isGit: true }, { id: 'p2', name: 'demoapp-workflow', path: '/tmp/wf', isGit: true }], running: [], features: ['secretary', 'supervisor', 'files', 'report_status', 'worktree', 'inject'] }));
 await sleep(200);
 let rq = 0;
 const call = (roundId, tool, args) => new Promise((r) => { const reqId = `c${++rq}`; replies.set(reqId, r); agent.send(JSON.stringify({ t: 'sup_call', reqId, roundId, tool, args })); });
@@ -87,7 +87,7 @@ try {
   check(!s4.ok && /kind 只能是/.test(s4.error), 'set_wake：kind 写错了报错');
   const lw = await call(r1.roundId, 'list_wakes', {});
   check(lw.data.wakes.every((w) => w.kind), 'list_wakes 带分类');
-  const td = await call(r1.roundId, 'add_todo', { title: '[P0-3] 拉刘文韬开会定鼠王 Boss 动作与机制方案', wake: `${ymd(1)} 08:30`, wake_note: '把上次会议纪要和 Boss 方案草稿备好' });
+  const td = await call(r1.roundId, 'add_todo', { title: '[P0-3] 拉何小海开会定狼王 Boss 动作与机制方案', wake: `${ymd(1)} 08:30`, wake_note: '把上次会议纪要和 Boss 方案草稿备好' });
   done(r1.roundId);
   await sleep(500);
   const TD = td.data?.todo?.id;

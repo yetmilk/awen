@@ -58,13 +58,13 @@ check(/只读/.test(await ev(`document.querySelector('#ddErr').textContent`)) &&
 await ev(`__dd('E:').click()`); await sleep(400);
 await ev(`__calls.length=0; document.querySelector('#ddApply').click()`); await sleep(600);
 check((await ev(`__calls.join()`)) === 'set:E:\\AwenData', '“下一步”按选的目录设置', await ev(`__calls.join()`));
-check(await ev(`!document.querySelector('#p-account').hidden`) && (await ev(`document.querySelector('#sub').textContent`)) === '第 2 步，共 4 步', '接着进第 2 步：先问有没有账号');
+check(await ev(`!document.querySelector('#p-pairing').hidden`) && (await ev(`document.querySelector('#sub').textContent`)) === '第 2 步，共 4 步', '接着进第 2 步：直接出 6 位数');
 
 // ---------- 老用户：不问 ----------
 await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: reg.result.identifier });
 reg = await cmd('Page.addScriptToEvaluateOnNewDocument', { source: stub({ mode: null, askDataDir: false, server: 'https://awen.example', hostname: 'PC', summary: { dot: 'off', text: '' }, status: null, appVersion: '1.0.0' }) });
 await cmd('Page.navigate', { url: 'file://' + FILE }); await sleep(1000);
-check(await ev(`!document.querySelector('#p-account').hidden`) && (await ev(`document.querySelector('#sub').textContent`)) === '第 1 步，共 3 步', '不需要问（老用户 / Mac）：直接先问有没有账号，共 3 步');
+check(await ev(`!document.querySelector('#p-pairing').hidden`) && (await ev(`document.querySelector('#sub').textContent`)) === '第 1 步，共 3 步', '不需要问（老用户 / Mac）：直接出 6 位数，共 3 步');
 
 // ---------- 本机页：设置 ----------
 await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: reg.result.identifier });

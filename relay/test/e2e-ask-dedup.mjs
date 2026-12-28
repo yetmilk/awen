@@ -149,5 +149,5 @@ try {
   console.log('✔ 事项卡片点“不用管了”：同一事项 Awen 挂的卡一起清，授权码留着');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

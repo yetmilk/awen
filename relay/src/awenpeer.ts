@@ -1,7 +1,7 @@
 // Awen 借别人共享的型号回话（docs/onboard-models-plan.md 第三节；server.ts 只接线，跑一轮见 collaboration.ts awenStart）。
 // - 手动选（设置里 Awen 的模型选了“来自 XX”的那个，SupervisorSettings.peerModel）：能用就每轮都用它；用不了先用自己的，自己的也没有再借别的。
 // - 自动（没手动选、没关“自己的用不了时借”）：自己的电脑都选不出能跑 Awen 的型号时，才借一份能用的；同一家优先（想要 Claude 的先挑 Claude 的）。
-// - 哪几类借：跟你聊天、事项有动静时看一眼、判断要不要你验收、替系统转告你；回看你的话改规矩、整理记忆、提炼偏好不借（要读你所有的话）。
+// - 哪几类借：跟你聊天、事项有动静时看一眼、判断要不要你验收、替系统转告你、回看你的话改规矩；整理记忆、提炼偏好不借。
 // - 带出去的数据少一点：最近的聊天只带 20 条（事项列表、规矩照常，Awen 要靠它们办事）。
 import type { Borrowable } from './collaboration';
 import type { SessionEvent } from '../../shared/protocol';
@@ -9,7 +9,7 @@ import type { SessionEvent } from '../../shared/protocol';
 export type AwenPeerPick = { id: string; owner: string; model: string; machine: string; manual: boolean };
 
 /** 哪几类 Awen 的活能借 */
-export const AWEN_PEER_JOBS = new Set(['user', 'manager', 'accept', 'voice']);
+export const AWEN_PEER_JOBS = new Set(['user', 'manager', 'accept', 'voice', 'habits']);
 /** 借用时聊天带几条 */
 export const AWEN_PEER_CHAT = 20;
 

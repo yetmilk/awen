@@ -2,8 +2,8 @@
 //
 // 为什么要它：安装包版的数据目录由桌面 App 管：App 启动接活程序时 ERRAND_HOME = 它的 agent-home，另选了目录再传 ERRAND_DATA_DIR
 // （来自 App 的 local.json）。迁移完接活程序要让 App 记下新目录（askApp datadir_switched，见 datadirops.ts），
-// 但这条消息 0e72fba（2026.1215.1）才加，之前的 App 不认识、不回应。接活程序会自更新，桌面 App 外壳在 Windows 上不会
-// （appupdater.js 只提示去下载页），所以很多 Windows 用户的 App 是旧的，迁移在“切换配置”这一步超时回滚。
+// 但这条消息 0e72fba（2026.1215.1）才加，之前的 App 不认识、不回应。接活程序会自更新，那时桌面 App 外壳在 Windows 上不会
+// （12-23 起老外壳由接活程序代装，见 shellassist.ts），所以很多 Windows 用户的 App 是旧的，迁移在“切换配置”这一步超时回滚。
 //
 // 做法：App 不回应时，接活程序在 agent-home 写 datadir-redirect.json { dir, appDir }：
 //   dir     迁移到的新数据目录

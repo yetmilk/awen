@@ -261,7 +261,7 @@ export class UserHere {
     for (const c of this.conns.values())
       if (c.acc === acc && c.typing?.taskId === taskId && now - c.at <= HERE.stateTtlMs)
         out.push(`用户本人正在这个事项里打字回复（${DEVICE_NAME[c.device]}，${hhmm(c.typing.since)} 起，还没发出去）`);
-    for (const s of this.recent(acc, taskId, now)) out.push(`用户本人 ${hhmm(s.at)} 在这个事项页里直接对执行 AI 说：「${s.text}」`);
+    for (const s of this.recent(acc, taskId, now)) out.push(`用户本人 ${hhmm(s.at)} 在这个事项里刚说过：「${s.text}」`);
     return out;
   }
   /** 测试用 */

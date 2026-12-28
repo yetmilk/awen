@@ -30,7 +30,7 @@ test('自定义 agent：去掉自带组件、不继承本机定制；系统提�
 });
 
 test('环境：只带运行和网络需要的变量，不带 Key 和令牌，不开浏览器', () => {
-  const env = peerEnv({ PATH: '/bin', HOME: '/h', GEMINI_API_KEY: 'k', GOOGLE_API_KEY: 'k', GOOGLE_APPLICATION_CREDENTIALS: '/c', GOOGLE_GEMINI_BASE_URL: 'u', RELAY_AGENT_TOKEN: 't', CYSJ_AI_SUPPORT_TOKEN: 't' }, 'AGY_HOME');
+  const env = peerEnv({ PATH: '/bin', HOME: '/h', GEMINI_API_KEY: 'k', GOOGLE_API_KEY: 'k', GOOGLE_APPLICATION_CREDENTIALS: '/c', GOOGLE_GEMINI_BASE_URL: 'u', RELAY_AGENT_TOKEN: 't', DEMO_AI_SUPPORT_TOKEN: 't' }, 'AGY_HOME');
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h', NO_BROWSER: 'true' });
 });
 

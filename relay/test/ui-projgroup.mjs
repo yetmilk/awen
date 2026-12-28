@@ -110,7 +110,7 @@ try {
   const inGame = await js(`(() => { const rows = [...document.querySelectorAll('#side .side-tasks > *')]; const i = rows.findIndex((e) => e.matches('.side-pg') && /game/.test(e.innerText)); const out = []; for (const e of rows.slice(i + 1)) { if (e.matches('.side-pg, .side-gh, .side-gf')) break; if (e.matches('.side-t-row')) out.push(e.innerText.replace(/\\s+/g, ' ')); } return JSON.stringify(out); })()`).then(JSON.parse);
   check(inGame.length === 2 && inGame.some((x) => /撤销/.test(x)) && inGame.some((x) => /震动/.test(x)), 'game 组里有两台电脑上的两件事', JSON.stringify(inGame));
   const counts = await js(`document.querySelector('#side .side-pg-name small')?.innerText ?? ''`);
-  check(/进行中 \d/.test(counts), '组标题写着“进行中 N”', counts);
+  check(/在跑 \d/.test(counts), '组标题写着“在跑 N”', counts);
 
   // 收起一组再展开（记在这台设备上）
   await click('#side .side-pg-chev');

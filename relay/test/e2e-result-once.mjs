@@ -101,6 +101,8 @@ try {
   assert.match(detailOf(w3), /看了没动（当时：电脑端还是 12:00:47 启动的旧进程）/, detailOf(w3));
   answer(w3, { action: 'done', reason: '线上 0bae249，电脑端 12:14 新进程', tell: 'Gemini 这件做完了，电脑端已经换成新版' });
   const results = () => supMsgs().filter(e => e.result === task.id);
+  // 分支上还有没提交的改动：先交回她判断（leftover.ts），她没拿主意才挂给你
+  answer(await sup(), { action: 'none' });
   // 没有“待关闭”了：她说做完了，但分支上还有没提交的改动，系统不自己关，挂进“待你处理”请你看一眼（还没关，不先发结果）
   const cf = await web.take('session', m => m.session.id === sid && m.session.pending?.kind === 'decision' && /收尾前请你看一眼/.test(m.session.pending.text));
   assert.match(cf.session.pending.text, /有未合并的改动/);

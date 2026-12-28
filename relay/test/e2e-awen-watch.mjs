@@ -191,5 +191,5 @@ try {
   console.log('✔ 重启没成：不卡在“正在重启”，Awen 看过找你');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

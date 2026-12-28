@@ -1,7 +1,8 @@
 // 等你验收：npx tsx --test src/acceptgate.test.ts（在 relay 目录下）
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ACCEPT_PASS, ACCEPT_REDO, acceptNeed, acceptNeedThisTask, acceptReply, gateText, mediaPaths, missingMediaText } from './acceptgate';
+import { ACCEPT_PASS, ACCEPT_REDO, acceptNeed, acceptNeedThisTask, acceptReply, gateText, mediaPaths, missingMediaText, selectAcceptMedia } from './acceptgate';
+import type { DeliverItem } from '../../shared/protocol';
 
 test('#247 的项目规矩：录实机视频给用户看 → 要你看视频验收', () => {
   const rules = '# 通用\n- 先说结论\n# 项目：MyGame\n- 这个项目以后所有修复和功能的验收，都要录实机视频给用户看效果（只管验收方式，不因此扩展到部署上线）（12-17）';
@@ -65,4 +66,22 @@ test('Awen 的判断：要 / 不要 / 答不上来', async () => {
   assert.equal(parseAcceptJudge('{"action":"none"}'), undefined);
   assert.equal(mayNeedAccept('默认终点：上线'), false);
   assert.equal(mayNeedAccept('做完发个录屏我瞧瞧'), true);
+});
+
+test('selectAcceptMedia：多视频 + 补交截图不吞核心视频，按 id 去重，超上限优先保视频', () => {
+  const mk = (id: string, kind: 'video' | 'image' | 'html'): DeliverItem => ({ id, kind, name: `${id}.${kind === 'video' ? 'mp4' : kind === 'image' ? 'png' : 'html'}` });
+  // #653 场景：5 个视频 + 1 个清单 HTML + 补交 2 张截图 → check 保留全部 7 件且视频在前，HTML 不混入
+  const batch = [mk('v1', 'video'), mk('v2', 'video'), mk('v3', 'video'), mk('v4', 'video'), mk('v5', 'video'), mk('h1', 'html'), mk('i1', 'image'), mk('i2', 'image')];
+  assert.deepEqual(selectAcceptMedia(batch, 'check').map((x) => x.id), ['v1', 'v2', 'v3', 'v4', 'v5', 'i1', 'i2']);
+  assert.deepEqual(selectAcceptMedia(batch, 'video').map((x) => x.id), ['v1', 'v2', 'v3', 'v4', 'v5']);
+  assert.deepEqual(selectAcceptMedia(batch, 'image').map((x) => x.id), ['i1', 'i2']);
+
+  // 先交截图再交视频再补截图：视频排在前面，且按 id 去重不占重复名额
+  const mixed = [mk('i0', 'image'), mk('v1', 'video'), mk('v1', 'video'), mk('v2', 'video'), mk('i1', 'image')];
+  assert.deepEqual(selectAcceptMedia(mixed, 'check').map((x) => x.id), ['v1', 'v2', 'i0', 'i1']);
+
+  // 超上限时补交再多截图也不能把同轮核心视频顶掉
+  const manyImgs = Array.from({ length: 10 }, (_, i) => mk(`img${i}`, 'image'));
+  const capped = selectAcceptMedia([mk('v1', 'video'), mk('v2', 'video'), mk('v3', 'video'), mk('v4', 'video'), mk('v5', 'video'), ...manyImgs], 'check', 7);
+  assert.deepEqual(capped.map((x) => x.id), ['v1', 'v2', 'v3', 'v4', 'v5', 'img8', 'img9']);
 });

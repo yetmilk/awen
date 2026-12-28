@@ -24,6 +24,22 @@ export function taskBackPlan(t: Pick<TaskInfo, 'fromQuick' | 'status' | 'pauseSt
   return 'back';
 }
 
+/**
+ * Awen 在消化快速查询结果的轮次里自己调 create_task 时，挑出对应的那条尚未转成事项的快速查询，
+ * 让聊天里的查询状态行及时翻成“已转事项继续查 · #编号”，等事项查完交回结果后再变成“查完了”。
+ */
+export function pickEscalatedQuick(
+  quickBacks: { id: string; quick?: QuickInfo }[],
+  userTyped: string | undefined,
+): string | undefined {
+  const unlinked = quickBacks.filter((s) => s.quick && s.quick.state !== 'tasked' && !s.quick.taskId);
+  if (unlinked.length !== 1) return undefined;
+  const q = unlinked[0]!;
+  if (!String(userTyped ?? '').trim()) return q.id;
+  if (q.quick!.state !== 'done') return q.id;
+  return undefined;
+}
+
 /** 查询上记下这一轮的结论（back 的那份由 quickDeliver 再挂上交出记录；result 是老数据里走过结果消息的） */
 export function withTaskResult(info: QuickInfo, via: 'back' | 'result', r: { at: number; summary: string; answer?: string; nextSteps?: string[]; goalDone?: boolean }): QuickInfo {
   const taskResult: TaskResult = {

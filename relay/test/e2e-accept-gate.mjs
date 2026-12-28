@@ -93,10 +93,11 @@ try {
   const { task: t1 } = await web.request({ t: 'task_create', title: '修剑技杀死敌人后还继续释放', text: '修一下剑技杀死敌人后还继续释放，修完上线', projectId: 'mac/p', machineId: 'mac' });
   const s1 = t1.sessionIds[0];
   await agent.take('run', m => m.sessionId === s1);
-  turn(s1, { kind: 'report', status: 'done', goalDone: true, text: '修好了，测试通过' });
-  await agent.take('run', m => m.sessionId === s1 && /deploy/.test(m.text));
-  live = true;
-  turn(s1, { kind: 'report', status: 'done', text: '已部署' });
+  shipped = live = true;
+  turn(s1, { kind: 'report', status: 'done', goalDone: true, text: '已部署', tests:'测试通过', commit });
+  const reviews1 = await sup();
+  assert.deepEqual(JSON.parse(reviews1.prompt).evidence.commits,[commit]);
+  answer(reviews1, {action:'done',reason:'已核对上线'});
   const ask = await agent.take('run', m => m.sessionId === s1 && /实机视频/.test(m.text));
   assert.equal(ask.source, 'secretary');
   await sleep(200);
@@ -106,6 +107,7 @@ try {
 
   // 2. 交了视频：停下等你验收——事项里挂问题、Awen 聊天里提醒并附视频和【验收通过】
   turn(s1, { kind: 'report', status: 'done', goalDone: true, text: '前后对比视频已交付：`' + VIDEO + '`' });
+  answer(await sup(), {action:"done", reason:"已补交视频"});
   const p1 = await until(() => pendingOf(s1)?.options?.includes('验收通过') && pendingOf(s1), '等你验收的问题');
   assert.equal(p1.kind, 'decision');
   assert.match(p1.text, /等你验收/);
@@ -153,14 +155,15 @@ try {
     text: '我是想要看那个最后的视频，我要看验收视频，这是 MyGame 那个项目的验收标准', projectId: 'mac/p', machineId: 'mac' });
   const s3 = t3.sessionIds[0];
   await agent.take('run', m => m.sessionId === s3);
-  turn(s3, { kind: 'report', status: 'done', goalDone: true, text: '改好了，测试通过' });
-  await agent.take('run', m => m.sessionId === s3 && /deploy/.test(m.text));
-  live = true;
-  turn(s3, { kind: 'report', status: 'done', text: '已部署' });
+  shipped = live = true;
+  turn(s3, { kind: 'report', status: 'done', goalDone: true, text: '已部署', tests:'测试通过', commit });
+  const reviews3 = await sup();
+  assert.deepEqual(JSON.parse(reviews3.prompt).evidence.commits,[commit]);
+  answer(reviews3, {action:'done',reason:'已核对上线'});
   await until(() => state(t3.id)?.status === 'closed', '别的项目的规矩不管这个事项：照常收尾');
   assert.ok(!agent.msgs.some(m => m.t === 'run' && m.sessionId === s3 && /实机视频/.test(m.text)), '没让执行 AI 补交视频');
   console.log('✔ 视频验收只在 MyGame 那一节：别的项目的事项照常收尾，标题里提到也不算');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

@@ -12,16 +12,15 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { TranscriptState } from '../../shared/protocol';
 import { TIMELINE_NAME, VIDEO_MODEL_FRAMES, clock, frameName, spread } from '../../shared/attachments';
 export { TIMELINE_NAME, clock, frameName, frameTime } from '../../shared/attachments';
 import { findFfmpeg } from './preview';
+import { LOCAL_DIR, SCRIPTS_DIR, localRoots } from './appdir';
 
 export const STORE_MAX = 120;
 export const MODEL_MAX = VIDEO_MODEL_FRAMES;
 
-const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // ---------------- 画面 ----------------
 
@@ -399,12 +398,12 @@ export interface Whisper {
   models: string;
 }
 
-/** 装好的 whisper（agent/.local/whisper，见 agent/scripts/setup-whisper.*）；没装是 null */
+/** 装好的 whisper（源码版 agent/.local/whisper，安装包版 ~/.awen/whisper，见 agent/scripts/setup-whisper.*）；没装是 null */
 export function findWhisper(): Whisper | null {
-  const dir = path.join(AGENT_DIR, '.local', 'whisper');
+  const dir = [...localRoots('whisper'), path.join(os.homedir(), '.awen', 'whisper')].find((d) => fs.existsSync(d)) ?? path.join(LOCAL_DIR, 'whisper');
   const python =
     process.env.WHISPER_PYTHON || path.join(dir, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-  const script = path.join(AGENT_DIR, 'scripts', 'transcribe.py');
+  const script = path.join(SCRIPTS_DIR, 'transcribe.py');
   const models = process.env.WHISPER_MODELS || path.join(dir, 'models');
   if (!fs.existsSync(python) || !fs.existsSync(script) || !fs.existsSync(models)) return null;
   return { python, script, models };

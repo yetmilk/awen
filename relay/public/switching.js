@@ -10,7 +10,7 @@ function swSettings(sup, sel) {
   let html = setHeading('用不了时怎么办') + '<div class="card set-card sg-form">';
   if (!rules) {
     const forward = cfg.claudeFallback === 'off' ? '等 Claude 恢复' : '自动用 Codex 接手';
-    html += '<div class="sg-field">当前沿用旧版设置<small>Claude 用不了时'+forward+'。更改下方任意一项后，两个方向都适用于秘书和跟随分工的执行 AI。</small></div>';
+    html += '<div class="sg-field">当前沿用旧版设置<small>Claude 用不了时'+forward+'。更改下方任意一项后，两个方向都适用于 Awen 和跟随分工的事项。</small></div>';
   }
   html += sel('sw-from-claude','Claude 用不了时',swOptions(rules?.claude || (cfg.claudeFallback==='off'?'wait':'ask')),
     '先在同一台电脑上尝试已授权的 Claude 账号，再决定是否交给 Codex。');
@@ -36,7 +36,7 @@ function swSettings(sup, sel) {
   const billing = cfg.claudeFallback || 'subscription';
   html += sel('sw-billing','换到 ChatGPT 时怎么计费', [['subscription','仅 ChatGPT 订阅'],['openai','订阅或 API Key 计费'],['off','禁止 Codex 接手']]
     .map(([k,name])=>'<option value="'+k+'"'+(billing===k?' selected':'')+'>'+name+'</option>').join(''),
-    '跨服务会把必要的对话、附件与工具结果交给接手方。接手不改默认模型。负责 AI 和 Awen 下轮重新检查首选，执行 AI 保留当前会话。');
+    '跨服务会把必要的对话、附件与工具结果交给接手方。接手不改默认模型。Awen 聊天每轮重新检查首选，事项保留当前会话。');
   return `<fieldset id="sw-settings"${swSaving ? ' disabled' : ''}>${html}</div></fieldset>
     <p class="hint">选了就生效，不用再点保存。某件事项可以在事项页单独改。</p>`;
 }
@@ -126,8 +126,8 @@ document.addEventListener('click', e=>{
     const items=[{label:'跟随分工',sub:'保留首选型号，允许按接手设置切换。',fn:()=>change('follow')},
       {label:'固定当前首选型号',sub:'只允许同型号换账号。',fn:()=>change('pin')}];
     if(info?.rotation && (!s.model || mpProv(mpResolve(s.model)) === 'claude')) for(const p of info.profiles)
-      items.push({label:'固定 Claude · '+p.label,sub:'仅此执行 AI，保留首选型号，不修改电脑默认账号。',fn:()=>change('pin',{accountId:p.id})});
-    return sheet('执行 AI · '+(s.model||'默认 Claude'),items);
+      items.push({label:'固定 Claude · '+p.label,sub:'仅此事项，保留首选型号，不修改电脑默认账号。',fn:()=>change('pin',{accountId:p.id})});
+    return sheet('事项模型 · '+(s.model||'默认 Claude'),items);
   }
   change(sw);
 });

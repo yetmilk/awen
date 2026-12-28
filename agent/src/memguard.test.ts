@@ -150,7 +150,7 @@ test('check：统计 Top N 和各工人占用（按工作目录认 Claude 进程
       ['sA', 'a', 1.5],
     ],
   );
-  assert.match(memStatusText(st), /内存快耗尽.*新工人排队.*占内存最多：Unity 6\.0GB.*工人占用：「b」6\.4GB/);
+  assert.match(memStatusText(st), /内存快耗尽.*新开的事项排队.*占内存最多：Unity 6\.0GB.*事项占用：「b」6\.4GB/);
   assert.match(hogsText(st), /Google Chrome 2\.0GB/);
 });
 

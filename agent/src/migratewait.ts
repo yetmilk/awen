@@ -57,8 +57,8 @@ export async function waitOrInterrupt(d: MigrateWaitDeps): Promise<DataDirWorker
     }
     out.push(...cut, ...bgStopped);
     const parts: string[] = [];
-    if (cut.length) parts.push(`打断了 ${cut.length} 个在干活的工人（迁移完自动接着做）：${cut.map(fmtWorker).join('、')}`);
-    if (bgStopped.length) parts.push(`停掉了 ${bgStopped.length} 个工人的后台任务（迁移完提醒它们重新启动）：${bgStopped.map((w) => `${fmtWorker(w)}的${w.bg!.map((b) => `「${b}」`).join('、')}`).join('；')}`);
+    if (cut.length) parts.push(`打断了 ${cut.length} 个在跑的事项（迁移完自动接着做）：${cut.map(fmtWorker).join('、')}`);
+    if (bgStopped.length) parts.push(`停掉了 ${bgStopped.length} 个事项的后台任务（迁移完提醒它们重新启动）：${bgStopped.map((w) => `${fmtWorker(w)}的${w.bg!.map((b) => `「${b}」`).join('、')}`).join('；')}`);
     const idleHere = ws.filter((w) => idle.includes(w.sessionId));
     if (idleHere.length) parts.push(`停掉了 ${idleHere.length} 个空闲的会话进程：${idleHere.map(fmtWorker).join('、')}`);
     if (!parts.length) return;
@@ -83,7 +83,7 @@ export async function waitOrInterrupt(d: MigrateWaitDeps): Promise<DataDirWorker
     if (Date.now() - lastSaid >= reportMs) {
       lastSaid = Date.now();
       const sec = Math.ceil(left / 1000);
-      d.report(`等 ${busy.length} 个工人停下，${sec} 秒后还没停就暂停它们（迁移完自动接着做 / 提醒重启后台任务）：${ws.map(fmtWorker).join('、')}`, { workers: ws, interruptIn: sec });
+      d.report(`等 ${busy.length} 个事项停下，${sec} 秒后还没停就暂停它们（迁移完自动接着做 / 提醒重启后台任务）：${ws.map(fmtWorker).join('、')}`, { workers: ws, interruptIn: sec });
     }
     await sleep(Math.min(poll, Math.max(50, left)));
   }
@@ -100,7 +100,7 @@ export async function waitOrInterrupt(d: MigrateWaitDeps): Promise<DataDirWorker
     if (Date.now() >= until) {
       const names = left.map((id) => fmtWorker(d.describe(id))).join('、');
       log(`[datadir] ${stamp()} 打断后 ${Math.round((d.settleMs ?? 90_000) / 1000)} 秒还有 ${left.length} 个工人没退出：${names}`);
-      const err = new Error(`打断后还有 ${left.length} 个工人没退出：${names}；没有迁移，等一会儿再试`) as Error & { interrupted?: DataDirWorker[] };
+      const err = new Error(`打断后还有 ${left.length} 个事项没退出：${names}；没有迁移，等一会儿再试`) as Error & { interrupted?: DataDirWorker[] };
       err.interrupted = out;
       throw err;
     }

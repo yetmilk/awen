@@ -108,7 +108,7 @@ try {
     const first = '可以关了，工作都已完成并上线。';
     play(W, engine, { pre: '', rep: first, post: first, goalDone: true });
     await expect(one(first), '第一轮只有一段回复');
-    await expect("q('#s-pill')?.textContent.includes('已关闭') && !q('.close-ask')", '第一轮结束：整件事做完直接收尾关闭');
+    await expect("q('#s-pill')?.textContent.includes('已完成') && !q('.close-ask')", '第一轮结束：整件事做完直接收尾关闭');
     await send('#msg', '可以了吗', '#send-btn');
     await run(W);
     start(W);
@@ -126,7 +126,7 @@ try {
     await send('#msg', '先做第一件', '#send-btn');
     await run(W);
     start(W);
-    await expect("q('#timeline .msg.user:last-of-type, #working') && q('#s-pill') && !q('#s-pill').textContent.includes('已关闭') && !q('.close-ask')", '运行中');
+    await expect("q('#timeline .msg.user:last-of-type, #working') && q('#s-pill') && !q('#s-pill').textContent.includes('已完成') && !q('.close-ask')", '运行中');
     await send('#msg', '排队的问题', '#send-btn');
     await expect("q('#timeline .queue-item [data-action=queue-now]')", '运行中发的消息先排队，可立即发送');
     play(W, engine);

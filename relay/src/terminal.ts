@@ -143,7 +143,7 @@ function blockReason(acc: string, meta: SessionMeta): string {
   if (!m.ws) return `${m.name} 不在线`;
   if (m.features?.includes('terminal_off')) return `${m.name} 上关掉了终端（或终端组件没装好），看电脑上 Awen 的日志`;
   if (!m.features?.includes('terminal')) return '这台电脑的 Awen 版本太旧，更新后才能用终端';
-  if (meta.workspace?.removed) return '这个工人的工作目录已清理（归档时），继续对话会重新建好';
+  if (meta.workspace?.removed) return '这个事项的工作目录已清理（归档时），继续对话会重新建好';
   return '';
 }
 

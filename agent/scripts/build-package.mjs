@@ -58,6 +58,10 @@ for (const t of targets) {
   fs.copyFileSync(path.join(bundle, 'agent.mjs'), path.join(dir, 'agent.mjs'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'errand-agent', version, type: 'module', private: true }, null, 2));
   fs.writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ version, commit, builtAt: new Date().toISOString(), target: t }, null, 2));
+  // 单独当脚本跑的文件（打不进 agent.mjs）：画图工具、只读查询的钩子放在 agent.mjs 旁边；朗读、转文字和它们的安装脚本放 scripts/（appdir.ts）
+  for (const f of fs.readdirSync(path.join(AGENT, 'src')).filter((n) => n.endsWith('.mjs'))) fs.copyFileSync(path.join(AGENT, 'src', f), path.join(dir, f));
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  for (const f of ['tts.py', 'transcribe.py', ...(t.startsWith('win32') ? ['setup-tts.ps1', 'setup-whisper.ps1'] : ['setup-tts.sh', 'setup-whisper.sh'])]) fs.copyFileSync(path.join(AGENT, 'scripts', f), path.join(dir, 'scripts', f));
   // node-pty：只带 JS 和目标平台的二进制
   // 放在 vendor/ 而不是 node_modules/：electron-builder 打包时会丢掉 extraResources 里的 node_modules；桌面 App 的守护用 NODE_PATH 指过来
   const pd = path.join(dir, 'vendor', 'node-pty');

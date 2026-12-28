@@ -131,9 +131,13 @@ test('换目录：secrets 等小文件复制到新目录（不覆盖新目录里
   fs.mkdirSync(path.join(from, 'secrets'), { recursive: true });
   fs.writeFileSync(path.join(from, 'secrets', 'openai'), 'k1');
   fs.writeFileSync(path.join(from, 'reclaim-confirmed'), '1');
+  fs.writeFileSync(path.join(from, 'wt-pinned.json'), '["s1"]');
+  fs.writeFileSync(path.join(from, 'stowed.jsonl'), '{"sessionId":"old"}\n');
   fs.mkdirSync(path.join(from, 'wt', 'p1', 's1'), { recursive: true });
-  assert.deepEqual(dd.copySmall(from, to), [path.join('secrets', 'openai'), 'reclaim-confirmed']);
+  assert.deepEqual(dd.copySmall(from, to), [path.join('secrets', 'openai'), 'reclaim-confirmed', 'wt-pinned.json', 'stowed.jsonl']);
   assert.equal(fs.readFileSync(path.join(to, 'secrets', 'openai'), 'utf8'), 'k1');
+  assert.equal(fs.readFileSync(path.join(to, 'wt-pinned.json'), 'utf8'), '["s1"]');
+  assert.equal(fs.readFileSync(path.join(to, 'stowed.jsonl'), 'utf8'), '{"sessionId":"old"}\n');
   assert.equal(fs.existsSync(path.join(to, 'wt')), false, 'wt 留在原处');
   assert.equal(fs.existsSync(path.join(from, 'secrets', 'openai')), true, '旧的不删');
   assert.deepEqual(dd.copySmall(from, to), [], '新目录里已有、不比旧的旧：不复制');

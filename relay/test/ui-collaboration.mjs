@@ -89,6 +89,8 @@ try {
     await page(set('#peer-member', 'friend'));
     await expect("q('#peer-who')?.textContent.includes('找到了') && !q('#peer-next').disabled", '找到对方');
     await page("(q('#peer-next').click(), true)");
+    await expect("q('[data-ptab],[data-model]')", '型号读出来了');
+    await page(`(q('[data-ptab="${model.startsWith('gpt') ? 'openai' : 'claude'}"]')?.click(), true)`);
     await expect(`q('[data-machine="mac"]')?.getAttribute('aria-checked') === 'true' && q('[data-model="${model}"]')`, '列出所选电脑上报的原始型号');
     await page(`(q('[data-model="${model}"]').click(), true)`);
     await shot(name + '-选型号');
@@ -106,8 +108,11 @@ try {
       q('#nt-text').value='请读 <button>绿色</button>'; q('#nt-text').dispatchEvent(new Event('input'));
       return true;
     })()`);
-    await expect("q('#nt-send').disabled && !q('#nt-disclosure').hidden", '必须同意共享范围');
-    await page("(q('#nt-agree').click(),q('#nt-send').click(),true)");
+    if (mobile) {
+      await expect("q('#nt-send').disabled && !q('#nt-disclosure').hidden", '必须同意共享范围');
+      await page("(q('#nt-agree').click(),q('#nt-ask').click(),true)");
+    }
+    await page("(q('#nt-send').click(),true)");
     const prep = await waitFor(m=>m.t==='peer_prepare','项目准备');
     ev(work,prep.sessionId,{kind:'status',state:'running'});
     work.send(JSON.stringify({ t:'peer_ready', turn:prep.turn }));

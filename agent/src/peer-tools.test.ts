@@ -79,7 +79,7 @@ test('两个独立电脑端经工具桥读取项目，模型端没有项目目�
     return (await call('read_file',{ path: 'main.js' })).text;
   });
   const guest: PeerAgent = new PeerAgent({ enqueue(job) {
-    done = job.peerRun!(root, abort.signal, e => events.push(e.kind)).then(s => {
+    done = job.peerRun!(root, abort.signal, e => events.push(e.kind), {} as never).then(s => {
       assert.equal(s, 'idle');
       job.peerCleanup!();
     });
@@ -92,7 +92,8 @@ test('两个独立电脑端经工具桥读取项目，模型端没有项目目�
   await done;
   assert.deepEqual(events, ['tool','tool_result','text','report']);
   assert.deepEqual(log.at(-1), { t:'peer_end', turn:'t', text:'one two two' });
-  assert.ok(!JSON.stringify(log).includes(root));
+  // 项目电脑的目录只交给 relay（同意新范围后才转给模型端）
+  assert.ok(!JSON.stringify(log.filter(m => m.t !== 'peer_ready')).includes(root));
   assert.equal(host.busy, false);
 });
 
@@ -104,7 +105,7 @@ test('Codex 协作轮关闭本机命令、技能发现、插件及网页搜索',
     assert.ok(args.includes(arg), arg);
 });
 
-test('模型电脑断开时取消在途工具，拒绝迟到的结果', async () => {
+test('模型电脑断开、连回来服务器说这一轮不算数了：取消在途工具，拒绝迟到的结果', async () => {
   const log: PeerAgentMessage[] = [];
   let cancelled = false;
   const host = new PeerAgent({ enqueue() { assert.fail(); }, stop() { assert.fail(); } }, m => log.push(m),
@@ -117,9 +118,69 @@ test('模型电脑断开时取消在途工具，拒绝迟到的结果', async ()
   const request = log[0];
   if (request.t !== 'peer_call') return assert.fail();
   host.disconnected();
+  host.receive({ t:'peer_held', turns:[] });
   host.receive({ t:'peer_reply', turn:'t', call:request.call, text:'late result' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(cancelled, true);
   assert.equal(host.busy, false);
   assert.doesNotMatch(JSON.stringify(log), /late/);
+});
+
+test('search_files 异步分片不阻塞事件循环，跳过大体积构建/缓存目录与二进制，并优先覆盖文档和源码', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peer-search-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'unity-repo');
+  fs.mkdirSync(root);
+  // 模拟 Unity 大目录：Library / Temp / Logs / Builds 里放大量噪声文件，应该被默认跳过
+  for (const skip of ['Library/Artifacts', 'Temp', 'Logs', 'Builds']) {
+    fs.mkdirSync(path.join(root, skip), { recursive: true });
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(root, skip, `noise-${i}.txt`), 'NEEDLE_IN_CACHE');
+  }
+  // 大量美术资源和 .meta 文件，以及二进制扩展名文件
+  fs.mkdirSync(path.join(root, 'Assets/Textures'), { recursive: true });
+  for (let i = 0; i < 120; i++) {
+    fs.writeFileSync(path.join(root, 'Assets/Textures', `tex-${i}.png`), 'NEEDLE_IN_PNG');
+    fs.writeFileSync(path.join(root, 'Assets/Textures', `tex-${i}.png.meta`), 'NEEDLE_IN_META');
+  }
+  // 真正的文档与源码目录
+  fs.mkdirSync(path.join(root, 'Docs'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'Assets/Scripts'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Docs/design.md'), '核心机制 NEEDLE_TARGET 在这里');
+  fs.writeFileSync(path.join(root, 'Assets/Scripts/Player.cs'), 'public class Player { // NEEDLE_TARGET }');
+
+  // 即使文件上限很小，也应先命中 Docs 和 Assets/Scripts，而不是先撞在缓存或 .meta 上
+  const tools = new ProjectTools(root, { searchMaxFiles: 40, searchSliceMs: 1 });
+  const hit = await tools.call('search_files', { query: 'NEEDLE_TARGET' }, new AbortController().signal);
+  assert.match(hit, /Docs\/design\.md:1/);
+  assert.match(hit, /Assets\/Scripts\/Player\.cs:1/);
+
+  // 缓存目录和二进制扩展名不会被搜到（只会在截断说明中提示已跳过）
+  const cacheHit = await tools.call('search_files', { query: 'NEEDLE_IN_CACHE' }, new AbortController().signal);
+  assert.doesNotMatch(cacheHit, /NEEDLE_IN_CACHE|noise-/);
+  assert.match(cacheHit, /已跳过.*Library/);
+  const pngHit = await tools.call('search_files', { query: 'NEEDLE_IN_PNG' }, new AbortController().signal);
+  assert.doesNotMatch(pngHit, /NEEDLE_IN_PNG|\.png:/);
+
+  // 异步分片：搜索过程中定时器应能正常触发（不卡死事件循环）
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  for (let i = 0; i < 250; i++) fs.writeFileSync(path.join(root, 'src', `mod-${i}.ts`), `export const v${i} = ${i};\n`.repeat(20));
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 2);
+  try {
+    const bigTools = new ProjectTools(root, { searchSliceMs: 1 });
+    await bigTools.call('search_files', { query: 'v249' }, new AbortController().signal);
+  } finally {
+    clearInterval(timer);
+  }
+  assert.ok(ticks >= 1, `事件循环在 search_files 期间应至少让出一次（ticks=${ticks}）`);
+
+  // 超时时返回明确可读提示，不抛未捕获异常也不静默空回
+  const fastTimeout = new ProjectTools(root, { searchTimeoutMs: 0 });
+  const timeoutRes = await fastTimeout.call('search_files', { query: 'v249' }, new AbortController().signal);
+  assert.match(timeoutRes, /搜索超时/);
+
+  // 取消信号立即中止
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(tools.call('search_files', { query: 'NEEDLE_TARGET' }, ac.signal));
 });

@@ -11,7 +11,7 @@ test('空规矩：放一份通用一节和默认做法', () => {
 });
 
 test('插在通用一节末尾、项目节之前；规矩里已经有意思相同的不放', () => {
-  const doc = '# 通用\n\n推进\n- 只有这几种情况来找我：要改目标、要推翻我定过的做法、需要新的权限、要关闭或放弃事项。\n\n# 项目：Awen\n\n- 默认终点：上线\n';
+  const doc = '# 通用\n\n推进\n- 调整目标或申请权限时再联系我。\n\n# 项目：Awen\n\n- 默认终点：上线\n';
   const d = withDefaults(doc);
   const i = d.indexOf(DEFAULTS_HEAD), j = d.indexOf('# 项目：Awen');
   assert.ok(i > 0 && i < j, d);
@@ -24,9 +24,9 @@ test('插在通用一节末尾、项目节之前；规矩里已经有意思相�
 import { AWEN_PROJECT_RULES, addLines } from './awendefaults';
 
 test('往项目那一节末尾加做法；没有这一节不加；意思已有的不重复', () => {
-  const doc = '# 通用\n- 先说结论\n\n# 项目：Awen\n\n- 默认终点：上线\n\n# 项目：builda\n- 走 MR\n';
+  const doc = '# 通用\n- 先说结论\n\n# 项目：Awen\n\n- 默认终点：上线\n\n# 项目：demoapp\n- 走 MR\n';
   const d = addLines(doc, AWEN_PROJECT_RULES, 'Awen');
-  const a = d.indexOf('- 默认终点：上线'), b = d.indexOf('- ' + AWEN_PROJECT_RULES[0]), c = d.indexOf('# 项目：builda');
+  const a = d.indexOf('- 默认终点：上线'), b = d.indexOf('- ' + AWEN_PROJECT_RULES[0]), c = d.indexOf('# 项目：demoapp');
   assert.ok(a < b && b < c, d);
   assert.equal(addLines(d, AWEN_PROJECT_RULES, 'Awen'), d);
   assert.equal(addLines(doc, AWEN_PROJECT_RULES, '没有的项目'), doc);

@@ -71,7 +71,7 @@ html.ad-locked, html.ad-locked body { overflow: hidden; }
 /* ---- 全屏预览器 ---- */
 .ad-viewer {
   position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
-  background: var(--ad-bg); height: 100dvh;
+  background: var(--ad-bg); height: 100dvh; -webkit-app-region: no-drag;
 }
 .ad-top, .ad-bottom {
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ad-surface);
@@ -249,3 +249,16 @@ html.ad-locked, html.ad-locked body { overflow: hidden; }
 @keyframes ad-spin { to { transform: rotate(360deg); } }
 /* 预览器开着时，后面聊天里的缩略图不画（也不跑动画） */
 html.ad-locked .ad-thumb .ad-frame { visibility: hidden; }
+
+/* ---- 旧版上的意见对应到最新一版（rebase.js）：对照用的隐藏页面、对不上时的逐条确认 ---- */
+.ad-probes { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; z-index: -1; }
+.ad-probes iframe { position: absolute; left: 0; top: 0; border: 0; }
+.ad-clash { display: flex; flex-direction: column; gap: 7px; padding: 10px; border-radius: 11px; background: var(--ad-surface-2); }
+.ad-clash-why { color: var(--ad-muted); font-size: 13px; }
+.ad-clash-pics { display: flex; gap: 8px; }
+.ad-clash-pic { flex: 1; min-width: 0; }
+.ad-clash-pic > span { display: block; margin-bottom: 3px; color: var(--ad-muted); font-size: 12px; }
+.ad-clash .ad-seg { align-self: flex-end; background: var(--ad-bg); }
+.art-notes-onto { color: var(--ad-muted); font-size: 13px; }
+.ad-viewer.ad-busy .ad-sheet > :not(.ad-row) { pointer-events: none; opacity: .6; }
+.ad-viewer.ad-posting .ad-sheet .ad-row { pointer-events: none; }

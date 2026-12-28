@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskBoardState, TaskInfo } from '../../shared/protocol';
-import { BALL, awenHolds, fallbackDue, fallbackMessage, FOLLOW_SETTLE_MS, followUpOf, followUpsStep, owe, oweDue, passedBall } from './ball';
+import { BALL, awenHolds, fallbackDue, fallbackMessage, FOLLOW_SETTLE_MS, followUpOf, followUpsStep, isStalledBusy, owe, oweDue, passedBall } from './ball';
 import { TASK_STATE, deriveTaskState, type TSWorker } from './taskstate';
 
 const MIN = 60_000;
@@ -59,7 +59,7 @@ test('兜底：球在她手里够久、这段停顿没兜过、聊天里没提�
   const m = fallbackMessage({ no: 254, title: '产品里的“秘书”等叫法统一改成 Awen', stateText: '等 Awen 看下一步', since: '02:02', lastReport: '已部署' });
   assert.match(m.title, /^#254「.*」停着没人动$/);
   assert.match(m.text, /^#254「.*」从 02:02 起停着没人推进，现在等 Awen 看下一步。/);
-  assert.match(m.text, /执行 AI 最后说：已部署$/);
+  assert.match(m.text, /最后进展：已部署$/);
   assert.doesNotMatch(m.text, /电脑|版本|进程/, '不贴给 Awen 看的材料');
 });
 
@@ -81,4 +81,47 @@ test('回头看：重启的等新进程连上几秒后（或等太久），分�
   assert.equal(followUpOf({ id: 'c', note: 'x', at: NOW, after: 'minutes', minutes: 0 }).due, NOW + MIN, '至少 1 分钟');
   assert.equal(followUpOf({ id: 'd', note: 'x', at: NOW, after: 'minutes', minutes: NaN }).due, NOW + 30 * MIN, '没写 / 写错默认 30 分钟');
   assert.equal(followUpOf({ id: 'e', note: 'x', at: NOW, after: 'minutes' }).due, NOW + 30 * MIN);
+});
+
+test('isStalledBusy：只命中“在跑但看板已判 stopped/idle”，绝不误触正常干活、等条件或已停止', () => {
+  const t: TaskInfo = {
+    id: 't2', title: '修卡死', status: 'in_progress', sessionIds: ['w1'],
+    createdAt: NOW - 60 * MIN, updatedAt: NOW, createdBy: 'user', direct: true,
+    handoff: { endpoint: 'deploy', by: 'awen', at: NOW - 60 * MIN, text: '上线' },
+  };
+  // 1) 在跑且超过 idleMs 无动作 → stopped/idle → 命中
+  const hung = deriveTaskState({ now: NOW, task: t, workers: [{ id: 'w1', title: '修卡死', running: true, lastAt: NOW - 11 * MIN, online: true }] }, TASK_STATE);
+  assert.equal(hung?.kind, 'stopped');
+  assert.equal(hung?.reason, 'idle');
+  assert.equal(isStalledBusy(hung, true), true);
+  assert.equal(isStalledBusy(hung, false), false);
+
+  // 2) 在跑且最近有动作 / 有子活动心跳 → working → 不命中
+  const active = deriveTaskState({ now: NOW, task: t, workers: [{ id: 'w1', title: '修卡死', running: true, lastAt: NOW - 2 * MIN, online: true }] }, TASK_STATE);
+  assert.equal(active?.kind, 'working');
+  assert.equal(isStalledBusy(active, true), false);
+
+  // 3) 在跑但声明在等外部条件 → waiting/worker → 绝不误触
+  const waiting = deriveTaskState({
+    now: NOW, task: t,
+    workers: [{ id: 'w1', title: '修卡死', running: true, lastAt: NOW - 20 * MIN, waiting: { reason: '等 CI 跑完', since: NOW - 15 * MIN }, online: true }],
+  }, TASK_STATE);
+  assert.equal(waiting?.kind, 'waiting');
+  assert.equal(waiting?.on, 'worker');
+  assert.equal(isStalledBusy(waiting, true), false);
+
+  // 4) 用户手动停止（!running，outcome: stopped）→ stopped/idle 但 busy 为 false → 不命中
+  const userStopped = deriveTaskState({ now: NOW, task: t, workers: [{ id: 'w1', title: '修卡死', running: false, lastAt: NOW - 20 * MIN, outcome: 'stopped', online: true }] }, TASK_STATE);
+  assert.equal(userStopped?.kind, 'stopped');
+  assert.equal(isStalledBusy(userStopped, false), false);
+
+  // 5) 重启续跑/排队超期（stopped/unhandled）→ 非 idle，不命中
+  const unhandled = deriveTaskState({
+    now: NOW, task: t,
+    workers: [{ id: 'w1', title: '修卡死', running: false, lastAt: NOW - 20 * MIN, queued: true, finishedAt: NOW - 20 * MIN, online: true }],
+  }, TASK_STATE);
+  assert.equal(unhandled?.kind, 'stopped');
+  assert.equal(unhandled?.reason, 'unhandled');
+  assert.equal(isStalledBusy(unhandled, false), false);
+  assert.equal(isStalledBusy(unhandled, true), false);
 });

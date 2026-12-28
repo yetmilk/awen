@@ -51,6 +51,18 @@ export function descendants(rows: ProcRow[], root: number): number[] {
   return out;
 }
 
+/** 以前记下的那些进程（可能已经退出）和它们后来开的，现在还在跑的有哪些。pid 换了主人的不算 */
+export function leftovers(known: ProcRow[], now: ProcRow[]): number[] {
+  const out = new Set<number>();
+  for (const k of known) {
+    const cur = now.find((x) => x.pid === k.pid);
+    if (cur && cur.born !== k.born) continue;
+    if (cur) out.add(cur.pid);
+    for (const pid of descendants(cur ? now : [...now, k], k.pid)) out.add(pid);
+  }
+  return [...out];
+}
+
 const WIN_LIST =
   'Get-CimInstance Win32_Process | ForEach-Object { $b = 0; if ($_.CreationDate) { $b = [long]($_.CreationDate.ToFileTimeUtc() / 10000) }; "$($_.ProcessId) $($_.ParentProcessId) $b" }';
 

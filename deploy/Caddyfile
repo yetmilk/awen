@@ -16,6 +16,8 @@ https://awen.example.com:8443 {
             disable_tlsalpn_challenge
         }
     }
+    @livekit path /rtc /rtc/*
+    reverse_proxy @livekit 127.0.0.1:7880
     reverse_proxy 127.0.0.1:8787
 }
 

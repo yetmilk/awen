@@ -25,7 +25,10 @@ test('增量：只带新增聊天和变了的节，没变的只列名字', () =>
   const in2 = { ...base, chat: chat2, userAfter: 50, newSeqs: [52], machines: [{ ...base.machines[0], online: false }] } as never;
   const d = deltaPrompt(buildSecretaryParts(in2, r1.chatMax).parts, conv);
   const full2 = buildSecretaryParts(in2).parts.map((p) => p.text).join('\n\n');
-  assert.match(d, /^现在：/);
+  assert.equal(r1.parts[0].key, 'memory', '用户规矩置前保持稳定前缀');
+  assert.equal(r1.parts[1].key, 'fence', '不可信数据标记说明紧跟规矩、位于所有不可信数据之前');
+  assert.ok(r1.parts.findIndex((p) => p.key === 'head') > r1.parts.findIndex((p) => p.key === 'tasks'), '精确到分钟的时间节后置到动态区');
+  assert.match(d, /现在：/);
   assert.match(d, /上一轮之后新增的聊天（1 条）/);
   assert.match(d, /好的，在查/);
   assert.match(d, /查完告诉我/);
@@ -70,4 +73,51 @@ test('一轮结束：真接上累加；电脑端没接上 / 换了会话就从�
   assert.equal(convAfter(st(), { ...plan, delta: undefined }, { ok: true, conv: { id: 'c1', continued: true } }, at)!.rounds, 1);
   assert.equal(convAfter(st(), plan, { ok: false, conv: { id: 'c1', continued: true } }, at), undefined);
   assert.equal(convAfter(st(), plan, { ok: true }, at), undefined, 'Claude / Codex 不报会话：下一轮全量');
+});
+
+test('通话打断/取消且热进程存活时：保留续聊会话不重灌全量', () => {
+  const at = { machineKey: 'a:m1', model: 'gemini-x', nonce: 'u-bbbbbbbbbbbb', now: 9000 };
+  const plan = { chatMax: 60, hashes: { tasks: 'h2' }, fullChars: 30_000, delta: { conv: 'c1', chars: 1800 } };
+  // 思考期接着说取消（continue）：保留旧的 chatMax 与 hashes，但更新 lastAt，避免下轮漏掉变更节
+  const keptContinue = convAfter(st({ chatMax: 50, hashes: { tasks: 'h1' } }), plan, { ok: false, canceled: true, conv: { id: 'c1', continued: true, kept: true } }, at)!;
+  assert.equal(keptContinue.id, 'c1');
+  assert.equal(keptContinue.chatMax, 50);
+  assert.deepEqual(keptContinue.hashes, { tasks: 'h1' });
+  assert.equal(keptContinue.lastAt, 9000);
+  // 播报期打断且已回话（advanceOnCancel=true）：推进 chatMax 与 hashes
+  const keptBarge = convAfter(st({ chatMax: 50, hashes: { tasks: 'h1' } }), plan, { ok: false, canceled: true, conv: { id: 'c1', continued: true, kept: true } }, { ...at, advanceOnCancel: true })!;
+  assert.equal(keptBarge.chatMax, 60);
+  assert.deepEqual(keptBarge.hashes, { tasks: 'h2' });
+  // 首轮被打断但热进程已建立会话（prev=undefined, kept=true）：建新 SupConvState 供下一句增量续聊
+  const firstKept = convAfter(undefined, plan, { ok: false, canceled: true, conv: { id: 'c-first', continued: false, kept: true } }, at)!;
+  assert.equal(firstKept.id, 'c-first');
+  assert.equal(firstKept.rounds, 1);
+});
+
+test('后台精简仍带关联事项、本人原话和规矩，快查结果只出现一次', () => {
+  const task = (id: string) => ({ id, title: id, goal: '目标' + id, status: 'in_progress', updatedAt: 10, sessionIds: [] });
+  const quick = { id: 'q', quick: { at: 2, endedAt: 3, q: '账单', state: 'done', answer: '唯一结论', back: { at: 3, tries: 0 } } };
+  const recent = Array.from({ length: 12 }, (_, i) => ({ kind: 'sup_msg', text: '状态' + i, ts: 4 + i, seq: 4 + i }));
+  const parts = buildSecretaryParts({ ...base, background: true, quickBacks: [quick],
+    awenTodos: [{ taskId: 'related', title: '关联', text: '查进度', at: '今天' }],
+    tasks: [task('related'), task('other')], newSeqs: [],
+    chat: [{ kind: 'user', text: '核对账单原话', ts: 1, seq: 1 }, ...recent,
+      { kind: 'quick_back', id: 'q', q: '账单', answer: '唯一结论', state: 'done', seq: 16, ts: 16 }] } as never).parts;
+  const out = parts.map(p => p.text).join('\n');
+  assert.equal(parts[0].key, 'memory');
+  assert.match(out, /核对账单原话/);
+  assert.match(out, /目标related/);
+  assert.doesNotMatch(out, /目标other|状态0|用户在 Awen 聊天里发来了消息/);
+  assert.equal(out.split('唯一结论').length, 2);
+  assert.match(out, /快查结果和事项交办/);
+});
+
+test('续聊只传有变化的事项，移出未关闭列表的单独给出 ID', () => {
+  const task = (id: string, statusText: string) => ({ id, title: id, goal: '目标' + id, statusText, status: 'in_progress', updatedAt: 10, sessionIds: [] });
+  const first = buildSecretaryParts({ ...base, chat, tasks: [task('a', '昨天'), task('b', '不变'), task('c', '即将关闭')] } as never);
+  const second = buildSecretaryParts({ ...base, chat, tasks: [task('a', '今天'), task('b', '不变')] } as never, first.chatMax);
+  const d = deltaPrompt(second.parts, { hashes: partHashes(first.parts) });
+  assert.match(d, /今天/);
+  assert.match(d, /移出未关闭列表：\[task:c\]/);
+  assert.doesNotMatch(d, /目标b|昨天/);
 });

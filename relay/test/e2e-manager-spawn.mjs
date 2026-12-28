@@ -18,7 +18,7 @@ const versionFile = path.join(data, 'VERSION');
 fs.writeFileSync(versionFile, JSON.stringify({ commit: 'b'.repeat(40) }));
 const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
   cwd: process.argv[2] || 'relay', stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
+  env: { ...process.env, AASK_USER_RETRY_MS: '100', AASK_OWN_RETRY_MS: '100', AASK_TICK_MS: '100', AWEN_TODO_TICK_MS: '200', AWEN_TODO_AGAIN_MS: '300', ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
     PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456' },
 });
 let log = '', n = 0;
@@ -90,7 +90,7 @@ try {
   const dataText = () => fs.readdirSync(data, { recursive: true }).filter(f => f.endsWith('.json')).map(f => { try { return fs.readFileSync(path.join(data, f), 'utf8'); } catch { return ''; } }).join('\n');
   await web.request({ t: 'mem_set', text: '# 通用\n- 先说结论\n\n# 项目：proj\n- 默认终点：上线\n' });
 
-  const { task } = await web.request({ t: 'task_create', title: '归尘篝火', text: '做篝火场景，做完上线', projectId: 'mac/p', machineId: 'mac' });
+  const { task } = await web.request({ t: 'task_create', title: '星岛篝火', text: '做篝火场景，做完上线', projectId: 'mac/p', machineId: 'mac' });
   const sid = task.sessionIds[0];
   await agent.take('run', m => m.sessionId === sid);
   ev(sid, { kind: 'status', state: 'running' });
@@ -102,9 +102,9 @@ try {
   // 1) 执行 AI 交来“用户要另开一个事项”：她的决定带 create_tasks，系统照现有建单建好、关联、告诉你，交来的这件算办了
   ev(sid, { kind: 'status', state: 'running' });
   ev(sid, { kind: 'awen_ask', id: 'new-1', ask: 'decision', title: '用户要另开一个事项：给篝火补音效', text: '用户在事项里说音效另开一个事项做' });
-  answer(await askRun(), { action: 'none', reason: '用户说另开', create_tasks: [{ title: '给篝火补音效', text: '给归尘篝火场景补环境音效', start: true }] });
+  answer(await askRun(), { action: 'none', reason: '用户说另开', create_tasks: [{ title: '给篝火补音效', text: '给星岛篝火场景补环境音效', start: true }] });
   const child = await until(() => taskList().find(t => t.title === '给篝火补音效'), '另开的事项');
-  await agent.take('run', m => m.sessionId === child.sessionIds[0] && /给归尘篝火场景补环境音效[\s\S]*「归尘篝火」另开的/.test(JSON.stringify(m)));
+  await agent.take('run', m => m.sessionId === child.sessionIds[0] && /给星岛篝火场景补环境音效[\s\S]*「星岛篝火」另开的/.test(JSON.stringify(m)));
   assert.deepEqual(child.related, [task.id]);
   assert.ok(taskList().find(t => t.id === task.id).related.includes(child.id), '原事项关联上新事项');
   await until(() => supMsgs().some(e => /另开了事项「给篝火补音效」/.test(e.text) && e.taskCards?.includes(child.id)), '聊天里告诉你（带事项卡片）');
@@ -128,7 +128,8 @@ try {
   // 3) 建不成（项目不存在）也没挂卡：原样转给你，不压着
   ev(sid, { kind: 'awen_ask', id: 'new-3', ask: 'decision', title: '用户要在别的项目另开' });
   answer(await askRun(), { action: 'none', create_tasks: [{ title: '在别处做', text: 'x', project: '不存在的项目' }] });
-  assert.equal((await until(() => uasks().find(a => a.id === 'new-3'), '建不成原样转给你')).by, 'direct');
+  for (let i = 0; i < 2; i++) answer(await askRun(), { action: 'none', create_tasks: [{ title: '在别处做', text: 'x', project: '不存在的项目' }] }); // 再叫了她两次
+  assert.equal((await until(() => uasks().find(a => a.id === 'new-3'), '建不成转给你')).by, 'direct');
   console.log('✔ 要另开但没建成、她也没挂卡：原样转给你');
 
   // 4) 同一会话两张 Awen 挂的卡 + 一张授权码：点其中一张只清那一张
@@ -152,17 +153,17 @@ try {
   await sleep(1200); // 过几次到点检查，解绑的不被拿掉
   const kept = uasks().filter(a => a.taskId === task.id);
   assert.deepEqual(kept.map(a => a.id).sort(), ['new-3@' + task.id, 'p-2@' + task.id].sort());
-  assert.ok(kept.every(a => a.sessionId === '' && /原事项「归尘篝火」已关闭/.test(a.text)));
+  assert.ok(kept.every(a => a.sessionId === '' && /原事项「星岛篝火」已关闭/.test(a.text)));
   const text = dataText();
   assert.doesNotMatch(text, /用户在事项里回了/);
   assert.match(text, /事项关了，待你处理留着（改成交给 Awen）：#1 上线后看一眼篝火/);
   assert.match(text, /事项关了，撤掉待你处理：打开授权页/);
   // 点留下的那张：交给 Awen（聊天），带上来历
   await web.request({ t: 'uask', id: 'p-2@' + task.id, act: 'choice', choice: '看过了', sid: '' });
-  await until(() => agent.msgs.some(m => m.t === 'sup_run' && m.role === 'secretary' && /上线后看一眼篝火.*看过了.*已关闭的事项.*归尘篝火/.test(m.prompt)), '点了交给 Awen');
+  await until(() => agent.msgs.some(m => m.t === 'sup_run' && m.role === 'secretary' && /上线后看一眼篝火.*看过了.*已关闭的事项.*星岛篝火/.test(m.prompt)), '点了交给 Awen');
   assert.ok(taskList().find(t => t.id === child.id).status !== 'closed', '另开的事项不受影响');
   console.log('✔ 关原事项：跨事项 / 后续跟进的卡解绑留着（点了交给 Awen），有时效的撤掉，账上写清真实原因');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

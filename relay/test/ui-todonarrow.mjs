@@ -115,9 +115,9 @@ try {
   const r1 = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
   const mk = async (a) => (await call(r1.roundId, 'add_todo', a)).data.todo.id;
   const ids = [];
-  ids.push(await mk({ title: '对齐 3.2 发版的工单范围', lane: 'other', who: 'wake、舟舟舟zz' }));
+  ids.push(await mk({ title: '对齐 3.2 发版的工单范围', lane: 'other', who: 'Alex、舟舟舟zz' }));
   ids.push(await mk({ title: '音效外包报价和合同', lane: 'other', who: 'xyz、舟舟舟zz、沈一梵' }));
-  ids.push(await mk({ title: '周会前把排期表过一遍', who: 'wake、Yetmilk、刘文韬、陈国梁', project: 'mygame' }));
+  ids.push(await mk({ title: '周会前把排期表过一遍', who: 'Alex、charlie、何小海、方小杰', project: 'mygame' }));
   ids.push(await mk({ title: 'SuperLongTitleWithoutAnySpacesSuperLongTitleWithoutAnySpaces', lane: 'me' }));
   ids.push(await mk({ title: '催一下官网首页的图', lane: 'ai' }));
   ids.push(await mk({ title: '把评审意见整理成清单发群里', lane: 'ok' }));

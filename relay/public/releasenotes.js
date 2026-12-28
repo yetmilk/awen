@@ -38,8 +38,8 @@
     return RN.data;
   }
 
-  /** 没看过的那几次（新的在前） */
-  const unseen = (d) => (d?.releases ?? []).filter((r) => r.seq > d.seen);
+  /** 只弹最新一次，旧公告仍可在设置里翻看 */
+  const unseen = (d) => (d?.releases ?? []).filter((r) => r.seq === d.latest && r.seq > d.seen);
   const majorsOf = (rels) => rels.flatMap((r) => r.items.filter((it) => it.major).map((it) => ({ ...it, at: r.at })));
   const minorsOf = (rels) => rels.flatMap((r) => r.items.filter((it) => !it.major).map((it) => ({ ...it, at: r.at })));
 
@@ -84,11 +84,11 @@
       </div></div>`;
   }
 
-  function headline(d, rels) {
+  function headline(rels) {
     const majors = majorsOf(rels).length;
     const minors = minorsOf(rels).length;
-    const prev = d.releases.find((r) => r.seq === d.seen);
-    const when = rels.length <= 1 ? `${fmt(rels[0].at)} 的更新` : `从你${prev ? ` ${fmt(prev.at)} ` : '上次'}看到的版本到现在 · 共 ${rels.length} 次更新`;
+    const at = rels[0].at;
+    const when = `${new Date(at).getFullYear()}-${fmt(at)} 的更新`;
     if (!majors) return { t: `Awen 更新了 ${minors} 处`, s: when };
     return { t: `Awen 有 ${majors} 项新功能`, s: `${minors ? `还有 ${minors} 处小改进 · ` : ''}${when}` };
   }
@@ -123,7 +123,7 @@
     const rels = unseen(d);
     if (!rels.length) return close(false);
     RN.view = 'popup';
-    const h = headline(d, rels);
+    const h = headline(rels);
     const majors = majorsOf(rels);
     const minors = minorsOf(rels);
     RN.page = Math.min(Math.max(0, RN.page), Math.max(0, majors.length - 1));

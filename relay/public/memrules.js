@@ -3,7 +3,7 @@
 // ============ 设置 → 我的规矩：一条一行地改（用户 12-18 选的方案 B，交互稿 docs/mockups/my-rules-edit-*.html） ============
 // 规矩还是一份短文（memory.text），这里只是换个样子看和改：按“# 通用 / # 项目：xx”分节、节里按小标题分卡片，每条一行。
 // 点一条就地改（回车保存、Esc 取消），可以删、换节；电脑上拖 ⋮⋮ 换位置。每次改完整份存一次（mem_set），存成版本。
-// Awen 记的（句尾带“（MM-DD）”或“（Awen 记）”）带琥珀色标签，点“算我的”去掉日期——之后就是你写的，夜里整理不再动它。
+// Awen 记的（句尾带“（MM-DD）”或“（Awen 记）”）带琥珀色标签，点“算我的”去掉日期——之后就算你写的。
 // 所有改动都按行改原文，认不出的行（段落、空行、别的格式）原样保留；“编辑原文”还是原来的整篇文本框。
 // 纯函数挂在 MemRules 上（测试见 relay/src/memrules.test.ts）；app.js 的 renderMemory 只接线：memRulesPaint / MemRules.hooks。
 
@@ -132,7 +132,7 @@
   const hooks = {
     text: () => (typeof S !== 'undefined' && S.mem?.info ? S.mem.info.text : null),
     save: async (text) => {
-      S.mem.info = await request({ t: 'mem_set', text });
+      S.mem.info = await request({ t: 'mem_set', text, version: MR.version });
       const t = document.getElementById('mem-text');
       if (t && t.value === (t.dataset.base ?? '')) { t.value = t.dataset.base = S.mem.info.text; t.oninput?.(); }
       S.mem.diff = null;
@@ -152,7 +152,7 @@
   function itemHtml(secs, x, si, gi, q) {
     if (MR.editing && MR.editing.ln === x.ln) return editHtml(secs, si, gi, x.text, x.ln);
     const badge = x.aw
-      ? `<span class="mr-aw" title="Awen 记的，夜里整理时可能合并或删掉">Awen 记${x.date ? ' · ' + H(x.date) : ''}<button type="button" data-mr="mine" title="去掉日期，之后算你写的，夜里整理不再动它">算我的</button></span>`
+      ? `<span class="mr-aw" title="Awen 记的，夜里整理时可能合并或删掉">Awen 记${x.date ? ' · ' + H(x.date) : ''}<button type="button" data-mr="mine" title="去掉日期，之后算你写的">算我的</button></span>`
       : '';
     return `<div class="mr-it${x.aw ? ' aw' : ''}" data-ln="${x.ln}" draggable="true"><span class="mr-hd" title="拖动换位置">⋮⋮</span><span class="mr-tx" data-mr="edit" role="button" tabindex="0">${mark(x.text, q)}</span>${badge}<span class="mr-acts"><button type="button" data-mr="edit">改</button><button type="button" class="mr-del" data-mr="del">删</button></span></div>`;
   }
@@ -197,18 +197,95 @@
       <button type="button" class="small-btn ghost mr-rawbtn" data-mr="raw">${MR.raw ? '回到分条' : '编辑原文'}</button></div>`;
   }
 
+  function layersHtml(info) {
+    if (!info?.layers) return '';
+    const { layers, defaults, basics, choices, updateWhen, autonomy, autonomyMeta } = info;
+    const btn = (layer, id, label) => `<button type="button" class="small-btn ghost" data-layer="${H(layer)}" data-id="${H(id)}">${H(label)}</button>`;
+    const row = (text, actions) => `<div class="lr-row"><div>${H(text)}</div><div class="lr-actions">${actions}</div></div>`;
+    const labels = {follow:'跟随更新',custom:'保留个人版本',removed:'已改或删除',declined:'已拒收',available:'可添加'};
+    const available = Object.values(layers.entries).filter(e=>e.state==='available').length;
+    const entries = Object.entries(defaults).map(([id,text])=>{
+      const state = layers.entries[id].state;
+      return row(text, `<span class="muted small">${labels[state]}</span>` +
+        (state==='follow'?'':btn('follow',id,state==='available'?'添加':'采用默认')) +
+        (state==='available'?btn('decline',id,'不添加'):''));
+    }).join('');
+    const personal = Object.entries(choices).map(([id,text])=>row(text,
+      info.text.split('\n').includes('- '+text)?'<span class="muted small">已添加，可在下方编辑或删除</span>':btn('choose',id,'加入我的规矩'))).join('');
+    const mode = {idle:'等空闲',now:'立即更新',off:'不自动更新'};
+    const updates = Object.entries(mode).filter(([id])=>id!=='now'||info.canAutoNow!==false).map(([id,title])=>id===updateWhen?`<b>${title} ✓</b>`:btn('update',id,title)).join('');
+    const conflicts = /不用等空闲|不等空闲|等空闲再做/.test(info.text);
+    let autonomyHtml = '';
+    if (autonomy && autonomyMeta?.presets?.length) {
+      const preset = autonomy.preset || 'balanced';
+      const curMeta = autonomyMeta.presets.find((p) => p.id === preset);
+      const ov = autonomy.overrides || {};
+      const ovCount = Object.keys(ov).length;
+      const presetBtns = autonomyMeta.presets
+        .map((p) => (p.id === preset ? `<b>${H(p.label)} ✓</b>` : btn('autonomy_preset', p.id, p.label)))
+        .join('');
+      const capRows = (autonomyMeta.caps || []).map((c) => {
+        const base = autonomyMeta.matrix?.[preset]?.[c.id] || 'ask';
+        const eff = ov[c.id] || base;
+        const custom = ov[c.id] && ov[c.id] !== base;
+        const acts =
+          (eff === 'auto_notify' ? '<b>直接做+知会 ✓</b>' : btn('autonomy_cap', `${c.id}:auto_notify`, '直接做+知会')) +
+          (eff === 'ask' ? '<b>待你处理确认 ✓</b>' : btn('autonomy_cap', `${c.id}:ask`, '待你处理确认')) +
+          (custom ? `<span class="muted small">已微调</span>${btn('autonomy_cap', `${c.id}:default`, '跟随档位')}` : '');
+        return `<div class="lr-cap"><div><span>${H(c.label)}</span><div class="muted small">${H(c.desc)}</div></div><div class="lr-actions">${acts}</div></div>`;
+      }).join('');
+      autonomyHtml = `<div class="lr-row"><div>后台配置与账号调整</div>
+        ${curMeta ? `<div class="muted small">${H(curMeta.desc)}</div>` : ''}
+        <div class="lr-actions">${presetBtns}</div>
+        <details class="lr-sub"><summary>按项微调（${(autonomyMeta.caps || []).length} 项能力${ovCount ? ` · 已微调 ${ovCount} 项` : ''}）</summary>${capRows}</details></div>`;
+    }
+    return `<div class="lr-panel" ${MR.raw?'hidden':''}>
+      <details><summary>产品流程 · 所有账号都有</summary>${basics.map(t=>row(t,'')).join('')}
+      ${layers.archived.length?'<p class="muted small">以下旧默认已由产品接手</p>'+layers.archived.map(t=>row(t,'')).join(''):''}</details>
+      <details><summary>默认规矩${available?' · '+available+' 条可选':''}</summary>
+      <p class="muted small">下方正文可改、可删。改过或删掉的不会跟着更新。采用默认会保留你写的内容，请核对有无冲突。</p>${entries}
+      ${btn('suggest','','向管理员推荐一条做法')}</details>
+      <details ${layers.setup?'':'open'}><summary>个人选择 · 授权、电脑、待办与收件箱</summary>
+      <p class="muted small">只对自己生效。可跳过，稍后再选。加入规矩不会立即创建定时或授予对外操作权限。</p>
+      ${autonomyHtml}
+      <div class="lr-row">电脑端自动更新<div class="lr-actions">${updates}</div>
+      <p class="muted small">${updateWhen==='now'?'立即更新不受每天一次限制，可能打断正在跑的任务。':'每台电脑每天最多自动更新一次，有活就一直等。想马上换新版，到电脑那里点“更新”。'}</p>
+      ${conflicts?'<p class="muted small">正文里也有更新约定。自动更新按上方开关执行，请核对旧文字。</p>':''}</div>
+      ${personal}${layers.setup?'':btn('finish','','完成或跳过')}</details>
+      <h3>我的规矩</h3></div>`;
+  }
+
+  async function applyLayer(b) {
+    if (hooks.rawDirty() || MR.editing) return toast('请先保存正在编辑的内容');
+    const {layer,id} = b.dataset;
+    if(layer==='suggest') return window.AwenQuickFeedback.open({ruleOnly:true,defaultSummary:'建议纳入默认规矩：'});
+    const open = [...b.closest('.lr-panel').querySelectorAll('details')].map(d=>d.open);
+    b.disabled=true;
+    try {
+      const info = await request({t:'mem_set',layer,id,version:MR.version});
+      S.mem.info=info;
+      S.mem.diff=null;
+      if(document.getElementById('mem-rules')) {
+        renderMemory();
+        if(layer!=='finish') document.querySelectorAll('.lr-panel details').forEach((d,i)=>d.open=open[i]);
+      }
+    } catch(e) { toast(e.message); } finally { b.disabled=false; }
+  }
+
   /** 画到 box 里（app.js 每次 renderMemory 都调）；正在改的那条不打断 */
   function paint(box) {
     if (!box) return;
     const text = hooks.text();
     if (text == null) { box.innerHTML = '<div class="muted small mr-empty">加载中…</div>'; return; }
+    const info = typeof S !== 'undefined'?S.mem?.info:null;
+    MR.version=info?.version;
     MR.text = text;
     const secs = parse(text);
     if (MR.editing?.ln != null && !secs.some((s) => s.groups.some((g) => g.items.some((x) => x.ln === MR.editing.ln && x.text === MR.editing.text)))) MR.editing = null; // 那一行被别处改了
     const active = document.activeElement;
     if (box.contains(active) && active.matches('.mr-ta')) return; // 正在打字：不重画
     const qFocus = active?.matches?.('.mr-q') ? active.selectionStart : null;
-    box.innerHTML = toolHtml(secs) + `<div class="mr-list"${MR.raw ? ' hidden' : ''}>${listHtml(secs)}</div>`;
+    box.innerHTML = layersHtml(info) + toolHtml(secs) + `<div class="mr-list"${MR.raw ? ' hidden' : ''}>${listHtml(secs)}</div>`;
     const raw = document.getElementById('mem-raw-card');
     if (raw) raw.hidden = !MR.raw;
     if (qFocus != null) { const q = box.querySelector('.mr-q'); q.focus(); q.setSelectionRange(qFocus, qFocus); }
@@ -353,6 +430,10 @@
     document.addEventListener('dragend', () => { dragLn = null; clearOver(); document.querySelectorAll('#mem-rules .dragging').forEach((x) => x.classList.remove('dragging')); });
   }
 
+  if(typeof document!=='undefined') document.addEventListener('click',e=>{
+    const button=e.target.closest?.('#mem-rules [data-layer]');
+    if(button) void applyLayer(button);
+  });
   root.MemRules = { parse, splitItem, editItem, deleteItem, confirmItem, addItem, moveItem, awCount, secLabel, paint, hooks, state: MR };
   root.memRulesPaint = () => paint(typeof document !== 'undefined' ? document.getElementById('mem-rules') : null);
 })(typeof window !== 'undefined' ? window : globalThis);

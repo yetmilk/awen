@@ -92,7 +92,7 @@ try {
   await sleep(150);
   const t1 = lastTasks().find((t) => t.id === N1);
   check(lastTasks().length === n0 + 1 && t1?.goal === STEP && t1?.title.includes('打包并在家里Mac'), '新事项的目标就是那条建议', JSON.stringify(t1 && { title: t1.title, goal: t1.goal }));
-  check(supMsgs().some((e) => (e.taskCards ?? []).includes(N1) && /开了事项/.test(e.text)), 'Awen 聊天里说开了事项，带卡片');
+  check(/开了事项/.test(opt.data.note) && !supMsgs().some((e) => (e.taskCards ?? []).includes(N1)), '点完只弹一句提示，聊天里不发回执');
   const again = await creply({ t: 'sup_option', seq: res1.seq, index: 2 });
   check(!again.ok && /点过了/.test(again.error ?? ''), '同一张卡的按钮只能点一次', again.error);
   check(!msgs.some((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user'), '点按钮不交给 Awen');

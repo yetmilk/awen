@@ -4,13 +4,13 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { UploadChunkHeader, UploadResult } from '../../shared/protocol';
 import { mediaType } from '../../shared/media';
 import { findFfmpeg } from './preview';
 import { analyzeVideo, warmWhisper } from './video';
+import { LOCAL_DIR } from './appdir';
 
-export const UPLOAD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/uploads');
+export const UPLOAD_DIR = path.join(LOCAL_DIR, 'uploads');
 const MAX_SIZE = 1024 ** 3; // 单个文件最多 1GB（relay 那边限制更小）
 const FRAMES = 8;
 

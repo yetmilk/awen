@@ -23,14 +23,14 @@ export const PEER_AWEN_NOTE = [
 ].join('\n');
 
 /** 这一轮的系统提示和工具（PeerSpec，交给 peerModel 跑） */
-export function peerAwenSpec(msg: Pick<PeerAwenRun, 'trigger' | 'remember'>): PeerSpec {
+export function peerAwenSpec(msg: Pick<PeerAwenRun, 'trigger' | 'remember'> & { prompt?: string }): PeerSpec {
   if (!PEER_AWEN_TRIGGERS.includes(msg.trigger)) throw new PeerFail('这类 Awen 轮次不能借用');
-  const { system, tools, allNames } = awenRoundSpec(msg.trigger, !!msg.remember);
+  const { system, tools, allNames } = awenRoundSpec(msg.trigger, !!msg.remember, msg.prompt ?? '');
   const names = tools.map((t) => t.name);
   return {
     // Codex 里工具名不带 mcp__errand__ 前缀（和本机 Supervisor 一样用简称版）
     system: system + PEER_AWEN_NOTE,
-    claudeSystem: withFullToolNames(system, allNames) + PEER_AWEN_NOTE + toolNamesNote(names),
+    claudeSystem: names.length ? withFullToolNames(system, allNames) + PEER_AWEN_NOTE + toolNamesNote(names) : system + PEER_AWEN_NOTE,
     codexNote: '只用提供的 errand 工具，本机的一切都不要碰。',
     tools,
     allowEmpty: true,

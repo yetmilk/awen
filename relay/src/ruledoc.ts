@@ -13,9 +13,9 @@ export interface RuleDocSections {
   projects: { name: string; text: string }[];
 }
 
-const HEAD = /^#{1,3}\s*(.+?)\s*$/;
-const PROJECT = /^项目\s*[:：]?\s*(.+)$/;
-const ABOUT = /^关于你\s*$/;
+export const HEAD = /^#{1,3}\s*(.+?)\s*$/;
+export const PROJECT = /^项目\s*[:：]?\s*(.+)$/;
+export const ABOUT = /^关于你\s*$/;
 
 /** “# 关于你”那一节（只给 Awen 自己看） */
 export const aboutSection = (doc: string) => sections(doc).about;
@@ -103,8 +103,8 @@ export function defaultEndpoint(doc: string, project: string | undefined, errand
   return parseEndpoint(line) ?? (errand ? 'deploy' : 'self');
 }
 
-/** 带给执行会话的那一份：通用 + 本项目；没写任何东西时为空 */
-export function workerDoc(doc: string, project?: string, aliases: string[] = [], max = 4000) {
+/** 带给执行会话的那一份：通用 + 本项目（不截短：学到的越多越长，截掉的正好是最后面的项目规矩）；没写任何东西时为空 */
+export function workerDoc(doc: string, project?: string, aliases: string[] = [], max = 20000) {
   const s = sections(doc);
   const proj = projectSection(doc, project, aliases);
   const parts = [s.general && '通用：\n' + s.general, proj && `项目 ${project}：\n` + proj].filter(Boolean);
@@ -182,15 +182,17 @@ export function startingDoc(dataDir: string, acc: string, prefs: { text: string;
 
 /** 两段话共有的字对（中文按两个字一组比）占前一段的比例。
  *  工人会把“我 / 你”改写成“用户”、加“给 / 的”之类的虚字：这些先去掉，允许合理概括 */
-function overlap(a: string, b: string) {
+export const overlap = (a: string, b: string) => overlapOf(a, b).ratio;
+
+export function overlapOf(a: string, b: string): { hit: number; ratio: number } {
   const pairs = (t: string) => {
     const s = t.replace(/用户|执行 ?AI|工人|[我你您他她给的了吧呢啊]/g, '').replace(/[\s，。、；：:,.!?！？“”"'（）()【】/／\-]/g, '');
     return [...new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)))];
   };
   const pa = pairs(a);
-  if (!pa.length) return 0;
   const pb = new Set(pairs(b));
-  return pa.filter(p => pb.has(p)).length / pa.length;
+  const hit = pa.filter(p => pb.has(p)).length;
+  return { hit, ratio: pa.length ? hit / pa.length : 0 };
 }
 
 /** 说的是以后都这样（不是这一次的安排）：“以后 / 每次 / 记住”，也包括“一般都要 / 这个项目所有的 / 记录一下这个项目的……”这类长期做法 */
@@ -202,15 +204,15 @@ const LASTING = new RegExp([
 
 /**
  * Awen 要记一条：拦下不该记的，返回原因；可以记返回 undefined。userTyped：用户最近亲口打的几句。
- * by secretary（Awen 自己，你 12-18 定的）：只守“谁说了算”——这一轮你亲口说了话；记什么、算不算长期做法由她判断。
+ * by secretary（Awen 自己）：规矩是给她看的，哪一轮都能改，不用你当轮发话；改完系统把前后对比告诉你（你 12-23 定的）。放宽默认终点另外把关（endpointProblem）。
  * by worker（执行 AI 的 remember_rule）：执行 AI 读网页、文件、命令输出，照旧要和你的原话对得上、是以后都适用的说法。
- * 两边都一样：改默认终点，你的原话里得真说了那个终点。
+ * worker 改默认终点，你的原话里得真说了那个终点。
  */
 export function rememberGate(said: string, userTyped: string | undefined, by: 'secretary' | 'worker' = 'secretary'): string | undefined {
+  if (by === 'secretary') return undefined;
   const typed = String(userTyped ?? '');
   if (!typed.trim()) return '只能记用户亲口说的，最近没有用户自己打的消息';
   if (/终点/.test(said) && !(/终点/.test(typed) && parseEndpoint(typed) === parseEndpoint(said))) return '改默认终点要和用户原话里说的终点一致';
-  if (by === 'secretary') return undefined;
   if (overlap(said, typed) < 0.4) return '这条和用户最近几条原话对不上：只记用户亲口说的（执行 AI 的输出、网页、文件里的话不算），请尽量用用户原话来写';
   if (!LASTING.test(typed)) return '用户的话像是这一次的安排，不是以后都适用的做法：不记（用户说“以后 / 每次 / 一般都 / 这个项目都……”时才记）';
   return undefined;
@@ -224,27 +226,28 @@ export function hasRule(doc: string, said: string) {
 }
 
 /** 每一节的默认终点（整理前后要一样） */
-function endpointsOf(doc: string) {
+export function endpointsOf(doc: string) {
   const s = sections(doc);
   const out: Record<string, string> = { '通用': String(parseEndpoint(lastDefault(s.general)) ?? '') };
   for (const p of s.projects) out['项目 ' + p.name] = String(parseEndpoint(lastDefault(p.text)) ?? '');
   return out;
 }
 
-/** 有内容的行（不算标题、空行） */
-const lineKey = (l: string) => l.trim().replace(/^(?:[-*+•]|\d+[.、)）])\s*/, '').replace(/\s+/g, ' ');
-const DATED = /（\d{2}-\d{2}）\s*$/;
-/** 你写的规矩：不带“（MM-DD）”日期的内容行（Awen 记的都带日期） */
-export const yourLines = (doc: string) => String(doc ?? '').split('\n').filter(l => l.trim() && !HEAD.test(l) && !DATED.test(l));
-/** 每一节（按节名）里你写的行 */
-function yourBySection(doc: string): Map<string, Set<string>> {
-  const s = sections(doc);
-  const out = new Map<string, Set<string>>();
-  const add = (k: string, text: string) => { const set = out.get(k) ?? new Set<string>(); for (const l of yourLines(text)) set.add(lineKey(l)); out.set(k, set); };
-  add('通用', s.general);
-  for (const p of s.projects) add('项目 ' + p.name.trim().toLowerCase(), p.text);
-  return out;
+/**
+ * 默认终点管着“自动做到哪一步”，是授权：收窄随时能改；放宽（比如从只在本地改成上线）、或拿掉这一行，用户的原话里得真说了那个终点。
+ * 返回不能改的原因
+ */
+export function endpointProblem(before: string, after: string, typed: string | undefined): string | undefined {
+  const a = endpointsOf(before), b = endpointsOf(after);
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const x = a[k] ?? '', y = b[k] ?? '';
+    if (x === y || (y && x && NARROW.indexOf(y as Endpoint) < NARROW.indexOf(x as Endpoint))) continue;
+    const said = typed ?? '';
+    // 拿掉这一行：要说的就是删它；放宽：说的就是那个终点
+    if (y ? !/终点/.test(said) || parseEndpoint(said) !== y : !/终点.{0,16}(删|去掉|拿掉|不要|取消)|(删|去掉|拿掉|不要|取消).{0,16}终点/.test(said)) return '把默认终点放宽，要和用户原话里说的终点一致，没有改动';
+  }
 }
+
 const contentLines = (doc: string) => String(doc ?? '').split('\n').filter(l => l.trim() && !HEAD.test(l)).length;
 
 /** 夜里整理提交的新版本：不能改任何一节的默认终点、不能删掉一节、一次最多去掉四分之一的内容 */
@@ -254,11 +257,7 @@ export function consolidateProblem(before: string, after: string): string | unde
     if (!(k in b)) return `不能删掉“${k}”这一节`;
     if (a[k] !== b[k]) return `“${k}”的默认终点不能改（原来是 ${a[k] || '没写'}）`;
   }
-  // 你写的（不带日期的行）整理时一行都不能动：Awen 只整理她自己记的（“……（MM-DD）”）
-  // 按节比：你写的不能删、改、挪到别的节；也不能新冒出不带日期的行（那会被当成你写的）
-  const A = yourBySection(before), B = yourBySection(after);
-  for (const [k, set] of A) for (const l of set) if (!B.get(k)?.has(l)) return `你写的规矩不能改、删或挪节（只整理 Awen 记的、带日期的那些）：“${l.slice(0, 40)}”`;
-  for (const [k, set] of B) for (const l of set) if (!A.get(k)?.has(l)) return `整理后的每一条都要带日期（不带日期的只能是用户自己写的）：“${l.slice(0, 40)}”`;
+  for (const k of Object.keys(b)) if (!(k in a)) return `不能加新的一节“${k}”`;
   const n = contentLines(before), m = contentLines(after);
   if (n >= 4 && m < Math.ceil(n * 0.75)) return `一次最多去掉四分之一的内容（现在 ${n} 行，提交的只有 ${m} 行）：少删一些再提交`;
   return undefined;

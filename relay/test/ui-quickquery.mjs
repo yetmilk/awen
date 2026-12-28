@@ -1,5 +1,5 @@
 // 真浏览器检查（本机 Chrome，无头，手机尺寸 + 触摸）：秘书的快速查询（只读，不开事项）：
-// “正在查”是一行状态，接在 Awen 这一轮的话下面（她没说话就自己带上在查什么），点开看过程和【停下，改成事项】；查完变“查过了 · 用时”，结果是 Awen 的普通消息；
+// “正在查”是一行状态，接在 Awen 这一轮的话下面（她没说话就自己带上在查什么），点开看过程；查完变“查过了 · 用时”，结果是 Awen 的普通消息；
 // 查到一半只读办不了：自动转成事项接着查，卡片带已查到的和事项卡片，不出按钮、不算要你处理。手机竖屏和电脑宽屏各截一张：out/quick-*.png
 // 用法（在仓库根目录）：node relay/test/ui-quickquery.mjs relay（CHROME=Chrome 可执行文件路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
@@ -65,7 +65,7 @@ async function quick(text, q, say = '') {
   csend({ t: 'sup_send', text });
   const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const r = await call(sec.roundId, 'quick_query', { question: q, project: 'proj' });
-  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: say }));
+  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: '' }));
   const run = await waitFor((m) => m.t === 'run', '只读工人 run');
   return run.sessionId;
 }
@@ -86,7 +86,7 @@ try {
   await sleep(900);
   let L = await lines();
   const run = L.find((x) => x.line);
-  check(run && /在「家里Mac」上查资料 · \d:\d\d/.test(run.line) && run.spin && !run.who && run.btns.length === 0 && !run.body && !run.act, '正在查：一行状态接在 Awen 的话下面，转圈计时，没有固定句子和按钮行', JSON.stringify(L));
+  check(run && /在「家里Mac」上查资料 · \d:\d\d/.test(run.line) && run.spin && run.btns.length === 0 && !run.body && !run.act, '正在查：她没说话就去查了，一行状态，转圈计时，没有固定句子和按钮行', JSON.stringify(L));
   check(!L.some((x) => /只读查一下|不开事项|上查：/.test(x.body)), '聊天里没有“我先只读查一下，不开事项”“在「X」上查：”', JSON.stringify(L));
   await ev(`document.querySelector('details.qline > summary').click(); 1`);
   await sleep(1200);
@@ -124,7 +124,7 @@ try {
   await sleep(1500);
   L = await lines();
   const nt = L[L.length - 1];
-  check(/转成事项/.test(nt.body) && nt.btns.length === 0 && !nt.act, '只读办不了：自动转成事项，不出按钮、不算要你处理', JSON.stringify(nt));
+  check(/^已转事项继续查 · #\d+/.test((nt.line ?? '').replace(/\s+/g, ' ')) && nt.btns.length === 0 && !nt.act, '只读办不了：那一行变成“已转事项继续查”，不另发消息、不出按钮', JSON.stringify(nt));
 
   // 电脑宽屏
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
@@ -137,5 +137,5 @@ try {
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);
 chrome.kill(); relay.kill();
-fs.rmSync(data, { recursive: true, force: true });
+fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 process.exit(bad ? 1 : 0);

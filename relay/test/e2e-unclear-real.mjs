@@ -1,9 +1,10 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 真实路径端到端：事项执行 AI 停下没说清楚（unreported）归 Awen 判断（12-21 事项“过滤事项执行 AI 没说清楚卡片”）。
 // 本机起一个 relay + 一个真的电脑端（agent/src/main.ts，用本机的 Claude Code 跑真模型），不 mock 执行 AI 和 Awen：
 // 1. 开一个事项，让执行 AI 这一轮只回一句、不声明状态 → 会话停在“没说清楚”；
 // 2. 真的 Awen 被叫醒判断：期间和之后手机都收不到这个会话的推送（s:<会话>），“待你处理”里没有它，看板不是“等你”；
 //    她要你处理就挂进“待你处理”（ask_user / 找你），推执行 AI 就让它接着做；
-// 3. 对照：不属于事项的普通会话同样停下没说清楚，照旧推送。
+// 3. 对照：不属于事项的普通会话同样停下没说清楚，照旧进“等你”（12-21 推送收口后不再推送）。
 // 用法（仓库根目录，要本机登录过 Claude Code、agent / relay 装过依赖）：node relay/test/e2e-unclear-real.mjs relay
 // 结果：out/unclear-real.json（每一步的证据）。花真模型的钱：执行 AI 2~3 轮、Awen 1~3 轮。
 import { spawn, execFileSync } from 'node:child_process';
@@ -35,7 +36,7 @@ for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/
 const cfg = path.join(agentData, 'config.json');
 fs.writeFileSync(cfg, JSON.stringify({ relayUrl: `ws://127.0.0.1:${port}/ws`, agentToken: env.RELAY_AGENT_TOKEN, machineId: 'e2e-unclear', machineName: 'E2E 没说清楚', dataDir: path.join(agentData, 'data'),
   projects: [{ id: 'demo', name: 'demo', path: proj }] }, null, 2));
-const agent = spawn(path.join(AGENT, 'node_modules/.bin/tsx'), ['src/index.ts', cfg], { cwd: AGENT, env: { ...process.env, ERRAND_HOME: '', ERRAND_PACKAGED: '', ERRAND_DATA_DIR: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const agent = spawn(path.join(AGENT, 'node_modules/.bin/tsx'), ['src/index.ts', cfg], { cwd: AGENT, env: { ...testAgentEnv(path.join(agentData, 'home'), cfg) }, stdio: ['ignore', 'pipe', 'pipe'] });
 let alog = '';
 agent.stdout.on('data', (d) => (alog += d));
 agent.stderr.on('data', (d) => (alog += d));
@@ -114,8 +115,8 @@ try {
   const wp = await waitUntil(() => ses(W)?.pending || (ses(W)?.done && 'done'), '普通会话这一轮结束');
   evidence.plain = { pending: ses(W)?.pending, done: ses(W)?.done };
   if (wp?.kind === 'unreported') {
-    await waitUntil(() => pushes.some((p) => p.tag === 's:' + W), '普通会话的推送', 15_000);
-    check(pushes.some((p) => p.tag === 's:' + W), '对照：不属于事项的普通会话没说清楚，照旧推送');
+    await new Promise((r) => setTimeout(r, 1500));
+    check(!pushes.some((p) => p.tag === 's:' + W), '对照：不属于事项的普通会话没说清楚，进“等你”但不推送（推送收口）', JSON.stringify(pushes));
   } else console.log('  （普通会话这一轮声明了状态，跳过对照）', JSON.stringify(wp));
 } catch (err) { bad++; console.log('✘', err.stack ?? err.message); }
 fs.mkdirSync('out', { recursive: true });

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentConfig } from './config';
 import { codexAppBins, pickNewestCodex } from './codexpick';
+import { cliEnv, isProgram, nodeBin } from './nodeenv';
 
 export interface CodexCmd {
   cmd: string;
@@ -26,14 +27,14 @@ export function globalNpmRoot(): string | null {
   return npmRoot;
 }
 
-const asCmd = (p: string): CodexCmd => (/\.(c|m)?js$/i.test(p) ? { cmd: process.execPath, pre: [p] } : { cmd: p, pre: [] });
+const asCmd = (p: string): CodexCmd => (/\.(c|m)?js$/i.test(p) ? { cmd: nodeBin(), pre: [p] } : { cmd: p, pre: [] });
 
 export function onPath(name: string): string | undefined {
   const exts = process.platform === 'win32' ? ['.exe'] : [''];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     for (const e of exts) {
       const f = path.join(dir, name + e);
-      if (dir && fs.existsSync(f)) return f;
+      if (dir && isProgram(f)) return f;
     }
   }
 }
@@ -79,7 +80,7 @@ export function forgetNpmRoot() {
 }
 
 export function codexEnv(cfg: AgentConfig, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  const env: NodeJS.ProcessEnv = { ...cliEnv(), ...extra };
   if (cfg.openai?.codexHome) env.CODEX_HOME = cfg.openai.codexHome.replace(/^~(?=[/\\]|$)/, os.homedir());
   return env;
 }

@@ -2,17 +2,17 @@
 
 // 待发消息和送达回执。正在传输的消息不能撤回，只有电脑端确认后才显示已送达。
 // 和 Claude 一样：工人在跑时发出的消息先排在对话末尾（输入框上面），这一轮做完自动发出；
-// 每条可以点「立即发送」插进正在跑的这一轮（工人做完当前这一步就回复它），也可以编辑、撤回。
+// 每条可以点「立即发送」插进正在跑的这一轮（正在跑的命令会被打断，马上处理它），也可以编辑、撤回。
 /** 正在编辑的排队消息（id、草稿），重画排队区时保留 */
 const QEdit = { id: null, draft: '' };
 
-const queueSrcLabel = (m) => ({ lead: '负责 AI', supervisor: 'Awen', secretary: 'Awen', 'user-confirmed': '系统', 'auto-resume': '系统' })[m.source] ?? '';
+const queueSrcLabel = (m) => ({ lead: 'Awen', supervisor: 'Awen', secretary: 'Awen', 'user-confirmed': '系统', 'auto-resume': '系统' })[m.source] ?? '';
 
 /** 现在能不能插话（在跑、没暂停、这个工人支持） */
 const canSteer = (s) => s?.state === 'running' && !s.injectBlocked && !s.queuePaused;
 
 /** 发出去、还没收到服务器回执的消息（会话 id → 列表）。不放进 s.queued：服务器推来的会话状态会整份替换它 */
-const LocalSends = new Map();
+let LocalSends = new Map(); // 分栏里那份直接用外面那份的（splitview.js）
 /** 这么久没收到回执就算没发出去（多半是连接已经断了但页面还以为连着） */
 const SEND_ACK_MS = 12000;
 const localSends = (sid) => LocalSends.get(sid) ?? [];
@@ -40,13 +40,7 @@ function queueSend(sid, text, now, quote) {
     if (!localSends(sid).includes(item) || item.failed) return;
     item.failed = why || '没发出去';
     delete item.now;
-    const ta = route().name === 'session' && route().id === sid ? $('#msg') : null;
-    if (ta && !ta.value.trim()) {
-      ta.value = bodyOf(text);
-      S.drafts[sid] = ta.value;
-      ta.dispatchEvent(new Event('input'));
-    }
-    toast('没发出去，文字已放回输入框', 'err');
+    (window.AwenSplit?.shown() ?? window).queuePutBack(sid, text); // 发完切了全屏 / 分屏：放回现在看着的那边
     rerender(sid);
   };
   const timer = setTimeout(() => {
@@ -54,9 +48,21 @@ function queueSend(sid, text, now, quote) {
     // 连接多半已经断了但还没关：主动断开，马上重连
     try { S.ws?.close(); } catch { /* 已经关了 */ }
   }, SEND_ACK_MS);
-  request({ t: 'send', sessionId: sid, text, ...(now ? { now: true } : {}), ...(quote ? { replyTo: { seq: quote.seq } } : {}) }).then(done, (e) => fail(e?.message));
+  request({ t: 'send', sessionId: sid, text, ...(now ? { now: true, cut: true } : {}), ...(quote ? { replyTo: { seq: quote.seq } } : {}) }).then(done, (e) => fail(e?.message));
   rerender(sid);
   return true;
+}
+
+/** 没发出去：文字放回输入框（框里已经有别的字就不动） */
+function queuePutBack(sid, text) {
+  const ta = route().name === 'session' && route().id === sid ? $('#msg') : null;
+  const free = !(ta ? ta.value : S.drafts[sid] ?? '').trim();
+  if (free) S.drafts[sid] = bodyOf(text);
+  if (free && ta) {
+    ta.value = S.drafts[sid];
+    ta.dispatchEvent(new Event('input'));
+  }
+  toast(free ? '没发出去，文字已放回输入框' : '没发出去，可以在对话末尾点「重发」', 'err');
 }
 
 function localDrop(sid, id) {
@@ -66,6 +72,10 @@ function localDrop(sid, id) {
 }
 
 function rerender(sid) {
+  queueRedraw(sid);
+  window.AwenSplit?.other()?.queueRedraw?.(sid);
+}
+function queueRedraw(sid) {
   const s = S.sessions.get(sid);
   if (s && route().name === 'session' && route().id === sid) renderQueue(s);
 }
@@ -136,8 +146,10 @@ function queueItemHtml(m, s, paused) {
   }
   const waiting = m.now || m.local;
   const reason = (s.injectBlocked || m.nowFail || '').replaceAll('插话', '中途接收消息');
-  const status = m.now ? '立即发送中 · 等待执行 AI 确认' : m.local ? '发送中…'
+  const status = m.now?.cutting ? `立即发送中 · 正在打断当前${m.now.cutting === 'command' ? '命令' : '这一步'}`
+    : m.now ? '立即发送中 · 等待 Awen 接收' : m.local ? '发送中…'
     : paused ? '已暂停 · 尚未发送'
+    : s.resWait?.cap ? s.resWait.reason
     : s.resWait ? `等待资源 · ${s.resWait.reason}`
     : s.state !== 'running' ? '等待开始'
     : m.afterReceipt && !reason ? '等待上一条送达'

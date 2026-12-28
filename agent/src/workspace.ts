@@ -286,9 +286,9 @@ export async function prepareWorkspace(
     // 第一轮在时间线上说明一下（之后每轮都一样，不再重复）
     if (resume) return { cwd: main, mode: 'shared' };
     if (!(await isGitRepo(main)) && isMultiRepo(main))
-      return { cwd: main, mode: 'shared', note: '项目目录不是 git 仓库、下面有多个子仓库：工人并行干活，要改哪个子仓库就给它开自己的 worktree' };
+      return { cwd: main, mode: 'shared', note: '项目目录不是 git 仓库、下面有多个子仓库：多个事项并行处理，要改哪个子仓库就开各自的 worktree' };
     const why = (await isGitRepo(main)) ? '这个项目设成了共用目录' : '这个项目不是 git 仓库，没有隔离';
-    return { cwd: main, mode: 'shared', note: `${why}：工人在项目目录里干活，同一时间只跑一个，其他的排队` };
+    return { cwd: main, mode: 'shared', note: `${why}：事项在项目目录里运行，同一时间只跑一个，其他的排队` };
   }
   if (!(await isGitRepo(main))) return { cwd: main, mode: 'shared', note: '项目不是 git 仓库，在项目目录里干活' };
   const dir = worktreePath(project, sessionId);
@@ -641,12 +641,43 @@ export async function fsRead(root: string, p?: string) {
   }
 }
 
-/** 按名字找文件（@ 引用、⌘K 跳转）：git 仓库用 ls-files（含未跟踪、不含被忽略），否则遍历目录 */
-export async function fsSearch(root: string, query?: string): Promise<{ paths: string[] }> {
-  const q = String(query ?? '').trim().toLowerCase();
+/** 简单模糊子序列匹配（忽略大小写）：q 的每个字符按顺序出现在 target 里 */
+function isSubseq(target: string, q: string): boolean {
+  let i = 0;
+  for (let j = 0; j < target.length && i < q.length; j++) {
+    if (target[j] === q[i]) i++;
+  }
+  return i === q.length;
+}
+
+function scoreMatch(p: string, q: string): number {
+  const clean = p.endsWith('/') ? p.slice(0, -1) : p;
+  const lp = clean.toLowerCase();
+  const name = lp.slice(lp.lastIndexOf('/') + 1);
+  if (name === q) return 0;
+  if (name.startsWith(q)) return 1;
+  if (name.includes(q)) return 2;
+  if (lp.includes(q)) return 3;
+  if (isSubseq(name, q)) return 4;
+  if (isSubseq(lp, q)) return 5;
+  return -1;
+}
+
+/** 按名字找文件和目录（@ 引用、⌘K 跳转）：git 仓库用 ls-files（含未跟踪、不含被忽略），否则遍历目录 */
+export async function fsSearch(root: string, query?: string): Promise<{ paths: string[]; dirs: string[] }> {
+  const q = String(query ?? '').trim().toLowerCase().replace(/^\/+|^\.\//, '');
   let all: string[] = [];
+  const dirSet = new Set<string>();
+  const addParents = (relPath: string) => {
+    let idx = relPath.indexOf('/');
+    while (idx > 0) {
+      dirSet.add(relPath.slice(0, idx + 1));
+      idx = relPath.indexOf('/', idx + 1);
+    }
+  };
   if (await isGitRepo(root)) {
     all = (await gitRun(root, ['ls-files', '-co', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+    for (const p of all) addParents(p);
   } else {
     const stack = [''];
     while (stack.length && all.length < 20000) {
@@ -660,22 +691,29 @@ export async function fsSearch(root: string, query?: string): Promise<{ paths: s
       for (const e of items) {
         if (SKIP_DIRS.has(e.name)) continue;
         const r = rel ? `${rel}/${e.name}` : e.name;
-        if (e.isDirectory()) stack.push(r);
-        else all.push(r);
+        if (e.isDirectory()) {
+          dirSet.add(`${r}/`);
+          stack.push(r);
+        } else {
+          all.push(r);
+        }
       }
     }
   }
-  if (!q) return { paths: all.slice(0, 50) };
-  const scored = all
-    .map((p) => {
-      const lp = p.toLowerCase();
-      const name = lp.slice(lp.lastIndexOf('/') + 1);
-      const score = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : lp.includes(q) ? 3 : -1;
-      return { p, score };
-    })
-    .filter((x) => x.score >= 0)
-    .sort((a, b) => a.score - b.score || a.p.length - b.p.length);
-  return { paths: scored.slice(0, 50).map((x) => x.p) };
+  const allDirs = [...dirSet].sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+  if (!q) return { paths: all.slice(0, 50), dirs: allDirs.slice(0, 30) };
+  const qClean = q.endsWith('/') ? q.slice(0, -1) : q;
+  const rankList = (list: string[], limit: number) =>
+    list
+      .map((p) => ({ p, score: scoreMatch(p, qClean) }))
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => a.score - b.score || a.p.length - b.p.length || a.p.localeCompare(b.p))
+      .slice(0, limit)
+      .map((x) => x.p);
+  return {
+    paths: rankList(all, 50),
+    dirs: rankList(allDirs, 30),
+  };
 }
 
 // ---------------- 提交 / 推送 / PR / 合并 ----------------
@@ -717,12 +755,12 @@ async function firstRemote(cwd: string): Promise<string | undefined> {
 
 /** 合并到本地主分支的前提：主目录没有未提交的改动，并且停在 base 分支上（allowDirty：工人分支的改动会先提交，不算） */
 async function mergeBlocked(main: string, base: string | undefined, dir: string, allowDirty = false): Promise<string | undefined> {
-  if (!base) return '不知道这个工人是从哪个分支切出来的';
+  if (!base) return '不知道这个事项分支是从哪个分支切出来的';
   const cur = await currentBranch(main);
   if (cur !== base) return `主目录现在在 ${cur ?? '游离的 HEAD'} 上，不在 ${base} 上`;
   const n = await dirtyCount(main, false);
   if (n) return `主目录有 ${n} 处没提交的改动`;
-  if (!allowDirty && (await dirtyCount(dir)) > 0) return '工人分支还有没提交的改动，先提交';
+  if (!allowDirty && (await dirtyCount(dir)) > 0) return '事项分支还有没提交的改动，先提交';
   return undefined;
 }
 
@@ -748,8 +786,8 @@ async function isAncestor(cwd: string, a: string, b: string) {
  * 任何一步有冲突就停（已取消那次合并，前面做完的步骤保留），交给你决定；推送前远端又变了就报错，不强推。
  */
 async function ship(main: string, dir: string, base: string | undefined, cur: string | undefined, remote: string | undefined, message: string): Promise<{ text: string; commit?: string }> {
-  if (!cur) throw new Error('只有在独立分支里干活的工人才能合并');
-  if (!base) throw new Error('不能合并：不知道这个工人是从哪个分支切出来的');
+  if (!cur) throw new Error('只有在独立分支里运行的事项才能合并');
+  if (!base) throw new Error('不能合并：不知道这个事项分支是从哪个分支切出来的');
   // 主目录不能用来合并（在别的分支上、有没提交的改动）：有远端就不碰主目录，从工人分支直接推到远端（见 shipDirect）
   const blocked = await mergeBlocked(main, base, dir, true);
   if (blocked && !remote) throw new Error(`不能合并：${blocked}`);
@@ -797,7 +835,7 @@ async function ship(main: string, dir: string, base: string | undefined, cur: st
       return { text: did.join('，'), commit };
     }
     await runNet(['push', remote!, `HEAD:refs/heads/${b}`], dir).catch((err) => stop(new Error(`推送到 ${remoteRef} 失败：${(err as Error).message}`)));
-    did.push(`${blocked}，没动主目录，从工人分支直接推到 ${remoteRef}`);
+    did.push(`${blocked}，没动主目录，从事项分支直接推到 ${remoteRef}`);
     return { text: did.join('，'), commit };
   }
   // 3. 在主目录把工人分支合并到 base（已经合过就跳过）
@@ -858,7 +896,7 @@ async function sessionCommit(
   if (hint) {
     const h = sha.test(hint) ? await tryGit(main, ['rev-parse', '--verify', '-q', `${hint}^{commit}`]) : null;
     if (h && (await inRange(h))) return { commit: h };
-    hintRejected = h ? `工人报的提交 ${hint.slice(0, 7)} 不是这个会话做的（不在它的分支上，或者是会话开始前就有的）` : `工人报的提交 ${hint.slice(0, 7)} 找不到`;
+    hintRejected = h ? `提交 ${hint.slice(0, 7)} 不是这个会话做的（不在它的分支上，或者是会话开始前就有的）` : `提交 ${hint.slice(0, 7)} 找不到`;
   }
   if (await inRange(head)) return { commit: head, ...(hintRejected ? { hintRejected } : {}) };
   return { error: '这个会话的分支上没有新提交', ...(hintRejected ? { hintRejected } : {}) };
@@ -942,7 +980,7 @@ export async function gitOp(
   // 负责 AI 指定的目标分支（request_confirm 的 branch）：合并 / 一键收尾合进它、PR 以它为目标、push 推它；没指定照旧用 base
   const target = op === 'info' || op === 'commit' ? undefined : cleanTarget(args.target);
   if (target) {
-    if (target === cur && op !== 'push') throw new Error(`目标分支 ${target} 就是工人自己的分支`);
+    if (target === cur && op !== 'push') throw new Error(`目标分支 ${target} 就是事项自己的分支`);
     base = target;
   }
   if (op === 'push' && target) {
@@ -969,10 +1007,10 @@ export async function gitOp(
     const gh = await ghStatus(dir);
     info.gh = gh.ok && !!remote;
     info.ghReason = !remote ? '项目没有远程仓库' : gh.reason;
-    info.mergeBlocked = isWt ? await mergeBlocked(main, base, dir) : '只有在独立分支里干活的工人才能合并';
+    info.mergeBlocked = isWt ? await mergeBlocked(main, base, dir) : '只有在独立分支里运行的事项才能合并';
     info.ship = true;
     // 一键收尾：有远端时主目录的问题不挡（会从工人分支直接推，见 ship）
-    info.shipBlocked = !isWt ? info.mergeBlocked : !base ? '不知道这个工人是从哪个分支切出来的' : remote ? undefined : await mergeBlocked(main, base, dir, true);
+    info.shipBlocked = !isWt ? info.mergeBlocked : !base ? '不知道这个事项分支是从哪个分支切出来的' : remote ? undefined : await mergeBlocked(main, base, dir, true);
     // 工人分支不是从 base 切出来的（主目录当时在别的分支上）：切出来的那一点得已经在远端的 base 上，否则一键收尾会把别的分支没上线的提交一起推上去
     const from = typeof args.from === 'string' ? args.from.trim() : '';
     if (isWt && remote && base && from && from !== base) {
@@ -1008,12 +1046,12 @@ export async function gitOp(
     return { text: `已开 PR：${title}`, url };
   }
   if (op === 'ship') {
-    if (!isWt) throw new Error('只有在独立分支里干活的工人才能合并');
+    if (!isWt) throw new Error('只有在独立分支里运行的事项才能合并');
     if (target) return withTargetCheckout(main, target, remote, (host) => ship(host, dir, target, cur, remote, String(args.message ?? '')));
     return ship(main, dir, base, cur, remote, String(args.message ?? ''));
   }
   if (op === 'merge') {
-    if (!isWt || !cur) throw new Error('只有在独立分支里干活的工人才能合并');
+    if (!isWt || !cur) throw new Error('只有在独立分支里运行的事项才能合并');
     const into = async (host: string) => {
       const blocked = await mergeBlocked(host, base, dir);
       if (blocked) throw new Error(`不能合并：${blocked}`);

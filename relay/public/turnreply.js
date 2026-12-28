@@ -16,9 +16,16 @@
   const isAck = (text) => /^(?:done|all done(?:; the summary above covers it)?|已记录(?:本轮状态)?|已汇报|已完成|完成了|已上报|已结束|ok)$/i
     .test(text.trim().replace(/^[（(\s*]+|[。.！!）)\s*]+$/g, ''));
 
+  /** 声明只是正文截下来的开头（借用授权型号的一轮：先发全文，再发截短的声明，FB-1223-fb9c） */
+  const isCut = (rep, full) => {
+    const head = String(rep ?? '').trim().replace(/(?:…|\.{3})$/, '').trimEnd();
+    const all = String(full ?? '').trim();
+    return !!head && all.length > head.length && all.startsWith(head);
+  };
+
   /**
    * 这一轮突出哪一段。items 按时间排：{ kind: 'text' | 'report' | 'tool', text, status }。返回下标，没有合适的返回 -1。
-   * - 声明 done：声明之后的文字；没有，或者只是确认收到，就用声明本身；
+   * - 声明 done：声明之后的文字；没有，或者只是确认收到，就用声明本身（声明只是紧挨在前面那段正文的开头时用正文）；
    * - 别的声明（要你决定 / 卡住 / 在等）：声明自己总是单独显示一行，这里挑配它的正文：之后的文字，太空洞就用之前那段；
    * - 没有声明，或者先声明了在等、之后又接着干活：最后一段文字。
    */
@@ -32,10 +39,17 @@
     const done = rep >= 0 && items[rep].status === 'done';
     if (rep < 0 || (!done && last('tool', rep + 1, n) >= 0)) return last('text', 0, n);
     const post = last('text', rep + 1, n);
-    if (done) return post >= 0 && !isAck(items[post].text) ? post : rep;
-    if (post >= 0 && weight(items[post].text) >= weight(items[rep].text) * 0.6) return post;
-    if (post < 0) return -1;
+    if (done) {
+      if (post >= 0 && !isAck(items[post].text)) return post;
+      const full = last('text', 0, rep);
+      return full >= 0 && last('tool', full + 1, rep) < 0 && isCut(items[rep].text, items[full].text) ? full : rep;
+    }
+    const minW = Math.min(weight(items[rep].text) * 0.6, 30);
+    if (post >= 0 && !isAck(items[post].text) && weight(items[post].text) >= minW) return post;
     const pre = last('text', 0, rep);
+    const preFresh = pre >= 0 && last('tool', pre + 1, rep) < 0;
+    if (preFresh && (isBlank(items[rep].text) || weight(items[pre].text) >= minW)) return pre;
+    if (!isBlank(items[rep].text)) return rep;
     return pre >= 0 ? pre : post;
   }
 
@@ -77,6 +91,7 @@
       if (part.__keepMedia) part.classList.toggle('media-only', !open);
       else part.hidden = !open;
     }
+    root.AwenTurnSummary?.syncOpen(toggle, open);
   }
 
   const mediaOf = (el) => [...el.querySelectorAll('.media-strip figcaption')].map((x) => x.textContent);
@@ -96,10 +111,11 @@
     const open = old?.getAttribute('aria-expanded') === 'true';
     if (old) { setOpen(old, true); old.remove(); }
     const shown = new Set(mediaOf(reply));
-    const parts = els.filter((el) => el !== reply && el.matches('.steps, .run-log, .msg.progress, .msg.r-done'));
+    const parts = els.filter((el) => el !== reply && el.matches('.steps, .run-log, .coordination, .msg.progress, .msg.r-done'));
     for (const el of parts) {
       if (!el.matches('.msg')) continue;
       el.classList.replace('r-done', 'progress');
+      el.classList.remove('tail');
       el.__keepMedia = mediaOf(el).some((m) => !shown.has(m));
     }
     reply.classList.remove('progress');
@@ -115,11 +131,12 @@
     els.find((el) => el === reply || parts.includes(el)).before(toggle);
     reply.__runToggle = toggle;
     setOpen(toggle, open);
+    root.AwenTurnSummary?.decorateToggle(toggle, parts);
     return reply;
   }
 
-  /** 这一轮已经有声明了 done 的回复（后面再来文字要重新挑） */
-  const hasDone = (tl) => turnEls(tl).some((el) => el.__ev?.kind === 'report' && el.__ev.status === 'done');
+  /** 这一轮已经有带正文的声明回复（后面再来文字要重新挑） */
+  const hasDone = (tl) => turnEls(tl).some((el) => el.__ev?.kind === 'report' && !isBlank(el.__ev.text));
 
   /**
    * 一轮正常结束：定下回复并封口。addText(text)：把只在 result 里的总结补成一段文字。
@@ -136,7 +153,13 @@
     return reply;
   }
 
-  const api = { isBlank, pick, condense, setOpen, settle, hasDone, finish };
+  /** 一轮没给出回复就断了（停止、出错、被插话隔开）：最后说的那段就是回话，标上 tail，让它也露出名字和时间 */
+  function markTail(tl) {
+    const texts = turnEls(tl).filter((el) => el.matches('.msg') && el.__ev);
+    if (!texts.some((el) => el.matches('.r-done'))) texts.pop()?.classList.add('tail');
+  }
+
+  const api = { isBlank, pick, condense, setOpen, settle, hasDone, finish, markTail };
   root.AwenReply = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

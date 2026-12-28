@@ -93,9 +93,9 @@ try {
   wsend({ t: 'sup_send', text: '例会记一下' });
   const r1 = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 轮');
   const mk = async (a) => (await call(r1.roundId, 'add_todo', a)).data.todo.id;
-  const A = await mk({ title: '对齐 3.2 发版的工单范围', lane: 'other', who: 'wake、舟舟舟zz' });
+  const A = await mk({ title: '对齐 3.2 发版的工单范围', lane: 'other', who: 'Alex、舟舟舟zz' });
   const B = await mk({ title: '音效外包报价和合同', lane: 'other', who: 'xyz、舟舟舟zz、沈一梵' });
-  const Cc = await mk({ title: '周会前把排期表过一遍', who: 'wake、Yetmilk、刘文韬、陈国梁', project: 'mygame' });
+  const Cc = await mk({ title: '周会前把排期表过一遍', who: 'Alex、charlie、何小海、方小杰', project: 'mygame' });
   const D = await mk({ title: 'SuperLongTitleWithoutAnySpacesSuperLongTitleWithoutAnySpaces', lane: 'me' });
   const E = await mk({ title: '催一下官网首页的图', lane: 'other', who: '一个名字特别特别特别长的外包同学' });
   const F = await mk({ title: '没排上的那条', lane: 'other', who: 'a、b、c、d、e' });
@@ -118,10 +118,10 @@ try {
   // 胶囊缩略 + title
   const pill = (id) => ev(`(() => { const p = document.querySelector('[data-td-row="${id}"] .td-lane, [data-td-row="${id}"] .td-who'); return p && { t: p.textContent, title: p.getAttribute('title') || '' }; })()`);
   const pa = await pill(A), pb = await pill(B), pc = await pill(Cc), pf = await pill(F);
-  check(pa?.t === '等别人 · wake、舟舟舟zz', '两个人名：照常全显示', JSON.stringify(pa));
+  check(pa?.t === '等别人 · Alex、舟舟舟zz', '两个人名：照常全显示', JSON.stringify(pa));
   check(pb?.t === '等别人 · xyz 等 3 人' && pb.title.includes('xyz、舟舟舟zz、沈一梵'), '三个人名：缩成“等别人 · xyz 等 3 人”，悬停看全名单', JSON.stringify(pb));
   check(pf?.t === '等别人 · a 等 5 人', '五个人名：等 5 人', JSON.stringify(pf));
-  check(/wake 等 4 人 负责$/.test(pc?.t ?? '') && pc.title.includes('wake、Yetmilk、刘文韬、陈国梁'), '负责人行：缩略 + 悬停全名', JSON.stringify(pc));
+  check(/Alex 等 4 人 负责$/.test(pc?.t ?? '') && pc.title.includes('Alex、charlie、何小海、方小杰'), '负责人行：缩略 + 悬停全名', JSON.stringify(pc));
 
   for (const [w, h, tag] of [[1280, 860, '1280'], [1100, 760, '1100']]) {
     await cmd('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });

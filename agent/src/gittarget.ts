@@ -1,6 +1,6 @@
 // 负责 AI 经 request_confirm 指定的目标分支（branch → relay 发来的 git.target / verify_commit.branch）。
 // 以前系统的合并 / 推送只认“工人分支切出来的分支”（主目录当时所在的分支），核对只认 origin/main / master；
-// 要推 dev 这类非主分支时做不了，授权文字又写死 main，工人拒绝推送（2026-12-15 builda-workflow 推 SDK 的 dev 分支，一天 3 次）。
+// 要推 dev 这类非主分支时做不了，授权文字又写死 main，工人拒绝推送（2026-12-15 demoapp-workflow 推 SDK 的 dev 分支，一天 3 次）。
 // 这里放按目标分支做的部分：目标分支没在主目录检出时临时开 worktree 合并、推送指定的本地分支、按指定分支 / origin/HEAD 核对。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,7 +42,7 @@ export async function checkedOutAt(main: string, branch: string): Promise<string
 export async function withTargetCheckout<T>(main: string, target: string, remote: string | undefined, fn: (host: string) => Promise<T>): Promise<T> {
   const at = await checkedOutAt(main, target);
   if (at && path.resolve(at) === path.resolve(main)) return fn(main);
-  if (at) throw new Error(`目标分支 ${target} 正检出在 ${at}（别的工作目录），系统不去动它：先在那里切走或让负责 AI 改用 via: "worker"`);
+  if (at) throw new Error(`目标分支 ${target} 正检出在 ${at}（别的工作目录），系统不去动它：先在那里切走或改在当前分支直接处理`);
   if ((await tryGit(main, ['rev-parse', '--verify', '-q', `refs/heads/${target}`])) == null) {
     let made = false;
     if (remote) {

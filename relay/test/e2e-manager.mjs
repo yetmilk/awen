@@ -17,7 +17,7 @@ const versionFile = path.join(data, 'VERSION');
 fs.writeFileSync(versionFile, JSON.stringify({ commit: 'b'.repeat(40) }));
 const start = () => spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
   cwd: process.argv[2] || 'relay', stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '500', AUTO_RESUME_TICK_MS: '50', AUTO_RESUME_BACKOFF_MS: '50', PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40),
+  env: { ...process.env, AWEN_CLOSE_TRIES: '1', AWEN_RETRY_MS: '100', AWEN_PATROL_MS: '300', ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '500', AUTO_RESUME_TICK_MS: '50', AUTO_RESUME_BACKOFF_MS: '50', PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40),
     RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', LEAD_BATCH_MS: '40', LEAD_BATCH_MAX_MS: '80' },
 });
 let log = '', n = 0, holdGit = false;
@@ -120,7 +120,7 @@ try {
   await until(() => state(made.taskId)?.handoff, '建事项时就有终点');
   assert.equal(state(made.taskId).handoff.endpoint, 'main');
   assert.equal(state(made.taskId).handoff.by, 'awen');
-  await until(() => notices(sid).some(e => e.handoff && /^Awen 负责到终点：合进主分支并推送/.test(e.text)), '终点那一行');
+  await until(() => notices(sid).some(e => e.handoff && /^终点：合进主分支并推送/.test(e.text)), '终点那一行');
   console.log('✔ 开事项就由 Awen 看管（不用说“开干”），终点按你的规矩，事项里贴一行');
 
   // 2. 执行 AI 停下来问“要不要继续”：Awen 被叫醒，让它接着做，不找你

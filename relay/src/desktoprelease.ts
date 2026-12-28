@@ -41,24 +41,54 @@ export function appLatest(dir = desktopReleaseDir()): AppLatest | null {
   }
 }
 
-function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string) {
+function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, label?: string) {
   let st: fs.Stats;
   try {
     st = fs.statSync(file);
     if (!st.isFile()) throw new Error();
   } catch {
+    if (label && !file.endsWith('.json')) console.log(`[desktop-release] 404 ${label}`);
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     return res.end('没有这个文件');
   }
   const json = file.endsWith('.json');
-  res.writeHead(200, {
+  // 断点续传（桌面 App 更新、浏览器下载）：只认“从第 N 字节到最后”，别的 Range 照常给整个文件
+  const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const same = !req.headers['if-range'] || req.headers['if-range'] === etag; // 文件换过了：给整个新文件，不接着旧的
+  const range = !json && same && /^bytes=(\d+)-$/.exec(String(req.headers.range || ''));
+  const from = range ? Number(range[1]) : 0;
+  if (range && from >= st.size) {
+    res.writeHead(416, { 'content-range': `bytes */${st.size}` });
+    return res.end();
+  }
+  res.writeHead(range ? 206 : 200, {
     'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream',
-    'content-length': st.size,
+    'content-length': st.size - from,
+    ...(json ? {} : { 'accept-ranges': 'bytes', etag }),
+    ...(range ? { 'content-range': `bytes ${from}-${st.size - 1}/${st.size}` } : {}),
     'cache-control': json ? 'no-store' : 'public, max-age=86400',
     ...(json ? {} : { 'content-disposition': attachment(path.basename(file)) }),
   });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  const stream = fs.createReadStream(file, { start: from });
+  if (!json && label) {
+    const startAt = Date.now();
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const ua = String(req.headers['user-agent'] || '').replace(/[\r\n]+/g, ' ').slice(0, 80);
+    let sent = 0;
+    stream.on('data', (chunk) => { sent += chunk.length; });
+    console.log(`[desktop-release] 开始下载 ${label} size=${st.size}${from ? ` 从 ${from} 接着下` : ''}${ip ? ` ip=${ip}` : ''}${ua ? ` ua=${ua}` : ''}`);
+    let logged = false;
+    const done = (kind: string) => {
+      if (logged) return;
+      logged = true;
+      console.log(`[desktop-release] 下载${kind} ${label} sent=${sent}/${st.size - from} (${Date.now() - startAt}ms)`);
+    };
+    res.on('finish', () => done('完成'));
+    res.on('close', () => { if (!res.writableFinished) done('中断'); });
+    stream.on('error', (err) => { done(`失败:${err.message}`); res.destroy(err); });
+  }
+  stream.pipe(res);
 }
 
 const CODE = /^[A-Z2-9]{10}$/;
@@ -131,7 +161,7 @@ export function handleDesktopRelease(req: http.IncomingMessage, res: http.Server
       res.end();
       return true;
     }
-    sendFile(req, res, path.join(dir, m[1], name));
+    sendFile(req, res, path.join(dir, m[1], name), `${m[1]}/${name}`);
     return true;
   }
   m = /^\/download\/(mac|mac-intel|win)$/.exec(p);
@@ -144,6 +174,7 @@ export function handleDesktopRelease(req: http.IncomingMessage, res: http.Server
       res.end('还没有发布这个系统的安装包');
       return true;
     }
+    console.log(`[desktop-release] 下载跳转 /download/${m[1]} -> ${f.file}`);
     res.writeHead(302, { location: `/releases/app/${encodeURIComponent(f.file)}`, 'cache-control': 'no-store' });
     res.end();
     return true;

@@ -1,3 +1,4 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 端到端（不用 Electron）：桌面 App 的数据目录接口能调通真接活程序。
 // 1. 静态核对：本机窗口用的 window.errandLocal 方法（local-datamove.js）→ 预加载（local-preload.js）的通道名 → 主进程（local.js）注册的 handle 一一对得上；
 // 2. 用 App 的 AgentHost（和 local.js 的 agentReq 一样走 host.request）带本地通道起真接活程序（agent/src/index.ts，临时 HOME / 数据目录 / git 仓库），
@@ -38,7 +39,7 @@ const host = new AgentHost({ home: path.join(tmp, 'apphome'), bundledDir: tmp, o
 const loader = require.resolve('tsx', { paths: [path.join(ROOT, 'agent')] });
 const child = fork(path.join(ROOT, 'agent/src/index.ts'), [cfgFile], {
   execArgv: ['--import', pathToFileURL(loader).href], cwd: path.join(ROOT, 'agent'),
-  env: { ...process.env, HOME: home, USERPROFILE: home, ERRAND_HOME: '', ERRAND_PACKAGED: '', ERRAND_DATA_DIR: '', ERRAND_APP_HOST: '1' },
+  env: { ...testAgentEnv(home, cfgFile), ERRAND_APP_HOST: '1' },
   stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
 });
 let log = ''; child.stdout.on('data', (d) => (log += d)); child.stderr.on('data', (d) => (log += d));

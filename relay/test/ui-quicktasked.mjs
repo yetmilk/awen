@@ -65,7 +65,7 @@ async function quick(text, q, say = '') {
   csend({ t: 'sup_send', text });
   const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const r = await call(sec.roundId, 'quick_query', { question: q, project: 'proj' });
-  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: say }));
+  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: '' }));
   const run = await waitFor((m) => m.t === 'run', '只读工人 run');
   return run.sessionId;
 }
@@ -92,15 +92,13 @@ try {
   sev(Q, { kind: 'text', text: '【需要开事项】ssh 被只读模式拦了，要登录服务器才能看日志。\n已查到：本地没有日志副本。' });
   sev(Q, { kind: 'status', state: 'idle' });
   const work = (await waitFor((m) => m.t === 'run' && m.sessionId !== Q, '自动转成事项的执行会话')).sessionId;
-  const r1 = await waitFor(secUser, '转了事项叫醒 Awen');
   let T; for (let i = 0; i < 100 && !T; i++) { T = lastTasks().find((t) => t.sessionIds?.includes(work)); if (!T) await sleep(50); }
   check(!!T?.no, '自动开了事项（有编号）', JSON.stringify(T));
   L = await until(async () => { const x = await lines(); return /已转事项继续查/.test(x[0]?.line ?? '') && /#\d+/.test(x[0]?.line ?? '') ? x : null; }) ?? await lines();
   check(L[0]?.line === `已转事项继续查 · #${T.no}` && /q-tasked/.test(L[0].cls) && !L[0].spin && !L[0].stop, '状态行：已转事项继续查 · #编号（不说查过了，不转圈）', JSON.stringify(L));
   check(L[0]?.href === `#/t/${T.id}`, '编号能点进事项', L[0]?.href);
-  await call(r1.roundId, 'post_message', { title: '只读查不了，开了事项接着查', detail: '要登录服务器看日志，查清了告诉你。' });
-  done(r1.roundId);
   await sleep(800);
+  check(!agentMsgs.some(secUser), '半路转成事项：不叫醒 Awen'); // 12-23 聊天降噪：办完再交差
   await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
   await shot('out/quicktasked-phone-1.png');
 
@@ -130,6 +128,9 @@ try {
   await call(r2.roundId, 'post_message', { title: '今天线上报错 12 条', detail: '都是上游超时，没有新类型的错误。' });
   done(r2.roundId);
   await sleep(800);
+  // 4. 事项做完关掉了，她发的那条是交差：引用当初发起它的那句；还没做完时后台轮发的不自动引用（12-23）
+  const q4 = await ev(`(() => { const m = [...document.querySelectorAll('#timeline .sup-msg')].find((x) => /报错 12 条/.test(x.textContent)); const b = m?.querySelector('.qref'); return b ? { who: b.querySelector('b')?.textContent, text: b.querySelector('span')?.textContent, seq: b.dataset.qseq } : null; })()`);
+  check(/^你/.test(q4?.who ?? '') && q4?.text === '线上今天的报错多不多', '事项交差引用了当初发起它的那句', JSON.stringify(q4));
   await ev(`document.querySelector('#timeline').scrollTop = 1e6; 1`);
   await sleep(300);
   await shot('out/quicktasked-desktop-2.png');
@@ -144,5 +145,5 @@ try {
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);
 chrome.kill(); relay.kill();
-fs.rmSync(data, { recursive: true, force: true });
+fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 process.exit(bad ? 1 : 0);

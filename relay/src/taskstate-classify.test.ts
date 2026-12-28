@@ -26,7 +26,7 @@ test('被电脑端重启打断、电脑不在线：真在等，写明等哪台�
   const s = derive({ workers: [w] });
   assert.equal(boardGroup(s), 'waiting');
   assert.equal(s.on, 'machine');
-  assert.equal(txt(s), '等「家里台式机」上线：工人「改客户端」被电脑端重启打断，电脑连上后自动继续，已等 20 分钟');
+  assert.equal(txt(s), '等「家里台式机」上线：事项「改客户端」被电脑端重启打断，电脑连上后自动继续，已等 20 分钟');
   // 有活排着、电脑不在线：一样写明是哪台
   assert.match(txt(derive({ workers: [worker({ queued: true, online: false, machine: '家里台式机' })] })), /^等「家里台式机」上线：/);
 });
@@ -35,21 +35,21 @@ test('被电脑端重启打断、电脑已经重新上线：马上自动续做�
   const w = worker({ outcome: 'failed', finishedAt: NOW - 2 * MIN, resume: { reason: 'restart', at: NOW - 2 * MIN + 5000, since: NOW - 2 * MIN } });
   const s = derive({ workers: [w] });
   assert.equal(s.kind, 'working');
-  assert.match(txt(s), /电脑已重新上线，工人「部署 hub」马上自动接着做/);
+  assert.match(txt(s), /电脑已重新上线，事项「部署 hub」马上自动接着做/);
   const late = derive({ workers: [{ ...w, finishedAt: NOW - 9 * MIN, resume: { reason: 'restart', at: NOW - 9 * MIN, since: NOW - 9 * MIN } }] });
   assert.equal(late.kind, 'stopped');
   assert.match(txt(late), /电脑已重新上线，但 9 分钟没自动续上/);
 });
 
 test('被打断 / 有活排着，但被同一目录的别的工人挡着：在等，写明等谁（以前显示“等电脑连上”，其实电脑早在线）', () => {
-  const blockedBy = '同一目录的工人「查 win107 断网」做完';
+  const blockedBy = '同一目录的事项「查 win107 断网」做完';
   const r = derive({ workers: [worker({ outcome: 'failed', finishedAt: NOW - 6 * MIN, blockedBy, resume: { reason: 'restart', since: NOW - 6 * MIN } })] });
   assert.equal(boardGroup(r), 'waiting');
-  assert.equal(txt(r), '工人「部署 hub」被电脑端重启打断，等同一目录的工人「查 win107 断网」做完后自动继续，已等 6 分钟');
+  assert.equal(txt(r), '事项「部署 hub」被电脑端重启打断，等同一目录的事项「查 win107 断网」做完后自动继续，已等 6 分钟');
   // 2026-12-13 线上「部署 hub」：重启时出错，让它接着做的话排在队里（同目录另一个工人在跑）
   const q = derive({ workers: [worker({ outcome: 'failed', finishedAt: NOW - 6 * MIN, queued: true, blockedBy })] });
   assert.equal(boardGroup(q), 'waiting');
-  assert.equal(txt(q), '工人「部署 hub」有活排着，等同一目录的工人「查 win107 断网」做完，已等 6 分钟');
+  assert.equal(txt(q), '事项「部署 hub」有活排着，等同一目录的事项「查 win107 断网」做完，已等 6 分钟');
   // 没东西挡着：马上就开始（在干活）；很久还没开始：已停
   assert.equal(derive({ workers: [worker({ queued: true, finishedAt: NOW - MIN })] }).kind, 'working');
   assert.equal(derive({ workers: [worker({ queued: true, finishedAt: NOW - 8 * MIN })] }).kind, 'stopped');

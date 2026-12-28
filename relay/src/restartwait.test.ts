@@ -38,3 +38,10 @@ test('等待过期', () => {
   assert.equal(waitAlive({ since: now - RESTART_WAIT_MAX_MS - 1, kind: 'restart_agent' }, now), false);
   assert.equal(waitAlive(undefined, now), false);
 });
+
+test('自动更新等空闲超过一天仍有效，普通请求照常过期', () => {
+  const w = { since: now, kind: 'self_update' as const };
+  const later = now + 2 * RESTART_WAIT_MAX_MS;
+  assert.ok(waitAlive({ ...w, hold: true }, later));
+  assert.equal(waitAlive(w, later), false);
+});

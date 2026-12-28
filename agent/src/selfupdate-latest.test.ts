@@ -91,6 +91,40 @@ test('已是最新 + restart，但手动启动的：不重启，done 里说没�
   }
 });
 
+test('文档与网页只快进，保留运行版本；两次连续上线合成一次退出', async () => {
+  function publish(file: string) {
+    fs.mkdirSync(path.dirname(path.join(seed, file)), { recursive: true });
+    fs.writeFileSync(path.join(seed, file), file);
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-qm', file);
+    git(seed, 'push', '-q', 'origin', 'main');
+    return git(seed, 'rev-parse', 'HEAD');
+  }
+  const docs = hooks();
+  const before = git(clone, 'rev-parse', 'HEAD');
+  publish('docs/a.md');
+  const web = publish('relay/public/a.js');
+  await selfUpdate(docs.h, { now: true });
+  const v = await (await import('./selfupdate')).agentVersion();
+  assert.equal(v?.running, before);
+  assert.equal(v?.commit, web);
+  assert.ok(docs.log.some(l => l.startsWith('done:')));
+  assert.ok(!docs.log.some(l => l.startsWith('restarting:')));
+  const batch = hooks();
+  publish('agent/src/a.ts');
+  let cuts = 0;
+  batch.h.interruptWorkers = () => ++cuts;
+  const first = selfUpdate(batch.h, { now: true, batchSeconds: 1 });
+  const latest = publish('shared/b.ts');
+  await selfUpdate(batch.h, { now: true, restart: true, batchSeconds: 1 });
+  await first;
+  await sleep(700);
+  assert.equal(git(clone, 'rev-parse', 'HEAD'), latest);
+  assert.equal(cuts, 1);
+  assert.equal(batch.exited(), true);
+  assert.equal(docs.exited(), false);
+});
+
 test('有新版本：快进到 origin/main 再重启', async () => {
   fs.writeFileSync(path.join(seed, 'a.txt'), '2');
   git(seed, 'commit', '-q', '-am', 'two');

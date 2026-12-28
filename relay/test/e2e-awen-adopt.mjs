@@ -139,7 +139,7 @@ try {
   // A：电脑连上就补上项目默认终点，事项里一行，账上记一笔
   await until(() => state(A.id)?.handoff?.endpoint === 'deploy', 'A 补上终点');
   assert.equal(state(A.id).handoff.by, 'awen');
-  assert.ok((await notices(A.sid)).some(x => /^Awen 负责到终点：/.test(x)), 'A 事项里一行终点');
+  assert.ok((await notices(A.sid)).some(x => /^终点：/.test(x)), 'A 事项里一行终点');
   // B：补上终点但照旧在讨论
   await until(() => state(B.id)?.handoff?.endpoint === 'deploy', 'B 补上终点');
   assert.equal(state(B.id).discussing, true, 'B 照旧在讨论方案');

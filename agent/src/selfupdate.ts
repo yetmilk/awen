@@ -49,6 +49,12 @@ export function detectManaged(): AgentManaged {
   return 'manual';
 }
 
+// 未知文件、改名跨目录和 diff 失败都重启。
+export function canSyncWithoutRestart(diff: string | null): boolean {
+  const files = diff?.split('\0').filter(Boolean);
+  return !!files?.length && files.every(file => /^(?:docs\/|relay\/|site\/|brand\/|README(?:\.en)?\.md$)/.test(file));
+}
+
 let last: AgentVersionInfo | undefined;
 /** 进程启动后第一次算出的提交：这个进程跑的代码 */
 let bootCommit: string | undefined;
@@ -105,6 +111,34 @@ export interface UpdateHooks {
 }
 
 let busy = false;
+let releaseBatch: (() => void) | undefined;
+let forceBatchRestart = false;
+
+// 系统自动更新（hold）：只在手上没活时重启，不到点强制。用户又点了更新 / 重启时改回有上限的等待（releaseHold）
+let holding = false;
+let releasedAt = 0;
+const envMs = (k: string, d: number) => (process.env[k] && Number(process.env[k]) >= 0 ? Number(process.env[k]) : d);
+/** 等的时候隔多久看一次有没有更新的版本（等上几天，别换成几天前下的那个） */
+const holdRefreshMs = () => envMs('ERRAND_HOLD_REFRESH_MS', 3600_000);
+function releaseHold(h: UpdateHooks): boolean {
+  if (!holding) return false;
+  holding = false;
+  releasedAt = Date.now();
+  h.report('waiting_idle', `按你的要求更新，等正在跑的任务结束后重启，最多再等 ${Math.ceil(idleMaxMs() / 60_000)} 分钟，到时强制重启`);
+  return true;
+}
+
+// 同一轮更新的截止点固定。后来的请求加入，不顺延；单独点立即重启可以提前结束。
+async function collectUpdates(seconds: number, h: UpdateHooks) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return;
+  const delay = Math.min(seconds, 300);
+  h.report('fetching', '合并连续更新，最多 ' + delay + ' 秒后拉取最新版本，当前执行继续');
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, delay * 1000);
+    releaseBatch = () => { clearTimeout(timer); resolve(); };
+  });
+  releaseBatch = undefined;
+}
 /** 正在等空闲时又来了“立即重启”的请求：不再等工人 */
 let nowRequested = false;
 
@@ -116,6 +150,9 @@ export interface RestartOpts {
   now?: boolean;
   /** 一键更新时已是最新（没有新代码 / 新版本）也照样重启：秘书 / 负责 AI 安排的更新，求助方要的是新进程生效（运行目录里的代码可能已经是新的、进程还是旧的） */
   restart?: boolean;
+  batchSeconds?: number;
+  /** 系统自动更新：只等手上没活，不到点强制重启 */
+  hold?: boolean;
 }
 
 /**
@@ -143,23 +180,50 @@ function npmCi(): Promise<void> {
 
 const short = (c?: string) => (c ? c.slice(0, 7) : '?');
 
-/** 等空闲：每 2 秒看一次（中途来了立即重启的请求就不等了） */
-async function waitIdle(h: UpdateHooks, why: string) {
+export function idleMaxMs() {
+  const raw = process.env.ERRAND_RESTART_IDLE_MAX_MS?.trim();
+  const ms = Number(raw);
+  return raw && Number.isSafeInteger(ms) && ms >= 0 ? ms : 30 * 60_000;
+}
+
+async function waitIdle(h: UpdateHooks, why: string, deadline: number) {
   let told = false;
   while (!nowRequested && !h.idle()) {
-    if (!told) h.report('waiting_idle', `${why}，等正在跑的任务结束后重启`);
+    if (holding) return 'hold' as const;
+    if (releasedAt) deadline = Math.max(deadline, releasedAt + idleMaxMs());
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    if (!told) h.report('waiting_idle', `${why}，等正在跑的任务结束后重启，最多再等 ${Math.ceil(remaining / 60_000)} 分钟，到时强制重启`);
     told = true;
+    await new Promise((r) => setTimeout(r, Math.min(2000, remaining)));
+  }
+  return true;
+}
+
+/** 自动更新：一直等到没活（或用户改了主意）。refresh：隔一阵看看有没有更新的版本，返回新的说法 */
+async function waitHold(h: UpdateHooks, why: string, refresh?: () => Promise<string | undefined>): Promise<string> {
+  let told = false;
+  let looked = Date.now();
+  while (holding && !nowRequested && !h.idle()) {
+    if (!told) h.report('waiting_idle', `${why}，等手上没活时再重启，不打断在跑的任务`);
+    told = true;
+    if (refresh && Date.now() - looked >= holdRefreshMs()) {
+      looked = Date.now();
+      const next = await refresh().catch(() => undefined);
+      if (next && next !== why) [why, told] = [next, false];
+      continue;
+    }
     await new Promise((r) => setTimeout(r, 2000));
   }
+  return why;
 }
 
 /** 立即重启：只等总管这一轮（最多 supGraceMs()），然后打断在跑的工人 */
-async function waitSupThenInterrupt(h: UpdateHooks, why: string): Promise<number> {
-  const grace = supGraceMs();
+async function waitSupThenInterrupt(h: UpdateHooks, why: string, grace = supGraceMs()): Promise<number> {
   const until = Date.now() + grace;
   let told = false;
   while (h.supIdle && !h.supIdle() && Date.now() < until) {
-    if (!told) h.report('waiting_idle', `${why}，等 Awen / 负责 AI 这一轮说完就重启（最多 ${Math.round(grace / 1000)} 秒）`);
+    if (!told) h.report('waiting_idle', `${why}，等 Awen 这一轮说完就重启（最多 ${Math.round(grace / 1000)} 秒）`);
     told = true;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -173,14 +237,23 @@ async function waitSupThenInterrupt(h: UpdateHooks, why: string): Promise<number
  * - 等空闲：等空闲 → 告诉 relay 要重启了（它先不往这台电脑派任务）→ 再确认一次空闲 → 退出。
  * 两种都是：依赖变了就 npm ci → 提醒终端 → 退出。
  */
-async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, npm: 'none' | 'now' | 'marker', rollback?: string, to?: string, catchUp = false) {
+async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, npm: 'none' | 'now' | 'marker', rollback?: string, to?: string, catchUp = false, refresh?: () => Promise<string | undefined>) {
   let cut = 0;
+  const since = Date.now();
+  const deadline = since + idleMaxMs();
   for (;;) {
+    if (holding && !nowRequested) why = await waitHold(h, why, refresh);
     if (nowRequested) {
       cut = await waitSupThenInterrupt(h, why);
       break;
     }
-    await waitIdle(h, why);
+    const ready = h.idle() || (await waitIdle(h, why, deadline));
+    if (ready === 'hold') continue;
+    if (!ready) {
+      why += '，等待空闲已到上限';
+      cut = await waitSupThenInterrupt(h, why, 0);
+      break;
+    }
     if (nowRequested) continue;
     h.report('restarting', `${why}，马上重启`);
     // relay 收到“要重启了”之前可能刚派了任务过来：等一下再确认还是空闲
@@ -214,7 +287,7 @@ async function restartSoon(h: UpdateHooks, managed: AgentManaged, why: string, n
   // 更新：记下从哪个版本更新过来的（新版本起不来时退回；start.ps1 的 npm ci 失败时也按它退回）
   if (rollback && to) writeUpdateMarker(rollback, to);
   const n = h.warnTerminals('Awen 电脑端要重启（更新），这个终端会被关闭');
-  h.report('restarting', `${why}，正在重启${cut ? `（打断了 ${cut} 个在跑的工人，重启后自动接着做）` : ''}${n ? `（关闭了 ${n} 个终端）` : ''}`);
+  h.report('restarting', `${why}，正在重启${cut ? `（打断了 ${cut} 个在跑的事项，重启后自动接着做）` : ''}${n ? `（关闭了 ${n} 个终端）` : ''}`);
   setTimeout(() => h.exit(), n ? 1500 : 500);
   void managed;
 }
@@ -249,12 +322,21 @@ async function catchUpBeforeRestart(h: UpdateHooks, managed: AgentManaged, base?
 /** 一键更新 */
 export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promise<void> {
   if (busy) {
+    if (releaseBatch) {
+      forceBatchRestart ||= !!opts.restart;
+      if (!opts.batchSeconds && opts.now) releaseBatch();
+      return;
+    }
+    if (opts.hold) return void (holding && h.report('waiting_idle', '新版本已经在等，手上没活时再重启')); // 系统又来催一次：接着等
     // 已经在等空闲后重启：这次要立即的，就不再等工人
     if (opts.now && !nowRequested) return void ((nowRequested = true), h.report('waiting_idle', '已经在更新，改成立即重启'));
+    if (releaseHold(h)) return;
     throw new Error('已经在更新了');
   }
   busy = true;
   nowRequested = !!opts.now;
+  holding = !!opts.hold && !opts.now;
+  releasedAt = 0;
   try {
     const managed = detectManaged();
     if (PACKAGED) {
@@ -263,12 +345,20 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
       // 已是最新时的 done 先留着：要照样重启的就不报 done（relay 收到 done 会当成“不用重启就结束了”）
       let latest = '';
       const r = await pkgPrepareUpdate(pkgRelay, (phase, text) => (phase === 'done' ? void (latest = text) : h.report(phase, text)));
-      if (r) return void (await restartSoon(h, managed, `新版本 ${r.to} 已下载（现在 ${r.from}）`, 'none'));
+      const relay = pkgRelay;
+      const text = (x: { to: string; from: string }) => `新版本 ${x.to} 已下载（现在 ${x.from}）`;
+      if (r) return void (await restartSoon(h, managed, text(r), 'none', undefined, undefined, false, async () => {
+        const x = await pkgPrepareUpdate(relay, () => {});
+        return x && text(x);
+      }));
       const a = latestAction(latest || '已经是最新', managed, opts);
       if (a.restart) return void (await restartSoon(h, managed, a.why, 'none'));
       h.report('done', a.text, last);
       return;
     }
+    forceBatchRestart = false;
+    if (opts.batchSeconds && managed !== 'manual') await collectUpdates(opts.batchSeconds, h);
+    if (forceBatchRestart) opts = { ...opts, restart: true };
     h.report('fetching', `正在拉取 ${UPSTREAM}`);
     const before = await agentVersion(true);
     if (!before) throw new Error('电脑端不在 git 仓库里（是复制过来的文件），没法自动更新：手动更新');
@@ -277,7 +367,10 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
     if (before.branch !== BRANCH) throw new Error(`电脑端的仓库现在在 ${before.branch ?? '游离的 HEAD'} 上，不在 ${BRANCH} 上：先切回 ${BRANCH}`);
     if ((before.behind ?? 0) === 0) {
       const latest = (before.ahead ?? 0) > 0 ? `本地比 ${UPSTREAM} 还新（多 ${before.ahead} 个没推送的提交），不用更新` : `已经是最新（${short(before.commit)}）`;
-      const a = latestAction(latest, managed, opts);
+      // 磁盘可能已被外部快进。运行代码确实有变时，仍需重启。
+      const stale = before.running && before.running !== before.commit &&
+        !canSyncWithoutRestart(await tryGit(['diff', '--name-only', '--no-renames', '-z', before.running, before.commit]));
+      const a = latestAction(latest, managed, stale ? { ...opts, restart: true } : opts);
       if (a.restart) return void (await restartSoon(h, managed, a.why, 'none', undefined, undefined, true));
       h.report('done', a.text, before);
       return;
@@ -294,6 +387,11 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
     }
     const after = await agentVersion(false);
     const what = `代码已更新到 ${short(after?.commit)}`;
+    if (!opts.restart && !lockChanged && after?.commit && before.running && after.commit === before.originMain &&
+        canSyncWithoutRestart(await tryGit(['diff', '--name-only', '--no-renames', '-z', before.running, after.commit]))) {
+      h.report('done', what + '，运行代码未变，保留当前进程（' + short(before.running) + '）', after);
+      return;
+    }
     if (managed === 'manual') {
       h.report('manual_restart', `${what}，这台电脑的 agent 是手动启动的：需要手动重启${lockChanged ? '（依赖有变化：重启前先在 agent 目录 npm ci）' : ''}`, after);
       return;
@@ -302,6 +400,7 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
   } finally {
     busy = false;
     nowRequested = false;
+    holding = false;
   }
 }
 
@@ -309,9 +408,15 @@ export async function selfUpdate(h: UpdateHooks, opts: RestartOpts = {}): Promis
 export async function restartAgent(h: UpdateHooks, opts: RestartOpts = {}): Promise<void> {
   const managed = detectManaged();
   if (managed === 'manual') throw new Error('这台电脑的 agent 是手动启动的，退出后不会自动起来，不能远程重启');
+  if (releaseBatch) {
+    forceBatchRestart = true;
+    if (opts.now) releaseBatch();
+    return;
+  }
   // 已经在更新 / 等空闲后重启：这次请求算已经在办（不算失败），照样等那一次重启；这次要立即的，就不再等工人
   if (busy) {
     if (opts.now && !nowRequested) return void ((nowRequested = true), h.report('waiting_idle', '已经在等空闲后重启，改成立即重启'));
+    if (releaseHold(h)) return;
     return void h.report('waiting_idle', '已经在等空闲后重启');
   }
   busy = true;
@@ -321,5 +426,6 @@ export async function restartAgent(h: UpdateHooks, opts: RestartOpts = {}): Prom
   } finally {
     busy = false;
     nowRequested = false;
+    holding = false;
   }
 }

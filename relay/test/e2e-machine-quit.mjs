@@ -78,7 +78,7 @@ try {
   mac.ev(W1, { kind: 'text', text: '已导出第一份文件' });
   await mac.close('桌面 App 退出');
   await sleep(150);
-  check(sess(W1)?.state === 'stopped', 'bye 后断开：工人 1 马上不再显示运行中', JSON.stringify(sess(W1)?.state));
+  check(sess(W1)?.state === 'error', 'bye 后断开：工人 1 马上不再显示运行中', JSON.stringify(sess(W1)?.state));
   check(evs(W1).some((e) => e.kind === 'error' && /电脑端程序退出（桌面 App 退出），任务已中断/.test(e.message)), '工人 1 的记录里写明“电脑端退出，任务已中断”');
   check(sess(W1)?.autoResume && !sess(W1).autoResume.off && sess(W1).autoResume.reason === 'restart', '排上了“电脑端重启”类的自动继续', JSON.stringify(sess(W1)?.autoResume));
   mac = await machine([]);
@@ -96,7 +96,7 @@ try {
   await sleep(300);
   check(sess(W2)?.state === 'running', '没打招呼断开：宽限期内还显示运行中（网络抖一下不算）');
   await sleep(900);
-  check(sess(W2)?.state === 'stopped' && evs(W2).some((e) => e.kind === 'error' && /电脑端断开连接，任务已中断/.test(e.message)), '宽限期过了还没连回来：标成被打断', JSON.stringify(sess(W2)?.state));
+  check(sess(W2)?.state === 'error' && evs(W2).some((e) => e.kind === 'error' && /电脑端断开连接，任务已中断/.test(e.message)), '宽限期过了还没连回来：标成被打断', JSON.stringify(sess(W2)?.state));
 
   // 3) 标了之后连回来，电脑说工人 2 一直在跑：恢复成运行中，不发“继续”
   mac = await machine([W2]);

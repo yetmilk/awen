@@ -13,6 +13,12 @@
 (function () {
   if (window.__awenGuard) return;
   window.__awenGuard = 1;
+  // 缩略图不可交互。稿子初始化时定位选中项会连外面的事项时间线一起滚动。
+  // 仅在缩略图自己的窗口拦截，打开后的完整稿保留原行为。
+  if (window.name === 'awen-session-thumbnail' && window !== parent) {
+    Element.prototype.scrollIntoView = function () {};
+    if (Element.prototype.scrollIntoViewIfNeeded) Element.prototype.scrollIntoViewIfNeeded = function () {};
+  }
   // 这段脚本自己占了几行（relay 注入时替换）：报错行号减掉它，就是稿子原文里的行号（发给 AI 修时才对得上）
   var SHIFT = 0;
   // 调用处的行号（从堆栈里取第二帧；拿不到是 0）：记下 guard 自己占的行，判断错误是不是出在注入的脚本里

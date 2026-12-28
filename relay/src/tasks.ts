@@ -57,7 +57,7 @@ export function nextPrevTitles(prev: unknown, oldTitle: string, newTitle: string
   return out.length ? out : undefined;
 }
 
-/** 每个账号最多多少个事项（关闭的也算） */
+/** 每个账号最多多少个没关闭的事项（关掉的不占名额） */
 export const TASKS_MAX = 500;
 /** 一个事项最多关联多少个会话 */
 export const TASK_SESSIONS_MAX = 50;
@@ -223,7 +223,7 @@ export class TaskStore {
     const title = oneLine(input.title, 80);
     if (!title) throw new Error('事项要有标题');
     const list = this.list(acc);
-    if (list.length >= TASKS_MAX) throw new Error(`事项太多了（最多 ${TASKS_MAX} 个）`);
+    if (list.filter((t) => t.status !== 'closed').length >= TASKS_MAX) throw new Error(`没关闭的事项太多了（最多 ${TASKS_MAX} 个）`);
     const status = TASK_STATUSES.includes(input.status as TaskStatus) && input.status !== 'closed' ? (input.status as TaskStatus) : 'in_progress';
     const now = Date.now();
     const goal = multiLine(input.goal, 1000);
@@ -272,7 +272,7 @@ export class TaskStore {
     if (status !== 'closed' && t.status === 'closed' && t.leadId && !t.direct) throw new Error('这是旧版事项，不能重新打开了；要接着做就开一个新事项');
     // 已经关了再关一次（别的设备先关了）：不动，也不再通知一遍
     if (status === 'closed' && t.status === 'closed') return t;
-    const done = t.done;
+    const done = t.done, was = t.status;
     t.status = status as TaskStatus;
     if (t.status === 'closed') {
       delete t.switchMode;
@@ -282,6 +282,7 @@ export class TaskStore {
     }
     delete t.closeRequest;
     delete t.done; // 旧版“待关闭”留下的标记（12-21 起不再有）：关闭 / 重新打开都清掉
+    if (was === 'closed' && t.status !== 'closed') delete t.takenOver; // 重新打开：不算被接手了
     if (t.status !== 'closed') delete t.watch; // 重新打开：观察期也不要了（关闭时留着，记录观察的结论）
     t.closedAt = t.status === 'closed' ? Date.now() : undefined;
     if (t.status === 'closed') t.closedBy = byUser ? 'user' : 'ai';
@@ -289,9 +290,12 @@ export class TaskStore {
     t.updatedAt = Date.now();
     this.save(acc);
     if (t.status === 'closed') this.onClosed?.(acc, t, { by, done });
+    else if (was === 'closed') this.onReopened?.(acc, t);
     return t;
   }
 
+  /** 关了的事项又打开了（不管从哪打开的） */
+  onReopened?: (acc: string, t: TaskInfo) => void;
   /** 事项关闭了（不管是谁关的）：server 用它停掉执行会话。info.done 是关闭前的“做完了”标记 */
   onClosed?: (acc: string, t: TaskInfo, info: { by?: TaskCloser; done?: TaskInfo['done'] }) => void;
 
@@ -310,7 +314,7 @@ export class TaskStore {
   // ---------- 事项的字段 ----------
 
   /** 改事项的字段（现状、在等你回答、要你确认、暂停、先放着、做完了待关闭……；名字沿用负责 AI 时期的）。undefined 的字段清掉 */
-  lead(acc: string, id: unknown, patch: Partial<Pick<TaskInfo, 'switchMode' | 'takeoverModel' | 'switchWait' | 'switchOnce' | 'fixedModel' | 'workLog' | 'pauseState' | 'generation' | 'related' | 'acceptance' | 'blockedOn' | 'leadId' | 'statusText' | 'awaiting' | 'confirm' | 'leadHold' | 'parked' | 'done' | 'closeRequest' | 'lessons' | 'watch' | 'closedResult' | 'reopened' | 'outcome' | 'fromChat' | 'leadModel' | 'leadEffort' | 'engineWait' | 'handoff' | 'fromQuick' | 'backToAwen' | 'resultBack'>>): TaskInfo {
+  lead(acc: string, id: unknown, patch: Partial<Pick<TaskInfo, 'switchMode' | 'takeoverModel' | 'switchWait' | 'switchOnce' | 'fixedModel' | 'workLog' | 'pauseState' | 'takenOver' | 'generation' | 'related' | 'acceptance' | 'blockedOn' | 'leadId' | 'statusText' | 'awaiting' | 'confirm' | 'leadHold' | 'parked' | 'done' | 'closeRequest' | 'lessons' | 'watch' | 'closedResult' | 'reopened' | 'outcome' | 'fromChat' | 'leadModel' | 'leadEffort' | 'engineWait' | 'handoff' | 'fromQuick' | 'backToAwen' | 'resultBack' | 'initiator' | 'fromInbox' | 'starter'>>): TaskInfo {
     const t = this.must(acc, id);
     for (const [k, v] of Object.entries(patch) as [keyof typeof patch, unknown][]) {
       if (v === undefined) delete t[k];
@@ -320,6 +324,14 @@ export class TaskStore {
     t.updatedAt = Date.now();
     this.save(acc);
     return t;
+  }
+
+  /** 收件箱彻底删了几条：来源里去掉，不动事项排序 */
+  forgetInbox(acc: string, ids: ReadonlySet<string>): boolean {
+    const hit = this.list(acc).filter((t) => t.fromInbox?.some((id) => ids.has(id)));
+    for (const t of hit) t.fromInbox = t.fromInbox!.filter((id) => !ids.has(id));
+    if (hit.length) this.save(acc);
+    return hit.length > 0;
   }
 
   /** 只撤销原默认型号的等待 / 接手，不动正在跑的轮次和事项排序。 */
@@ -371,7 +383,7 @@ export class TaskStore {
     if (owner?.direct && owner !== to)
       throw new Error('不能移走事项的唯一会话');
     if (to?.direct && to.sessionIds.length && !to.sessionIds.includes(sessionId))
-      throw new Error('该事项已有执行会话，不能再关联其他会话');
+      throw new Error('该事项已有会话，不能再关联其他会话');
     if (to?.status === 'closed') throw new Error('事项已关闭，不能再归进会话（先重新打开）');
     if (to && !to.sessionIds.includes(sessionId) && to.sessionIds.length >= TASK_SESSIONS_MAX) throw new Error(`一个事项最多关联 ${TASK_SESSIONS_MAX} 个会话`);
     const now = Date.now();

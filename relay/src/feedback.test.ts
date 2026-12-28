@@ -116,7 +116,7 @@ test('AI 起草：Awen 聊天里出反馈卡（内容原样、【发送】【不
   assert.equal(card.acc, 'u1');
   const opts = card.body.options as { label: string; feedback: { id: string; act: string } }[];
   assert.deepEqual(opts.map((o) => o.label), ['发送', '不发']);
-  assert.match(String(card.body.text), /环节：事项负责 AI/);
+  assert.match(String(card.body.text), /环节：事项/);
   assert.match(String(card.body.text), /现象：<项目> 项目里 check_commit/, '项目名脱敏');
   assert.ok(!String(card.body.text).includes('修登录') || String(card.body.text).indexOf('修登录') < String(card.body.text).indexOf('现象：'), '事项名只在卡片说明里，不在发出去的内容里');
   // 发出去的内容（fbText）里没有事项标题
@@ -168,4 +168,73 @@ test('开发 Awen 的账号：AI 不用反馈，退回让它照旧处理（不�
   assert.equal(r.ok, false);
   assert.match(String(r.note), /照旧/);
   assert.equal(sup.length, 0);
+});
+
+test('就近一键反馈：上下文脱敏、体验类不去重误吞、截图保存与管理员转事项回告闭环', () => {
+  const sup: { acc: string; body: Record<string, unknown> }[] = [];
+  const created: { title: string; goal: string; text: string }[] = [];
+  const h = new FeedbackHub({
+    store: new FeedbackStore(tmp()),
+    ctx: () => ({ projects: ['SecretGame'], machines: ['家里Mac'], accounts: ['tester'] }),
+    env: () => ({ server: '2026.12.22.1' }),
+    appendSup: (acc, body) => void sup.push({ acc, body }),
+    dev: () => false,
+    adminId: () => 'admin',
+    isAdmin: (acc) => acc === 'admin',
+    createTask: (_adminAcc, info) => {
+      created.push(info);
+      return { id: 'task-99', no: 329, title: info.title };
+    },
+    forwardUrl: '',
+  });
+  const d1 = h.draftFrom(
+    'u1',
+    'quick',
+    {
+      where: 'secretary',
+      kind: 'misunderstood',
+      summary: '在 /Users/tester/SecretGame 里刚说过项目名',
+      context: {
+        targetSeq: 12,
+        targetRole: 'awen',
+        targetText: '你在 家里Mac 上说的是哪个项目？',
+        recent: [{ role: 'user', text: '查一下 SecretGame 报错' }],
+        taskNo: 326,
+        taskStatus: '出错停下',
+        toolError: 'TimeoutError: boom\n    at foo (/opt/errand/relay/src/lead.ts:412:1)\n    at bar (/Users/tester/SecretGame/x.ts:1:1)',
+      },
+    },
+    'iPhone App 1.4.2',
+    [{ name: 'shot.png', mime: 'image/png', data: Buffer.from([137, 80, 78, 71]) }],
+  );
+  const v1 = h.view(d1.rec);
+  assert.ok(!/SecretGame|家里Mac|tester|\/Users/.test(v1.text), '所有上下文敏感信息已脱敏');
+  assert.match(v1.text, /分类：没听懂/);
+  assert.match(v1.text, /关联事项：#326/);
+  assert.match(v1.text, /relay\/src\/lead\.ts:412/);
+  assert.equal(v1.images?.length, 1);
+
+  const s1 = h.send('u1', d1.rec.id);
+  // 同天第二次就近反馈不同体验问题：不能被粗指纹当 dup 吞掉
+  const d2 = h.draftFrom('u1', 'quick', { where: 'secretary', kind: 'unsolved', summary: '另一处回复太长' });
+  assert.ok(!d2.dup && d2.rec.id !== d1.rec.id, '不同体验反馈不被误吞');
+
+  // 非管理员无权访问反馈池
+  assert.throws(() => h.adminList('u1'), /管理员/);
+  assert.throws(() => h.imageFor('u2', s1.id, 0), /无权查看/);
+  assert.ok(h.imageFor('u1', s1.id, 0).mime === 'image/png');
+  assert.ok(h.imageFor('admin', s1.id, 0).mime === 'image/png');
+
+  // 管理员查看、转事项、标记修好并回告
+  const pool = h.adminList('admin');
+  assert.equal(pool.counts.open, 1);
+  const triaged = h.adminTriage('admin', s1.id);
+  assert.equal(triaged.item.poolStatus, 'triaged');
+  assert.equal(triaged.item.linkedTaskNo, 329);
+  assert.equal(created.length, 1);
+
+  const resolved = h.adminResolve('admin', s1.id, '已修复上下文记忆，刷新生效');
+  assert.equal(resolved.item.poolStatus, 'resolved');
+  const cb = sup.find((x) => x.acc === 'u1' && /已修好/.test(String(x.body.title ?? '')));
+  assert.ok(cb && String(cb.body.text).includes(s1.code!) && String(cb.body.text).includes('已修复上下文记忆'), '按编号回告原用户');
 });

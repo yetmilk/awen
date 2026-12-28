@@ -30,13 +30,13 @@
   function count(sts) {
     if (!sts.length) return '';
     const w = worst(sts);
-    return `<span class="side-tcnt" title="${sts.length} 个执行 AI">${w === 'failed' || w === 'wait' ? icon(w) : ''}${sts.length}</span>`;
+    return `<span class="side-tcnt" title="${sts.length} 个会话">${w === 'failed' || w === 'wait' ? icon(w) : ''}${sts.length}</span>`;
   }
   /** 手机：事项卡片右侧的“N 个工人 ⌄ / 收起 ⌃”胶囊 */
   function pill(tid, sts, open, esc) {
     const w = worst(sts);
-    return `<button class="tl-ws${open ? ' open' : ''}" data-action="tl-ws" data-tid="${esc(tid)}" aria-expanded="${open}" title="${open ? '收起执行 AI' : '展开执行 AI'}">${
-      open ? '<span>收起</span>' : `<span class="tl-wsn">${w === 'failed' || w === 'wait' ? icon(w) : ''}${sts.length} 个执行 AI</span>`
+    return `<button class="tl-ws${open ? ' open' : ''}" data-action="tl-ws" data-tid="${esc(tid)}" aria-expanded="${open}" title="${open ? '收起会话' : '展开会话'}">${
+      open ? '<span>收起</span>' : `<span class="tl-wsn">${w === 'failed' || w === 'wait' ? icon(w) : ''}${sts.length} 个会话</span>`
     }<svg class="tl-wsc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}"/></svg></button>`;
   }
   /** “工人和电脑”折叠条右边：N 等你 · M 在跑 */
@@ -65,18 +65,18 @@
   );
 
   /** 手机事项列表的一个事项：原来的一行 + 右侧工人胶囊 + 展开的工人子行（用 app.js 的全局函数） */
-  function taskItem(t) {
+  function taskItem(t, opts) {
     /* global taskLineHtml, taskSessions, sessStatus, shortTitle, esc, PENDING_SHORT, timeAgo */
     const ss = taskSessions(t).filter((s) => !s.archivedAt);
     const href = '#/t/' + t.id;
-    const line = taskLineHtml(t);
+    const line = taskLineHtml(t, opts); // opts：灰字、项目名（quietlist.js）
     if (t.direct || !ss.length) return `<div class="tl-item${seen === href ? ' seen' : ''}">${line}</div>`;
     const open = mExp.has(t.id);
     const kids = !open ? '' : `<div class="tl-kids">${ss
       .map((s) => {
         const st = sessStatus(s);
         const h = '#/s/' + s.id;
-        const meta = s.pending ? `${PENDING_SHORT[s.pending.kind] ?? '等你'}：${s.pending.text.split('\n')[0]}` : timeAgo(s.updatedAt);
+        const meta = s.pending ? `${s.pending.held ? '等 Awen 定' : PENDING_SHORT[s.pending.kind] ?? '等你'}：${AwenCardMd.plain(s.pending.text).split('\n')[0]}` : timeAgo(s.updatedAt);
         return `<a class="tl-kid${seen === h ? ' seen' : ''}" href="${esc(h)}"><span class="tl-kmain"><span class="tl-kt">${esc(shortTitle(s.title))}</span><small>${esc(meta)}</small></span>${chip(st)}</a>`;
       })
       .join('')}</div>`;

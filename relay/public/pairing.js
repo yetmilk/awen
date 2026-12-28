@@ -3,9 +3,17 @@
 // ============ 添加电脑：装 Awen 桌面 App + 配对（#/settings/add 里的 #pair-box） ============
 // 三块：
 //   1. 下载 Awen（Mac / Windows 安装包，/download/*）
-//   2. 电脑上显示了 6 位配对码：输入（或手机相机扫电脑上的二维码，打开 /#pair=123456 会自动带进来）→ 看是哪台电脑 → 确认添加 / 不是我的
+//   2. 备用：电脑登录页点“用 6 位数接这台电脑”，显示 6 位配对码：输入（或手机相机扫电脑上的二维码，打开 /#pair=123456 会自动带进来）→ 看是哪台电脑 → 确认添加 / 不是我的
 //   3. 一行命令安装：生成 10 位安装码和两条命令（Mac 终端 / Windows PowerShell），复制到电脑上运行
 // 接口见 relay/src/pairing.ts。本文件在 app.js 之前加载，用 app.js 的全局（api、toast、copyText、esc、go）。
+
+/** 找不到 6 位数 / 过期了怎么办：这页和聊天里「把电脑接进来」那张卡（onboard.js）共用。旧版电脑端要多点一步，也写上 */
+window.AwenPairHelp = `<ul class="fr-help-list">
+  <li><b>最省事</b>：不用找数字，直接在电脑上的 Awen 里登录这个账号，点「接上这台电脑」。</li>
+  <li><b>要用数字</b>：在电脑的登录页底下点「用 6 位数接这台电脑」。没有这行，就点 Mac 屏幕顶上菜单栏（Windows 是右下角托盘）里的 Awen 小图标，选「让 Awen 用这台电脑干活…」。</li>
+  <li><b>先问别的</b>：问工作目录放哪个盘，用推荐的，点「下一步」；问有没有账号，点「有账号」。</li>
+  <li><b>提示过期</b>：每个数字管 10 分钟，到点电脑上会自动换新的，照现在显示的那个填；没自动换就点它旁边的「换一个」。</li>
+</ul>`;
 
 const PAIR = { code: '', info: null, invite: null, busy: false, err: '' };
 
@@ -35,7 +43,7 @@ function pairHtml() {
   const inv = PAIR.invite;
   const step = (n, title, body) => `<div class="card set-card pair-step"><div class="card-title"><span class="pair-n">${n}</span>${title}</div>${body}</div>`;
   const dl = step(1, '在那台电脑上装 Awen', `
-    <p class="muted small">装好打开后，它会显示一个 6 位配对码和二维码。不用拉代码、不用装 Node。</p>
+    <p class="muted small">装好打开，<b>登录这个账号，点「接上这台电脑」就好了</b>，不用做下面几步。</p>
     <div class="pair-dl">
       <a class="small-btn${os === 'mac' ? '' : ' ghost'}" href="/download/mac" data-pair-act="dl" data-os="Mac" download>下载 Mac 版（Apple 芯片）</a>
       <a class="small-btn${os === 'win' ? '' : ' ghost'}" href="/download/win" data-pair-act="dl" data-os="Windows" download>下载 Windows 版</a>
@@ -52,8 +60,9 @@ function pairHtml() {
     : `<form class="pair-codeform" data-pair-form="lookup">
         <input id="pair-code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" placeholder="6 位数字" value="${esc(PAIR.code)}" autocomplete="one-time-code" aria-label="配对码">
         <button type="submit" class="small-btn"${PAIR.busy ? ' disabled' : ''}>${PAIR.busy ? '查找中…' : '下一步'}</button></form>
-      <p class="muted small">也可以直接用手机相机扫电脑上的二维码。</p>`;
-  const code = step(2, '输入电脑上显示的配对码', `${confirm}${PAIR.err ? `<p class="err-text small" role="alert">${esc(PAIR.err)}</p>` : ''}`);
+      <p class="muted small">也可以直接用手机相机扫电脑上的二维码。</p>
+      <details class="fr-help"><summary>没看到 6 位数，或者提示过期？</summary>${window.AwenPairHelp}</details>`;
+  const code = step(2, '不想在电脑上输密码：用 6 位数接', `${confirm}${PAIR.err ? `<p class="err-text small" role="alert">${esc(PAIR.err)}</p>` : ''}`);
   const cmd = step(3, '或者：一行命令安装（不弹系统拦截）', inv
     ? `<p class="muted small">在那台电脑上打开终端粘贴运行，<b>10 分钟内有效、只能用一次</b>。装好会自动接到你的账号。</p>
       <div class="pair-cmd"><div class="muted small">Mac（终端）</div><pre class="cfg">${esc(inv.mac)}</pre><button type="button" class="small-btn ghost" data-pair-act="copy" data-text="${esc(inv.mac)}">复制</button></div>
@@ -61,7 +70,7 @@ function pairHtml() {
       <p class="muted small">安装码：<b class="pair-inv">${esc(inv.code)}</b>（App 里“安装码”那一栏也能填）· <button type="button" class="link-btn" data-pair-act="invite">重新生成</button></p>`
     : `<p class="muted small">适合会开终端的人：复制一条命令到电脑上运行，下载、安装、接入一步完成，不用在电脑上点“仍要打开”。</p>
       <div class="set-actions"><button type="button" class="small-btn ghost" data-pair-act="invite">生成安装命令</button></div>`);
-  return dl + code + cmd;
+  return (window.AwenPairHere?.html() ?? '') + dl + code + cmd; // 就在电脑端里看：最上面直接给“接上这台电脑”
 }
 
 function pairRender() {
@@ -154,12 +163,17 @@ window.addEventListener('errand-settings', () => {
   if (PAIR.code && !PAIR.info && !PAIR.busy && !PAIR.err) void pairLookup(PAIR.code);
 });
 
+window.addEventListener('awen-pair-here', () => {
+  if (!document.activeElement?.closest('#pair-box input, #pair-box form')) pairRender();
+  if (document.querySelector('[data-local="unpaired"]') && typeof fillLocalSettings === 'function') void fillLocalSettings();
+});
+
 /** 秘书空状态里的“去装电脑端”卡片（app.js 的 supEmpty 用）：账号还没接电脑时显示，接好后 supChrome 收起 */
 function noMachineCard() {
   const none = !S.machines.length; // S 是 app.js 的全局状态（同一个脚本作用域）
   return `<div class="nm-card"${none ? '' : ' hidden'}>
     <b>第一步：接一台电脑</b>
-    <p class="small">Awen 和执行 AI 都在你自己的电脑上干活。在电脑上装好 Awen 电脑端、接到这个账号，就能开始办事。</p>
+    <p class="small">Awen 和各个事项都在你自己的电脑上运行。在电脑上装好 Awen 电脑端、接到这个账号，就能开始办事。</p>
     <a class="small-btn" href="#/settings/add">去装电脑端</a>
   </div>`;
 }

@@ -1,12 +1,12 @@
-// 新用户第一次用 Awen：聊天式报到（用户 12-20 选的方案 A，交互稿 docs/mockups/first-run-*.html）。
+// 新用户第一次用 Awen：开场 + 接电脑（12-22 用户定的方案 A，docs/proposals/awen-felt/）。
 // 不再弹“先定两件事”（模型默认就是聪明的那个，设置里能改）。新账号（needsSetup）打开网页时调 POST /api/me/firstrun，
-// relay 在 Awen 聊天里发报到消息、问两句（relay/src/firstrun.ts）。这里只画 relay 发的消息上带的两样东西：
+// relay 在 Awen 聊天里发开场（relay/src/firstrun.ts），不问问题。这里只画 relay 发的消息上带的东西：
 //   - firstRun.rule：一条琥珀色的“记下了（通用）：……”，点了去「设置 › 我的规矩」
 //   - firstRun.models：一张“接一家模型”卡（电脑接上了但还没接模型，onboard-models.js）
-//   - firstRun.pair：一张“把电脑接进来”卡片：下载 → 电脑上会显示 6 位数 → 填这儿、确认（用现有的配对接口 /api/pair/info、/api/pair/confirm）
+//   - firstRun.pair：一张“把电脑接进来”卡片：下载 → 电脑上登录、点“接上这台电脑”；或者用 6 位数填这儿、确认（用现有的配对接口 /api/pair/info、/api/pair/confirm）
 // app.js 在登录 / 注册成功时调 AwenOnboard.check(account)，supMsgHtml 里调 AwenOnboard.html(ev)。用 app.js 的全局（S、api、esc、toast、copyText）。
 (() => {
-  const FR = { code: '', info: null, busy: false, err: '', machines: -1 };
+  const FR = { code: '', info: null, busy: false, err: '', machines: -1, help: false };
 
   const os = () => {
     const ua = navigator.userAgent;
@@ -24,6 +24,9 @@
       const m = ms.find((x) => x.online) ?? ms[0];
       return `<div class="fr-pair-ok"><b>✓ ${esc(m.name)} 接上了</b><span class="muted small">以后在「设置 → 电脑」里能看、能加别的电脑。</span></div>`;
     }
+    // 就在 Awen 电脑端里看：不用下载、不用填数，点一下接上（pairhere.js）
+    const here = window.AwenPairHere?.html();
+    if (here) return `<b class="fr-pair-t">把电脑接进来</b>${here}<p class="muted small">要接的是另一台电脑？到 <a class="link" href="#/settings/add">设置 → 电脑 → 添加电脑</a>。</p>`;
     const o = os();
     const i = FR.info;
     const form = i
@@ -34,10 +37,11 @@
     return `<b class="fr-pair-t">把电脑接进来</b>
       <ol class="fr-steps">
         <li>在电脑上装 Awen：<a class="link" href="/download/mac" download data-fr="dl">Mac 版</a> · <a class="link" href="/download/win" download data-fr="dl">Windows 版</a>${o ? '' : ` <button type="button" class="link-btn" data-fr="copy-dl">复制下载链接</button>（在手机上看就发到电脑上）`}</li>
-        <li>打开它，屏幕上会出一个 6 位数和二维码（用手机相机扫码也行）</li>
-        <li>把数填到这儿：</li>
+        <li>打开它，登录这个账号，点「接上这台电脑」就好了</li>
       </ol>
+      <p class="muted small">不想在电脑上输密码？在电脑的登录页点「用 6 位数接这台电脑」，把数填到这儿（用手机相机扫那边的二维码也行）：</p>
       ${form}${FR.err ? `<p class="err-text small" role="alert">${esc(FR.err)}</p>` : ''}
+      <details class="fr-help" data-fr-help${FR.help ? ' open' : ''}><summary>没看到 6 位数，或者提示过期？</summary>${window.AwenPairHelp ?? ''}</details>
       <p class="muted small">活都在你自己电脑上跑，代码不出你的电脑。装的时候被系统拦了，到 <a class="link" href="#/settings/add">设置 → 电脑 → 添加电脑</a> 看图解。</p>`;
   }
 
@@ -59,6 +63,8 @@
   // 电脑接上了（state 里多了电脑）：卡片换成“接上了”
   setInterval(() => { if (document.querySelector('[data-fr-pair]') && machines().length !== FR.machines) repaint(); }, 1500);
 
+  window.addEventListener('awen-pair-here', repaint);
+
   async function lookup(code) {
     const c = String(code || '').replace(/\D/g, '');
     FR.code = c;
@@ -74,11 +80,13 @@
     e.preventDefault();
     void lookup(f.querySelector('.fr-pin')?.value);
   });
+  // 重画卡片时，展开着的说明别收回去（toggle 不冒泡，用捕获）
+  document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-fr-help]')) FR.help = e.target.open; }, true);
   document.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-fr]');
     if (!t) return;
     const act = t.dataset.fr;
-    if (act === 'dl') return toast('开始下载（约 100 MB），装好打开就能看到 6 位数');
+    if (act === 'dl') return toast('开始下载（约 100 MB），装好打开，登录后点「接上这台电脑」');
     e.preventDefault();
     if (act === 'copy-dl') return copyText(`${location.origin}/download/mac`);
     if (act === 'confirm') {

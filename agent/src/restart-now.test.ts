@@ -30,7 +30,7 @@ test('now：有工人在跑也立即重启，先打断工人再退出', async ()
   await sleep(700);
   assert.equal(x.cut(), 2, '打断了在跑的工人');
   assert.ok(x.exited(), '退出了（launchd 拉起来）');
-  assert.ok(x.log.some((l) => /打断了 2 个在跑的工人/.test(l)), x.log.join('\n'));
+  assert.ok(x.log.some((l) => /打断了 2 个在跑的事项/.test(l)), x.log.join('\n'));
   assert.ok(!x.log.some((l) => l.startsWith('waiting_idle')), '没有等空闲');
 });
 
@@ -40,7 +40,7 @@ test('now：Awen 这一轮还在跑时先等它（有上限）', async () => {
   const p = restartAgent(x.h, { now: true });
   await sleep(300);
   assert.equal(x.cut(), 0, 'Awen 在跑：还没打断工人');
-  assert.ok(x.log.some((l) => /等 Awen \/ 负责 AI 这一轮说完/.test(l)));
+  assert.ok(x.log.some((l) => /等 Awen 这一轮说完/.test(l)));
   sup = true;
   await p;
   await sleep(700);

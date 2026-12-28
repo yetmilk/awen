@@ -176,11 +176,14 @@ try {
   csend({ t: 'send', sessionId: sid, text: '请覆盖所有业务' });
   await js(`location.hash = '#/s/${sid}'`);
   await until(async () => !(await has('#toasts .toast')), '上个会话的停止提示消失');
-  const frame = `document.querySelector('#tpanel iframe')?.contentDocument`;
-  for (const [width, doc] of [[390, 'document'], [1280, frame]]) {
+  // 2026-12-22 方案 A：窗口变宽后事项会话留在主区整页（不再自动挪进右侧分栏）
+  for (const [width, doc] of [[390, 'document'], [1280, 'document']]) {
     if (width === 1280) {
       await cmd('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
       await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });
+      // 电脑上“回车发送”是页面加载时按鼠标 / 触屏定的：换成电脑宽度后重新加载（以前是分栏 iframe 新加载的那份）
+      await js(`location.reload(); 1`);
+      await sleep(2500);
     }
     await until(() => js(`${doc}?.querySelector('#queue')?.textContent.includes('请覆盖所有业务')`), width + ' 排队区', 12000);
     await sleep(600);
@@ -212,8 +215,8 @@ try {
   }
   ev(mac, sid, { kind: 'status', state: 'idle' });
   await waitFor(m => m.t === 'run' && m.sessionId === sid && m.text.split('\n\n（终点：')[0] === '请覆盖所有业务', '下一轮发送');
-  await until(() => js(`!${frame}?.querySelector('.queue-item') && ${frame}?.querySelector('#timeline')?.textContent.includes('请覆盖所有业务')`), '分栏显示排队送达');
-  check(await js(`!${frame}.querySelector('.queue-head,#pagecheck-bar') && ${frame}.querySelectorAll('.now-tag').length === 2`), '排队送达后提示消失，不标为插话');
+  await until(() => js(`!document?.querySelector('.queue-item') && document?.querySelector('#timeline')?.textContent.includes('请覆盖所有业务')`), '主区显示排队送达');
+  check(await js(`!document.querySelector('.queue-head,#pagecheck-bar') && document.querySelectorAll('.now-tag').length === 2`), '排队送达后提示消失，不标为插话');
   check(!errs.length, '页面没有报错', JSON.stringify(errs));
 } catch (err) { bad++; console.log('✘', err.message, errs.length ? JSON.stringify(errs) : ''); }
 console.log(`\n${ok} 通过，${bad} 失败`);

@@ -18,9 +18,10 @@ test('工具：聊天轮是 Awen 自己那套（没说“记住”就没有 reme
   const user = peerAwenSpec({ trigger: 'user' });
   const names = user.tools.map((t) => t.name);
   assert.ok(names.includes('post_message') && names.includes('create_task') && names.includes('list_tasks'), names.join(','));
-  assert.ok(!names.includes('remember'));
+  assert.ok(!names.includes('remember') && !names.includes('edit_rule'));
   for (const n of names) assert.ok(!['read_file', 'list_files', 'apply_patch', 'run_test', 'submit_memory', 'submit_prefs'].includes(n), n);
   assert.ok(peerAwenSpec({ trigger: 'user', remember: true }).tools.some((t) => t.name === 'remember'));
+  assert.ok(peerAwenSpec({ trigger: 'user', remember: true }).tools.some((t) => t.name === 'edit_rule'));
   for (const trigger of ['manager', 'accept', 'voice'] as const) assert.deepEqual(peerAwenSpec({ trigger }).tools, []);
   for (const trigger of ['habits', 'consolidate', 'extract'] as const) assert.throws(() => peerAwenSpec({ trigger }), PeerFail);
   assert.ok(user.system.includes(PEER_AWEN_NOTE) && user.claudeSystem.includes(PEER_AWEN_NOTE));

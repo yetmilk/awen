@@ -88,3 +88,46 @@ test('还在查（刚开始）：转圈、计时、带停下按钮', () => {
   assert.match(html, /q-live/);
   assert.ok(html.includes('spinner') && html.includes('qline-stop'));
 });
+
+test('先回 done、随后 Awen 调 create_task 补发 tasked：状态行翻回“已转事项继续查”，等事项查完再变“查完了”', () => {
+  const escalated = [
+    { kind: 'quick_back', seq: 11, ts: T0 + 13_000, id: 'q1', state: 'done', q: '' },
+    { kind: 'quick_back', seq: 12, ts: T0 + 15_000, id: 'q1', state: 'tasked', q: '', taskId: 'T443' },
+  ];
+  ctx.S = { tasks: [{ id: 'T443', no: 443, status: 'in_progress' }] };
+  const p1 = phase(escalated, ctx.S.tasks);
+  assert.equal(p1.kind, 'tasked');
+  assert.equal(p1.taskId, 'T443');
+  assert.equal(p1.doneAt, undefined);
+  const l1 = line(escalated);
+  assert.equal(l1.t, '已转事项继续查 · #443');
+  assert.match(l1.cls, /q-tasked/);
+
+  const doneList = [
+    ...escalated,
+    { kind: 'quick_back', seq: 15, ts: T0 + 95_000, id: 'q1', state: 'tasked', q: '', taskId: 'T443', taskResult: true },
+  ];
+  const l2 = line(doneList);
+  assert.equal(l2.t, '查完了 · 转事项 #443 · 共 1 分 35 秒');
+  assert.match(l2.cls, /q-over/);
+  delete ctx.S;
+});
+
+test('失败 / 超时 / 只读查不了：不再误显示成“查过了”', () => {
+  const f = line([{ kind: 'quick_back', seq: 11, ts: T0 + 2_000, id: 'q1', state: 'failed', q: '', reason: '权限被拒' }]);
+  assert.equal(f.t, '没查成 · 2 秒');
+  assert.match(f.cls, /q-fail/);
+  assert.ok(!/查过了/.test(f.t));
+
+  const to = line([{ kind: 'quick_back', seq: 11, ts: T0 + 300_000, id: 'q1', state: 'timeout', q: '' }]);
+  assert.equal(to.t, '查超时了 · 5 分钟');
+  assert.match(to.cls, /q-fail/);
+
+  const nt = line([{ kind: 'quick_back', seq: 11, ts: T0 + 4_000, id: 'q1', state: 'needs_task', q: '', reason: '需要开事项' }]);
+  assert.equal(nt.t, '只读查不了 · 4 秒');
+  assert.match(nt.cls, /q-fail/);
+
+  const sk = line([{ kind: 'quick_back', seq: 11, ts: T0 + 3_000, id: 'q1', state: 'skipped', q: '' }]);
+  assert.equal(sk.t, '已取消查询');
+  assert.match(sk.cls, /q-over/);
+});

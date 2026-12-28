@@ -85,11 +85,17 @@ function findNode(spec, envPath = process.env.PATH) {
 const norm = (s) => String(s || '').replace(/\\/g, '/').toLowerCase();
 
 /** 进程表里属于 dirs 的东西：start.ps1 循环（PowerShell）和接活程序（node，命令行里有 <dir>/node_modules/） */
-function classify(procs, dirs, { exclude = [] } = {}) {
+function classify(procs, dirs, { exclude = [], keepHosts = false } = {}) {
   const ds = dirs.filter(Boolean).map((d) => norm(d).replace(/\/+$/, ''));
   const skip = new Set(exclude);
   const loops = [];
   const agents = [];
+  // 交接时会话进程和它下面的东西（在跑的执行）都不算；电脑端本身只认跑 src/index.ts 的
+  const kept = new Set();
+  if (keepHosts) {
+    for (const p of procs || []) if (p && /--session-host/.test(String(p.cmd))) kept.add(p.pid);
+    for (let n = -1; n !== kept.size;) { n = kept.size; for (const p of procs || []) if (p && kept.has(p.ppid)) kept.add(p.pid); }
+  }
   for (const p of procs || []) {
     if (!p || skip.has(p.pid) || p.pid === process.pid) continue;
     const cmd = norm(p.cmd).replace(/file:\/\/\//g, '');
@@ -97,7 +103,7 @@ function classify(procs, dirs, { exclude = [] } = {}) {
     const mine = ds.find((d) => cmd.includes(d + '/'));
     if (!mine) continue;
     if (/powershell|pwsh/.test(name) && cmd.includes('/start.ps1')) loops.push(p);
-    else if (/node/.test(name) && cmd.includes(mine + '/node_modules/')) agents.push(p);
+    else if (/node/.test(name) && cmd.includes(mine + '/node_modules/') && (!keepHosts || (!kept.has(p.pid) && /[\s/"]src\/index\.ts(?=[\s"]|$)/.test(cmd)))) agents.push(p);
   }
   return { loops, agents };
 }
@@ -116,11 +122,12 @@ function listProcs() {
         try { const v = JSON.parse(String(out || '').trim() || '[]'); resolve(Array.isArray(v) ? v : [v]); } catch { resolve([]); }
       });
     } else {
-      execFile('ps', ['-axo', 'pid=,ppid=,comm=,command='], { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 }, (_e, out) => {
+      execFile('ps', ['-axww', '-o', 'pid=,ppid=,command='], { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 }, (_e, out) => {
         const rows = [];
         for (const line of String(out || '').split('\n')) {
-          const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-          if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: path.basename(m[3]), cmd: m[4] });
+          // 不用 comm：macOS 只给前 16 个字，nvm / Homebrew 的 node 路径会被截断，认不出来
+          const m = /^\s*(\d+)\s+(\d+)\s+((\S+).*)$/.exec(line);
+          if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: path.basename(m[4]), cmd: m[3] });
         }
         resolve(rows);
       });
@@ -213,8 +220,23 @@ function holdMutex(name = mutexName()) {
  * 只碰 dirs 里的（测试不会误伤真的接活程序）；用默认互斥锁名时（正式环境）Windows 上别的目录的 Awen 循环也一并停（它们拿着同一把锁）。
  * @returns {Promise<{ loops: number, agents: number, forced: number }>}
  */
-async function stopStandalone({ dirs, plists = [], waitMs = 30_000, exclude = [], log = () => {} }) {
+async function stopStandalone({ policy, dirs, plists = [], waitMs = 30_000, exclude = [], handoff = false, log = () => {} }) {
+  // 最后一层防护。未传授权时连进程表都不查，测试夹具只允许一个临时目录，不能扩展到其他启动脚本。
+  if (!policy?.system && !(IS_WIN && policy?.git && dirs.length === 1 && dirs[0] === policy.git &&
+      !plists.length && mutexName() !== DEFAULT_MUTEX && fs.realpathSync(policy.git) === policy.git)) {
+    throw Error('禁止停止独立运行的电脑端');
+  }
   const res = { loops: 0, agents: 0, forced: 0 };
+  // handoff：在跑的执行留在各自的会话进程里不停，新起的电脑端接回去（agent/src/sessionlink.ts）；旧版源码不认，照旧打断后自动续上
+  const ask = (ds) => {
+    for (const d of ds) {
+      try {
+        fs.mkdirSync(path.join(d, '.local'), { recursive: true });
+        fs.writeFileSync(path.join(d, '.local', 'handover-request'), JSON.stringify({ why: '桌面 App 接管电脑端', at: Date.now(), ...(handoff ? { handoff } : {}) }));
+      } catch {}
+    }
+  };
+  if (IS_MAC && handoff) ask(dirs.map((d) => path.resolve(d))); // 要赶在 bootout 的 SIGTERM 前面
   if (IS_MAC) {
     const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
     for (const p of plists) {
@@ -225,29 +247,25 @@ async function stopStandalone({ dirs, plists = [], waitMs = 30_000, exclude = []
   }
   let procs = await listProcs();
   const all = [...dirs];
-  if (IS_WIN && mutexName() === DEFAULT_MUTEX) {
+  if (policy.system && IS_WIN && mutexName() === DEFAULT_MUTEX) {
     for (const p of procs) {
       const ref = /powershell|pwsh/i.test(p.name || '') && scriptRef(p.cmd);
       if (ref && /start\.ps1$/i.test(ref) && isAwenScript(ref)) all.push(path.dirname(ref));
     }
   }
   const ds = [...new Set(all.map((d) => path.resolve(d)))];
-  const { loops } = classify(procs, ds, { exclude });
+  const { loops } = classify(procs, ds, { exclude, keepHosts: handoff });
   for (const l of loops) {
     await run('taskkill.exe', ['/F', '/PID', String(l.pid)]);
     res.loops++;
   }
   if (loops.length) log('gitagent: 结束了 start.ps1 循环', loops.map((l) => l.pid).join(','));
   procs = await listProcs();
-  let agents = classify(procs, ds, { exclude }).agents;
+  let agents = classify(procs, ds, { exclude, keepHosts: handoff }).agents;
   res.agents = agents.length;
-  if (!agents.length) return res;
-  for (const d of ds) {
-    try {
-      fs.mkdirSync(path.join(d, '.local'), { recursive: true });
-      fs.writeFileSync(path.join(d, '.local', 'handover-request'), JSON.stringify({ why: '桌面 App 接管电脑端', at: Date.now() }));
-    } catch {}
-  }
+  const clean = () => { for (const d of ds) for (const f of ['handover-request', 'handed-over']) { try { fs.rmSync(path.join(d, '.local', f), { force: true }); } catch {} } };
+  if (!agents.length) { clean(); return res; }
+  ask(ds);
   const until = Date.now() + waitMs;
   while (Date.now() < until && agents.some((a) => alive(a.pid))) await sleep(500);
   const left = agents.filter((a) => alive(a.pid));
@@ -255,12 +273,14 @@ async function stopStandalone({ dirs, plists = [], waitMs = 30_000, exclude = []
   const pids = new Set(left.map((a) => a.pid));
   for (const a of left.filter((x) => !pids.has(x.ppid))) {
     log('gitagent: Awen 电脑端没自己退出，整棵树强制结束', a.pid);
-    await killTree(a.pid).catch(() => {});
+    // 交接时会话进程就挂在它下面：只结束它自己
+    if (handoff) { for (const x of left) { try { process.kill(x.pid, 'SIGKILL'); } catch {} } }
+    else await killTree(a.pid).catch(() => {});
     res.forced++;
   }
-  for (const d of ds) {
-    for (const f of ['handover-request', 'handed-over']) { try { fs.rmSync(path.join(d, '.local', f), { force: true }); } catch {} }
-  }
+  if (left.length) await sleep(500);
+  res.left = left.filter((a) => alive(a.pid)).length;
+  clean();
   return res;
 }
 
@@ -466,8 +486,8 @@ class GitAgentHost extends AgentHost {
     super.onExit(child, code, sig);
   }
 
-  stop() {
-    return super.stop().finally(() => {
+  stop(options) {
+    return super.stop(options).finally(() => {
       if (this.lock) { this.lock.release(); this.lock = null; }
     });
   }

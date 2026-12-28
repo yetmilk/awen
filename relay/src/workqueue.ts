@@ -33,7 +33,7 @@ export function headBatch(queue: readonly QueuedMessage[]): QueuedMessage[] {
   if (!mergeable(queue[0])) return [queue[0]];
   const out: QueuedMessage[] = [];
   for (const q of queue) {
-    if (!mergeable(q)) break;
+    if (!mergeable(q) || (q.source === 'delegate') !== (queue[0].source === 'delegate')) break; // 发起人的话不和用户的合成一条
     out.push(q);
   }
   return out;
@@ -41,21 +41,23 @@ export function headBatch(queue: readonly QueuedMessage[]): QueuedMessage[] {
 
 /** 插话要带上的：队里所有还没在送的普通消息 */
 export function nowBatch(queue: readonly QueuedMessage[]): QueuedMessage[] {
-  return queue.filter((q) => mergeable(q) && !q.now);
+  const all = queue.filter((q) => mergeable(q) && !q.now);
+  return all.filter((q) => (q.source === 'delegate') === (all[0].source === 'delegate'));
 }
 
 const SOURCE_LABEL: Record<string, string> = {
   user: '用户',
-  lead: '事项负责 AI',
+  lead: 'Awen',
   supervisor: 'Awen 转达',
   'supervisor-button': '用户（点了 Awen 的按钮）',
   'ask-answer': '用户（回答了问题）',
   share: '用户（分享）',
   'auto-resume': '系统（自动继续）',
   secretary: 'Awen',
-  'artifact-check': '系统（交互稿编译失败）',
+  'artifact-check': '系统（成品校验失败）',
   'deliver-limit': '系统（成品超出显示上限）',
   'user-confirmed': '系统（已授权执行）',
+  delegate: '发起人（通过代表，不是用户本人）',
   'wait-wake': '系统（在等的事没人叫醒，叫你查结果）',
 };
 export const sourceLabel = (s?: MessageSource) => SOURCE_LABEL[s ?? 'user'] ?? s ?? '用户';

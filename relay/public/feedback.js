@@ -9,8 +9,8 @@
 const FB = { list: null, loading: false, err: '', where: 'other', summary: '', error: '', draft: null, busy: false, sent: null, tries: 0 };
 const FB_WHERES = [
   ['secretary', 'Awen'],
-  ['lead', '事项负责 AI'],
-  ['worker', '执行 AI'],
+  ['lead', '事项'],
+  ['worker', '事项处理'],
   ['artifact', '交互稿预览'],
   ['agent', '电脑端'],
   ['app', '手机 App'],
@@ -112,9 +112,24 @@ function fbBody() {
       <details class="fb-err"${FB.error ? ' open' : ''}><summary>报错原文（可选）</summary><textarea id="fb-error" rows="3" maxlength="2000" placeholder="看到的报错文字，没有就不填">${esc(FB.error)}</textarea></details>
       <div class="set-actions"><button class="small-btn" data-fb="preview"${FB.busy ? ' disabled' : ''}>${FB.busy ? '正在整理…' : '看看要发的内容'}</button></div></div>`;
   const items = FB.list?.items?.filter((x) => x.status === 'sent') ?? [];
+  const poolBadge = (x) => {
+    const st = x.poolStatus || 'open';
+    if (st === 'resolved') return '<span class="qf-tag resolved">已修好 · 已回告</span>';
+    if (st === 'triaged') {
+      // 事项关了就不再显示“处理中”；事项是管理员自己的，点得开
+      const [cls, label] = x.waitReply ? ['waiting', x.waitReply === 'fixed' ? '已修好，待回告' : '事项已关，待回告'] : ['triaged', '处理中'];
+      const text = `${label}${x.linkedTaskNo ? ` · #${x.linkedTaskNo}` : ''}`;
+      return x.linkedTaskId && window.AwenQuickFeedback?.isAdmin() ? `<a class="qf-tag ${cls}" href="#/t/${encodeURIComponent(x.linkedTaskId)}">${text}</a>` : `<span class="qf-tag ${cls}">${text}</span>`;
+    }
+    return '<span class="qf-tag open">已提交</span>';
+  };
   const hist = items.length
     ? `<h2>我发过的</h2><div class="list sg-list">${items
-        .map((x) => setRow(`<code>${esc(x.code)}</code> ${esc(x.whereText)}`, `${esc(x.summary)}${x.count > 1 ? ` · 出现 ${x.count} 次` : ''}`, `<span class="muted small">${esc(timeAgo(x.sentAt ?? x.at))}</span>`))
+        .map((x) => setRow(
+          `<code>${esc(x.code)}</code> ${x.kindText ? `<span class="qf-tag kind">${esc(x.kindText)}</span> ` : ''}${esc(x.whereText)} ${poolBadge(x)}`,
+          `${esc(x.summary)}${x.count > 1 ? ` · 出现 ${x.count} 次` : ''}${x.replyNote ? `<div class="fb-reply-note">开发者回告：${esc(x.replyNote)}</div>` : ''}`,
+          `<span class="muted small">${esc(timeAgo(x.sentAt ?? x.at))}</span>`,
+        ))
         .join('')}</div>`
     : '';
   return `${FB.err && !FB.list ? `<p class="err-text small">${esc(FB.err)}</p>` : ''}${intro}${main}${hist}`;

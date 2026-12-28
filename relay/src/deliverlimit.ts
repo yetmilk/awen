@@ -12,17 +12,17 @@ export function skippedNames(names: string[], max = 12): string {
 
 /** 工人会话 / 事项聊天里的提示 */
 export function overLimitNotice(names: string[], limit: number, who?: string): string {
-  return `${who ? `工人「${who}」` : '这个事项'}这一小时交的图片 / 视频超过 ${limit} 件，这 ${names.length} 件没有显示：${skippedNames(names)}。已告诉工人合并后过一会儿再交。`;
+  return `${who ? `事项「${who}」` : '这个事项'}这一小时交的成品超过 ${limit} 件，这 ${names.length} 件没有显示：${skippedNames(names)}。已提醒合并后过一会儿再交。`;
 }
 
 /** 自动发回给工人的话 */
 export function overLimitWorkerText(names: string[], limit: number, waitMin: number): string {
   const wait = Math.max(1, Math.ceil(waitMin));
   return (
-    `【系统自动检查】你刚才在 report_status 里交的图片 / 视频，这个事项最近一小时已经显示了 ${limit} 件（上限），` +
+    `【系统自动检查】你刚才在 report_status 里交的成品，这个事项最近一小时已经显示了 ${limit} 件（上限），` +
     `这 ${names.length} 件没有显示给用户：${skippedNames(names, 50)}。\n` +
     `请先把它们合并（例如多段录屏拼成一个视频、多张截图拼成一张图），约 ${wait} 分钟后额度空出来再用 report_status 交；` +
-    `没显示的这些不算交过，再交不会被当成重复。不急的话也可以在最后的总结里写明文件路径，用户在工人会话里能看到。`
+    `没显示的这些不算交过，再交不会被当成重复。不急的话也可以在最后的总结里写明文件路径，用户在事项里能看到。`
   );
 }
 

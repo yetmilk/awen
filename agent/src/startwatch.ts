@@ -102,7 +102,7 @@ export class StartWatch {
   describe(): string | undefined {
     if (!this.cur) return undefined;
     const ms = this.now() - this.since;
-    return `工人还在启动（${PHASE_LABEL[this.cur]}${ms >= 60_000 ? `，已 ${minutes(ms)} 分钟` : ''}）`;
+    return `事项还在启动（${PHASE_LABEL[this.cur]}${ms >= 60_000 ? `，已 ${minutes(ms)} 分钟` : ''}）`;
   }
 
   enter(phase: StartPhase) {

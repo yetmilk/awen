@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { UASK, UserAsks, answerText, askOf, pushOf } from './userasks';
 
 const NOW = 1_800_000_000_000;
-const ev = (o: Record<string, unknown> = {}) => ({ kind: 'user_ask' as const, id: 'builda-auth', ask: 'auth' as const, title: 'Builda 要你点一次授权', code: 'E18D-8FF3', url: 'https://builda.example/auth', expiresInSec: 420, ...o });
+const ev = (o: Record<string, unknown> = {}) => ({ kind: 'user_ask' as const, id: 'demoapp-auth', ask: 'auth' as const, title: 'DemoApp 要你点一次授权', code: 'E18D-8FF3', url: 'https://demoapp.example/auth', expiresInSec: 420, ...o });
 
 test('登记：清洗字段，有时效的算出过期时间；没标题的不收', () => {
   const a = askOf(ev(), 's1', 't1', NOW);
@@ -56,11 +56,11 @@ test('到点：快过期再提醒一次（只一次），过期标出来，过�
 test('发给执行 AI 的话、推送文字', () => {
   const a = askOf(ev(), 's1', 't1', NOW);
   if ('error' in a) throw new Error();
-  assert.match(answerText(a, 'choice', '我已授权'), /「Builda 要你点一次授权」：我已授权/);
+  assert.match(answerText(a, 'choice', '我已授权'), /「DemoApp 要你点一次授权」：我已授权/);
   assert.match(answerText(a, 'retry'), /过期了.*再发起一次/);
   assert.match(answerText(a, 'dismiss'), /不用了/);
-  const p = pushOf(a, '归尘 Builda 端', NOW);
-  assert.equal(p.title, 'Builda 要你点一次授权');
-  assert.match(p.body, /「归尘 Builda 端」要你授权 · 码 E18D-8FF3 · 7 分钟后过期/);
+  const p = pushOf(a, '星岛 DemoApp 端', NOW);
+  assert.equal(p.title, 'DemoApp 要你点一次授权');
+  assert.match(p.body, /「星岛 DemoApp 端」要你授权 · 码 E18D-8FF3 · 7 分钟后过期/);
   assert.match(pushOf(a, undefined, NOW + 300_000, true).title, /^快过期了/);
 });

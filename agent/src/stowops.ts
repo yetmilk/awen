@@ -6,6 +6,7 @@
 
 import type { AgentToRelay, DiskPolicy, RelayToAgent } from '../../shared/protocol';
 import { saveDiskPolicy, type ProjectConfig } from './config';
+import { isMigrating } from './datamove';
 import { diskSettings, setDiskSettings, type DiskConfig } from './diskguard';
 import type { DiskMonitor } from './diskmonitor';
 import { pinSession, reclaimWorktrees } from './reclaim';
@@ -48,6 +49,7 @@ export function cleanPolicy(p: Partial<DiskPolicy>): { disk: Partial<DiskConfig>
 export async function handleStow(msg: StowMsg, d: StowDeps): Promise<unknown> {
   switch (msg.t) {
     case 'wt_reclaim': {
+      if (msg.dryRun === false && isMigrating()) throw new Error('正在迁移数据目录，请等迁完再操作');
       const sessions = Array.isArray(msg.sessions) ? msg.sessions : d.disk.knownSessions;
       d.disk.setSessions(sessions);
       if (msg.dryRun !== false && msg.cached) return d.disk.listing(sessions);
@@ -77,6 +79,7 @@ export async function handleStow(msg: StowMsg, d: StowDeps): Promise<unknown> {
       return d.disk.policy();
     }
     case 'pool_clear': {
+      if (isMigrating()) throw new Error('正在迁移数据目录，请等迁完再操作');
       const removed = await clearPools(d.projects());
       d.disk.afterManual();
       return { removed };

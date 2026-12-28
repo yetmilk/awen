@@ -7,6 +7,7 @@
 
 import type { DeliverItem, SessionEvent } from '../../shared/protocol';
 import { ACCEPT_REDO } from './acceptgate';
+import { isNonDraftHtmlMeta } from './artifacts';
 
 export const DRAFT_GO = '按这版实现';
 
@@ -21,20 +22,29 @@ export function roundCommitted(events: SessionEvent[]): boolean {
   return events.slice(from).some(e => e.kind === 'git' || (e.kind === 'report' && !!e.commit));
 }
 
-export function draftsOfRound(events: SessionEvent[]): Draft[] {
+export function draftsOfRound(events: SessionEvent[], isDraft?: (item: DeliverItem, ctx: { roundHasVideo: boolean }) => boolean): Draft[] {
   let from = 0;
   for (let i = events.length - 1; i >= 0; i--) if (events[i].kind === 'user') { from = i + 1; break; }
+  const round = events.slice(from);
+  const roundHasVideo = round.some((e) => e.kind === 'deliver' && (e.items as DeliverItem[]).some((x) => x.kind === 'video'));
   const out = new Map<string, Draft>();
-  for (const e of events.slice(from)) {
+  for (const e of round) {
     if (e.kind !== 'deliver') continue;
     for (const x of e.items as DeliverItem[]) {
       if (x.kind !== 'html' || !x.id || !x.version) continue;
+      if (isDraft ? !isDraft(x, { roundHasVideo }) : isNonDraftHtmlMeta({ title: x.title, name: x.name, caption: x.caption, companionVideo: roundHasVideo })) continue;
       const prev = out.get(x.id);
       if (!prev || prev.v < x.version) out.set(x.id, { id: x.id, v: x.version, title: x.title || x.name || '交互稿' });
     }
   }
   return [...out.values()].slice(-3);
 }
+
+/** 这个事项里定过稿了（点过 / 说过“按这版实现”）。没定过的，稿子跟着提交上线了也还是要等你挑（#318；改了几版再交的也一样） */
+export const draftSettled = (events: SessionEvent[]): boolean => events.some(e => e.kind === 'user' && isImplement(e.text));
+
+/** 依据说的是挑稿 / 定方案（不是要验收做出来的结果） */
+export const pickBasis = (basis: string): boolean => /挑|选|定稿|定版|稿|方案/.test(basis);
 
 const short = (t: string) => (t.length > 10 ? t.slice(0, 10) + '…' : t);
 

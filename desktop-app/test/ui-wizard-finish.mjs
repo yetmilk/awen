@@ -45,7 +45,7 @@ await ev(`__S.status.models={providers:[{id:'openai',label:'ChatGPT / OpenAI',re
 await ev(`document.querySelector('#wizAutostart').checked=true; document.querySelector('[data-act=finish]').click()`); await sleep(800);
 check((await ev(`__calls.join()`)) === 'autostart:true,openWeb' && (await ev(`document.querySelector('#finishWarn').hidden`)), '只接了 ChatGPT：直接完成，按勾选打开自启', await ev(`__calls.join()`));
 // 自己一家没有、但有能用的共享：也直接完成
-await ev(`__S.status.models={providers:[],connect:{codex:{installed:false},chatgpt:false},shared:[{id:'o1',owner:'刘玉辰',model:'claude-opus-5-5',machine:'MacBook Air',expires:null}]};__calls.length=0;wizard=true;go('projects')`); await sleep(300);
+await ev(`__S.status.models={providers:[],connect:{codex:{installed:false},chatgpt:false},shared:[{id:'o1',owner:'林小雨',model:'claude-opus-5-5',machine:'MacBook Air',expires:null}]};__calls.length=0;wizard=true;go('projects')`); await sleep(300);
 await ev(`document.querySelector('[data-act=finish]').click()`); await sleep(800);
 check((await ev(`__calls.join()`)) === 'autostart:true,openWeb', '只有别人共享的：也直接完成', await ev(`__calls.join()`));
 check(errs.length === 0, '没有脚本错误', errs.join('\n'));

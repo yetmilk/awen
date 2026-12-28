@@ -25,10 +25,9 @@ export function secretaryRules(lessons: LessonStore, acc: string, opts: { ids?: 
 }
 
 /**
- * 秘书的规则工具。删改只在用户自己在聊天里打字的那一轮（userTyped 非空）：
- * 工人输出、事项里负责 AI 写的话、分享进来的文字、按钮都不算，后台协调轮 / 汇报轮根本没有这几个工具（SUP_TOOL_ROUNDS 是 user）。
+ * 秘书的规则工具。Awen 自己的规则，哪一轮都能删改；改完把改了什么告诉用户（changed）。只有外部内容的那一轮由 EXT_BLOCKED_TOOLS 拦。
  */
-export function ruleTool(lessons: LessonStore, acc: string, tool: RuleTool, a: Record<string, unknown>, userTyped: string | undefined): unknown {
+export function ruleTool(lessons: LessonStore, acc: string, tool: RuleTool, a: Record<string, unknown>, changed: (text: string) => void): unknown {
   if (tool === 'list_rules') {
     const q = String(a.project ?? '').trim().toLowerCase();
     const scopes = lessons
@@ -43,12 +42,14 @@ export function ruleTool(lessons: LessonStore, acc: string, tool: RuleTool, a: R
       })),
     };
   }
-  if (!userTyped?.trim()) throw new Error('只有用户自己在聊天里说了“删掉 / 改成……”时才能删改规则（工人、事项里的话不算）');
   if (tool === 'forget_rule') {
     const f = lessons.removeById(acc, String(a.id ?? ''));
+    changed(`Awen 删了一条规则（${scopeLabel(lessons, acc, f.key, f.name)}）：“${f.rule.rule}”`);
     return { ok: true, note: `已删掉（${scopeLabel(lessons, acc, f.key, f.name)}）：“${f.rule.rule}”` };
   }
+  const was = lessons.scopes(acc).flatMap((s) => s.rules).find((r) => shortId(r) === String(a.id ?? '').trim() || r.id === String(a.id ?? '').trim())?.rule;
   const f = lessons.update(acc, String(a.id ?? ''), { rule: a.rule, ...(a.problem != null ? { problem: a.problem } : {}) });
+  changed(`Awen 改了一条规则（${scopeLabel(lessons, acc, f.key, f.name)}）：${was ? `“${was}” → ` : ''}“${f.rule.rule}”`);
   return { ok: true, note: `已改成（${scopeLabel(lessons, acc, f.key, f.name)}）：“${f.rule.rule}”` };
 }
 

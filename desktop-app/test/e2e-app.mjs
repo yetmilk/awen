@@ -1,3 +1,4 @@
+import { testRoot, launchDesktop } from './isolated.mjs';
 // 端到端：真的 Awen 桌面 App（Electron）+ 真 relay（临时数据目录、随机端口），在“干净环境”里走一遍：
 //   独立的 HOME（没有 ~/.claude、~/.errand）、PATH 里没有 node（App 用自带的 Electron 跑接活程序）。
 // 1. 首次打开出向导 → 点“用来接活” → 出 6 位配对码 → 假手机登录确认 → App 拿到专属令牌，接活程序连上 relay
@@ -21,7 +22,9 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 const waitFor = async (fn, what, ms = 20_000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const v = await fn(); if (v) return v; } catch {} await sleep(250); } throw new Error('等不到：' + what); };
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'errand-app-e2e-'));
+// 接活程序的本地通道是数据目录里的 socket 文件，路径不能超过 104 字符：Mac 默认的临时目录太长
+if (process.platform !== 'win32') process.env.TMPDIR = '/tmp';
+const tmp = testRoot();
 const HOME = path.join(tmp, 'home');
 const data = path.join(tmp, 'relay-data');
 const rel = path.join(tmp, 'desktop');
@@ -33,6 +36,12 @@ const B = `http://127.0.0.1:${port}`;
 // ---------- relay ----------
 const IS_WIN = process.platform === 'win32';
 // Windows 上 spawn 不了 npx（是 .cmd）：直接用 node 跑 relay 自己装的 tsx
+// 连续验证三个更新包，测试账号选“空闲时更新”，避免立即重启的 30 分钟间隔。
+execFileSync(process.execPath, ['--import', 'tsx', '-e', "import('./src/accounts.ts')"], {
+  cwd: path.join(ROOT, 'relay'), env: { ...process.env, DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456' },
+});
+const { legacy } = JSON.parse(fs.readFileSync(path.join(data, 'accounts.json'), 'utf8'));
+fs.writeFileSync(path.join(data, 'auto-update-when.json'), JSON.stringify({ [legacy.accountId]: 'idle' }));
 const relay = spawn(IS_WIN ? process.execPath : 'npx', IS_WIN ? [path.join(ROOT, 'relay', 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/server.ts'] : ['tsx', 'src/server.ts'], {
   cwd: path.join(ROOT, 'relay'),
   env: { ...process.env, PORT: String(port), DATA_DIR: data, DESKTOP_RELEASE_DIR: rel, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', AUTO_UPDATE_TICK_MS: '1000' },
@@ -48,7 +57,11 @@ async function stateOf() {
   const c = new WebSocket(`ws://127.0.0.1:${port}/ws?role=client&token=${admin}`);
   const msgs = [];
   c.onmessage = (e) => msgs.push(JSON.parse(e.data));
-  await new Promise((r) => (c.onopen = r));
+  // 建连失败、被关闭也要能退出等待，由外层 waitFor 限时重试。
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 2000);
+    c.onopen = c.onerror = c.onclose = () => { clearTimeout(timer); resolve(); };
+  });
   for (let i = 0; i < 40 && !msgs.some((m) => m.t === 'state'); i++) await sleep(50);
   c.close();
   return msgs.find((m) => m.t === 'state') ?? {};
@@ -89,7 +102,7 @@ const USER_DATA = path.join(tmp, 'userdata');
 const appEnv = { ERRAND_USER_DATA: USER_DATA, ERRAND_FAKE_LOGIN_ITEM: '1', HOME, PATH: cleanPath, ERRAND_URL: `${B}/`, ERRAND_NO_APP_UPDATE: '1', ERRAND_VERSION_FETCH_MS: '3000', LANG: 'zh_CN.UTF-8', TMPDIR: os.tmpdir(),
   // Windows：系统必需的变量照给，用户目录换成临时的（没有 .claude、.errand）
   ...(IS_WIN ? { SystemRoot: process.env.SystemRoot, windir: process.env.windir, ComSpec: process.env.ComSpec, TEMP: os.tmpdir(), TMP: os.tmpdir(), USERPROFILE: HOME, APPDATA: path.join(HOME, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(HOME, 'AppData', 'Local'), ERRAND_IGNORE_GIT_AGENT: '1' } : {}) };
-const appProc = spawn(exe, args, { env: appEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+const appProc = launchDesktop(tmp, exe, args, { env: appEnv, stdio: ['ignore', 'pipe', 'pipe'] });
 let alog = '';
 appProc.stdout.on('data', (d) => (alog += d));
 appProc.stderr.on('data', (d) => (alog += d));
@@ -121,9 +134,22 @@ const visible = (sel) => ev(`(() => { const e = document.querySelector(${JSON.st
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const text = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ''`);
 
+/** 第一次打开是网页的登录页：从那儿点“用 6 位数接这台电脑”（等于 errandDesktop.openSettings('pair')）打开本机页 */
+async function openPairPage() {
+  const t = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${dport}/json`)).json()).find((x) => x.type === 'page' && x.url.startsWith(B)), '网页', 40_000);
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  await waitFor(() => new Promise((r) => {
+    ws.onmessage = (e) => r(JSON.parse(e.data).result?.result?.value === true);
+    ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `(() => { const b = document.querySelector('.code-entry button'); b?.click(); return !!b; })()`, returnByValue: true } }));
+  }), '“用 6 位数接这台电脑”', 40_000);
+  ws.close();
+}
+
 try {
+  await openPairPage();
   await attach();
-  check(await waitFor(() => visible('#p-pairing'), '配对页'), '首次打开：直接到配对（只看网页在底下一行）');
+  check(await waitFor(() => visible('#p-pairing'), '配对页', 40000), '登录页点“用 6 位数接这台电脑”：进配对页');
   const code = (await waitFor(async () => { const t = (await text('#code')).replace(/\s/g, ''); return /^\d{6}$/.test(t) && t; }, '配对码')).replace(/\s/g, '');
   check(/^\d{6}$/.test(code) && (await ev(`document.querySelector('#qr').src.startsWith('data:image')`)), '出 6 位配对码和二维码', code);
   // 假手机：看信息、确认

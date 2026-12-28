@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskInfo } from '../../shared/protocol';
-import { WAIT_WAKE, bgWaitText, taskList, waitWakeStep, wakeCount, wakeDone, type WakeView } from './waitwake';
+import { WAIT_WAKE, bgWaitText, taskList, timerPending, waitWakeStep, wakeCount, wakeDone, type WakeView } from './waitwake';
 
 const MIN = 60_000;
 const cfg = { ...WAIT_WAKE, afterMs: 5 * MIN, parkedAfterMs: 30 * MIN, maxWakes: 3 };
@@ -20,7 +20,7 @@ test('复现 16:00：没有停靠的进程，一轮结束 5 分钟后叫醒（�
   assert.match(a.text, /等 GitHub Release 构建 49084356785 跑完/);
   assert.match(a.text, /没有留着的进程会叫醒你/);
   assert.match(a.text, /前台轮询/);
-  assert.match(a.note, /系统叫它查结果接着做/);
+  assert.match(a.note, /系统已自动查结果接着做/);
 });
 
 test('停靠着等后台任务（完成会自己醒）：30 分钟内不叫，过了叫一次（命令可能卡住）', () => {
@@ -76,7 +76,7 @@ test('后台任务结束了、工人没接着处理（电脑端报 bgLost ended�
   assert.match(a!.text, /until gh run view 49084356785/);
   assert.match(a!.text, /已完成/);
   assert.match(a!.text, /没有接着处理/);
-  assert.match(a!.note, /^工人上一轮留在后台的/);
+  assert.match(a!.note, /^事项上一轮留在后台的/);
 });
 
 test('电脑端重启 / 进程没了（gone）：叫醒时说明后台任务停了，要的话重新启动', () => {
@@ -101,7 +101,35 @@ test('停靠着等后台任务：有动静（lastAt）就从动静算起；15 �
 test('看板 / 负责 AI 看到的后台等待说明', () => {
   const fmt = (ts: number) => `@${(ts - T0) / MIN}`;
   assert.match(bgWaitText({ parked: { bg: 1, crons: 0, at: T0 + MIN, tasks: [build] } }, fmt)!, /^在等后台任务：「until gh run view.*@0 开始/);
-  assert.match(bgWaitText({ bgLost: { why: 'ended', tasks: [build], at: T0 } }, fmt)!, /后台任务结束了、工人还没接着处理/);
+  assert.match(bgWaitText({ bgLost: { why: 'ended', tasks: [build], at: T0 } }, fmt)!, /后台任务结束了、还没接着处理/);
   assert.equal(bgWaitText({}, fmt), undefined);
   assert.equal(taskList([{ desc: '', type: 'local_agent', since: 0, status: 'failed' }]), '「local_agent」（失败了）');
+});
+
+// ---------- 事项上挂着定时（12-23 #517：等 wk2lcoj / wk2mir8，18:07、18:18 还被空叫） ----------
+
+test('事项上有没到点的定时：说在等的不叫；定时响过、看完了，从那时起 5 分钟还没人接才叫', () => {
+  const timer = { reason: '定时回头看 wk2lcoj（12-24 09:45）和 wk2mir8（12-24 18:10）', since: T0 };
+  assert.ok(waitWakeStep(v({ now: T0 + 6 * MIN, waiting: timer }), cfg), '没挂定时：照旧叫');
+  for (const m of [6, 17, 60, 15 * 60]) assert.equal(waitWakeStep(v({ now: T0 + m * MIN, waiting: timer, timer: true, timerAt: T0 + m * MIN }), cfg), undefined, `${m} 分钟`);
+  const gone = T0 + 940 * MIN;
+  assert.equal(waitWakeStep(v({ now: gone + 4 * MIN, waiting: timer, timerAt: gone }), cfg), undefined, '刚响过：先让 Awen 处理');
+  assert.equal(waitWakeStep(v({ now: gone + 5 * MIN, waiting: timer, timerAt: gone }), cfg)?.kind, 'waiting', '响过没人接：兜底叫');
+});
+
+test('挂着定时，但后台任务断了 / 停靠太久：照叫', () => {
+  const lost = { why: 'gone' as const, tasks: [build], at: T0 };
+  assert.equal(waitWakeStep(v({ now: T0 + 2 * MIN, bgLost: lost, timer: true, timerAt: T0 + 2 * MIN }), { ...cfg, lostAfterMs: MIN })?.kind, 'lost');
+  assert.equal(waitWakeStep(v({ now: T0 + 31 * MIN, parked: { bg: 1, crons: 0, at: T0 }, timer: true, timerAt: T0 + 31 * MIN }), cfg)?.kind, 'parked');
+});
+
+test('timerPending：只认挂在这个事项上的；回头看、一次性 / 重复定时、响了还没看完的都算', () => {
+  const none = { wakes: [], due: [] };
+  assert.equal(timerPending('t1', none), false);
+  assert.equal(timerPending('t1', { ...none, followUps: [] }), false);
+  assert.equal(timerPending('t1', { ...none, followUps: [{ id: 'f1' }] }), true);
+  assert.equal(timerPending('t1', { ...none, wakes: [{ taskId: 't1' }] }), true);
+  assert.equal(timerPending('t1', { ...none, due: [{ taskId: 't1' }] }), true);
+  assert.equal(timerPending('t1', { wakes: [{ taskId: 't2' }, {}], due: [{}] }), false, '别的事项 / 没挂事项的定时不算');
+  assert.equal(timerPending(undefined, { wakes: [{}], due: [{}] }), false);
 });

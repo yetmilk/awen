@@ -336,7 +336,7 @@ Object.assign(SETTINGS_UI_ACTIONS, {
     rtDo({ t: 'routing_adopt', all: true }, (d) => `已采纳 ${d.changed ?? 0} 项改动；还可以在表里逐行改`);
   },
   'rt-factory': () =>
-    setConfirm('恢复出厂推荐？', '恢复出厂推荐', `只恢复各类活的出厂推荐。Awen、负责 AI 和整理记忆的默认模型不变。`, () => rtDo({ t: 'routing_reset' }, '已恢复出厂推荐')),
+    setConfirm('恢复出厂推荐？', '恢复出厂推荐', `只恢复各类活的出厂推荐。Awen、事项和整理记忆的默认模型不变。`, () => rtDo({ t: 'routing_reset' }, '已恢复出厂推荐')),
   'rt-connect': () => (location.hash = '#/settings/models'),
   'rt-pick': (el) => rtPicker(el.dataset.role),
 });

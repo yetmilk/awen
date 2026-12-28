@@ -392,7 +392,7 @@ export class UnityGate {
   }
 
   private describe(p: UnityProc, l: Lease) {
-    return `工人「${l.label}」的 Unity（${p.projectPath ? `${path.basename(p.projectPath)}，` : ''}pid ${p.pid}）`;
+    return `事项「${l.label}」的 Unity（${p.projectPath ? `${path.basename(p.projectPath)}，` : ''}pid ${p.pid}）`;
   }
 
   /** 发退出信号；还没退出前照样算这个工人的（见 closing） */

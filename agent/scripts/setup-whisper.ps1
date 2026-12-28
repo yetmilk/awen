@@ -5,6 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $agent = Split-Path $PSScriptRoot -Parent
 $dir = Join-Path $agent '.local\whisper'
+if (Test-Path (Join-Path $agent 'agent.mjs')) { $dir = Join-Path $HOME '.awen\whisper' }
 $py = Join-Path $dir 'venv\Scripts\python.exe'
 New-Item -ItemType Directory -Force $dir | Out-Null
 

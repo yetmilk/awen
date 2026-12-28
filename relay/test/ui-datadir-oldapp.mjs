@@ -100,7 +100,7 @@ try {
     await click('a.sg-row', '硬盘和文件位置');
     check(await waitText('文件放在哪个盘'), `${tag} 进数据目录页`);
     const t = await text();
-    check(t.includes('这台电脑的桌面 App 是旧版（2026.1214.4）') && t.includes('Windows 上 App 外壳不会自动更新') && t.includes('迁移照样能用'), `${tag} 提示桌面 App 是旧版、迁移照样能用`, t.slice(0, 500));
+    check(t.includes('这台电脑的桌面 App 是旧版（2026.1214.4）') && t.includes('Awen 会自动更新它') && t.includes('迁移照样能用'), `${tag} 提示桌面 App 是旧版、迁移照样能用`, t.slice(0, 500));
     check(await ev(`document.querySelector('.dd-oldapp a')?.getAttribute('href')`) === '/download/win', `${tag} 带 Windows 安装包下载链接 /download/win`);
     check(!(await ev(`document.querySelector('.dd-go').disabled`)), `${tag} 不拦迁移：迁移按钮能点`);
     await shot(`datadir-oldapp-${tag}-1`);

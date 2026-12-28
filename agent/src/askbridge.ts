@@ -10,22 +10,25 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { SessionEventBody } from '../../shared/protocol';
 import { LEAD_MCP_SRC, startBridge, type BridgeTool, type ToolResult } from './leadcodex';
+import { SAVE_TOOL } from './savefile';
+import { asNode } from './nodeenv';
 
 type Emit = (e: SessionEventBody) => void;
 
 const str = (v: unknown) => String(v ?? '').trim();
 
 export const ASK_AWEN_DESC =
-  '把一件事交给 Awen（用户的总管：能重启 / 更新电脑端、切换模型账号、跨事项协调，也能把事放进用户的“待你处理”并提醒用户的手机）。马上叫醒 Awen，不结束这一轮，可以接着干活。Awen 的回复、或用户在“待你处理”里点的按钮，会作为下一条消息发给你。同一个 id 再调用是更新那一件。';
+  '把一件事交给 Awen（用户的总管：能重启 / 更新电脑端、切换模型账号、跨事项协调、在主聊天接手处理与确认，也能把事放进用户的“待你处理”并提醒用户的手机），项目事项与普通对话/讨论事项均可用。马上叫醒 Awen，不结束这一轮，可以接着干活。Awen 的回复、或用户在“待你处理”里点的按钮，会作为下一条消息发给你。同一个 id 再调用是更新那一件。有跨事项协调、Awen 产品反馈/bug、或想让主聊天 Awen 知道并顺手处理的提醒，kind 写 note：她看过会处理或留回执，不打扰当前事项；只写在回复里，主聊天不一定看得到。';
 export const ASK_AWEN_SCHEMA = {
-  id: z.string().describe('这一件的 id（自己起，比如 builda-auth-1）；同一个 id 再调用就是更新'),
-  kind: z.enum(['auth', 'act', 'decision', 'accept', 'machine', 'stuck']).describe('auth 要用户授权 / 登录；act 要用户本人动手；decision 要用户拍板；accept 要用户验收；machine 要动电脑端（重启、更新、切换模型账号）；stuck 卡住了'),
+  id: z.string().describe('这一件的 id（自己起，比如 demoapp-auth-1）；同一个 id 再调用就是更新'),
+  kind: z.enum(['auth', 'act', 'decision', 'accept', 'machine', 'stuck', 'note']).describe('auth 要用户授权 / 登录；act 要用户本人动手；decision 要用户拍板；accept 要用户验收；machine 要动电脑端（重启、更新、切换模型账号）；stuck 卡住了；note 给 Awen 提个醒（不用用户处理的）'),
   title: z.string().describe('一句话：要办什么'),
   text: z.string().optional().describe('补充说明'),
   url: z.string().optional().describe('要打开的链接（授权页、登录页等）'),
   code: z.string().optional().describe('授权码、验证码等要核对或输入的码'),
   options: z.array(z.string()).optional().describe('1–4 个按钮文字（每个不超过 12 个字）'),
   recommend: z.string().optional().describe('推荐 options 里的哪一个（原样写选项文字）'),
+  effects: z.array(z.string()).optional().describe('和 options 一一对应：用户点完会怎样，写给没看过过程的他看'),
   expires_in_sec: z.number().optional().describe('多少秒后过期（授权码、登录链接这类有时效的）'),
   media: z.array(z.string()).optional().describe('要给用户看的截图 / 视频（工作目录里的路径，最多 3 个）'),
 };
@@ -34,7 +37,7 @@ export const WITHDRAW_ASK_SCHEMA = {
   id: z.string().describe('ask_awen 时用的 id'),
   reason: z.string().optional().describe('为什么撤回（一句话）'),
 };
-const AWEN_KINDS = ['auth', 'act', 'decision', 'accept', 'machine', 'stuck'] as const;
+const AWEN_KINDS = ['auth', 'act', 'decision', 'accept', 'machine', 'stuck', 'note'] as const;
 
 /** ask_awen：校验、发 awen_ask 事件 */
 export function askAwen(a: Record<string, unknown>, emit: Emit): ToolResult {
@@ -45,6 +48,7 @@ export function askAwen(a: Record<string, unknown>, emit: Emit): ToolResult {
   const options = Array.isArray(a.options) ? a.options.map((o) => str(o).slice(0, 40)).filter(Boolean).slice(0, 4) : [];
   const media = Array.isArray(a.media) ? a.media.map((o) => str(o).slice(0, 500)).filter(Boolean).slice(0, 3) : [];
   const rec = str(a.recommend).slice(0, 40);
+  const effects = Array.isArray(a.effects) ? a.effects.map((o) => str(o).slice(0, 160)) : [];
   emit({
     kind: 'awen_ask', id: i, ask: kind, title: t.slice(0, 120),
     ...(str(a.text) ? { text: str(a.text).slice(0, 1500) } : {}),
@@ -52,6 +56,7 @@ export function askAwen(a: Record<string, unknown>, emit: Emit): ToolResult {
     ...(str(a.code) ? { code: str(a.code).slice(0, 60) } : {}),
     ...(options.length ? { options } : {}),
     ...(rec && options.includes(rec) ? { recommend: rec } : {}),
+    ...(effects.length && effects.length === options.length && effects.every(Boolean) ? { effects } : {}),
     ...(Number(a.expires_in_sec) > 0 ? { expiresInSec: Math.round(Number(a.expires_in_sec)) } : {}),
     ...(media.length ? { media } : {}),
   });
@@ -80,33 +85,44 @@ export interface AskMcp {
   close: () => Promise<void>;
 }
 
-/** 起本轮的工具桥，MCP 脚本写进 dir；本轮结束调 close() */
-export async function startAskMcp(dir: string, emit: Emit): Promise<AskMcp> {
-  const bridge = await startBridge(ASK_TOOLS, async (name, args) => (name === 'ask_awen' ? askAwen(args, emit) : withdrawAsk(args, emit)));
+/** 起本轮的工具桥，MCP 脚本写进 dir本轮结束调 close() */
+export const startAskMcp = (dir: string, emit: Emit) =>
+  startToolMcp(dir, ASK_TOOLS, async (name, args) => (name === 'ask_awen' ? askAwen(args, emit) : withdrawAsk(args, emit)));
+
+/** 只读查询的：只有 save_file（savefile.ts） */
+export const startSaveMcp = (dir: string, save: (a: Record<string, unknown>) => Promise<ToolResult>) => startToolMcp(dir, [SAVE_TOOL], (_name, args) => save(args));
+
+async function startToolMcp(dir: string, tools: BridgeTool[], call: (name: string, args: Record<string, unknown>) => Promise<ToolResult>): Promise<AskMcp> {
+  const bridge = await startBridge(tools, call);
   const mcp = path.join(dir, 'ask-mcp.mjs');
   fs.writeFileSync(mcp, LEAD_MCP_SRC);
-  return { command: process.execPath, args: [mcp], env: { ERRAND_LEAD_URL: bridge.url, ERRAND_LEAD_TOKEN: bridge.token }, close: bridge.close };
+  return { command: process.execPath, args: [mcp], env: { ...asNode(), ERRAND_LEAD_URL: bridge.url, ERRAND_LEAD_TOKEN: bridge.token }, close: bridge.close };
 }
 
 const tomlStr = (s: string) => JSON.stringify(s);
 
 /** Codex 的 -c 参数（工具预先放行：app-server / exec 的审批策略下都不卡确认） */
-export function codexAskArgs(m: Pick<AskMcp, 'command' | 'args' | 'env'>): string[] {
+export function codexAskArgs(m: Pick<AskMcp, 'command' | 'args' | 'env'>, tools = ASK_TOOLS): string[] {
   const args = ['-c', `mcp_servers.errand.command=${tomlStr(m.command)}`, '-c', `mcp_servers.errand.args=[${m.args.map(tomlStr).join(',')}]`];
   for (const [k, v] of Object.entries(m.env)) args.push('-c', `mcp_servers.errand.env.${k}=${tomlStr(v)}`);
   args.push('-c', 'mcp_servers.errand.startup_timeout_sec=20');
-  for (const t of ASK_TOOLS) args.push('-c', `mcp_servers.errand.tools.${t.name}.approval_mode="approve"`);
+  for (const t of tools) args.push('-c', `mcp_servers.errand.tools.${t.name}.approval_mode="approve"`);
   return args;
 }
 
 /** Gemini：在 dir 下写 .agents/mcp_config.json，返回 --add-dir 要加的目录 */
 export function geminiAskDir(dir: string, m: Pick<AskMcp, 'command' | 'args' | 'env'>): string {
   const ws = path.join(dir, 'ws');
+  geminiMcpConfig(ws, m, ASK_TOOLS);
+  return ws;
+}
+
+/** 在工作区目录 ws 下写 .agents/mcp_config.json */
+export function geminiMcpConfig(ws: string, m: Pick<AskMcp, 'command' | 'args' | 'env'>, tools: BridgeTool[], timeoutSeconds = 60) {
   fs.mkdirSync(path.join(ws, '.agents'), { recursive: true });
-  const names = ASK_TOOLS.map((t) => t.name);
+  const names = tools.map((t) => t.name);
   fs.writeFileSync(
     path.join(ws, '.agents', 'mcp_config.json'),
-    JSON.stringify({ mcpServers: { errand: { command: m.command, args: m.args, env: m.env, enabledTools: names, tools: Object.fromEntries(names.map((n) => [n, { eager: true }])), timeoutSeconds: 60 } } }, null, 2),
+    JSON.stringify({ mcpServers: { errand: { command: m.command, args: m.args, env: m.env, enabledTools: names, tools: Object.fromEntries(names.map((n) => [n, { eager: true }])), timeoutSeconds } } }, null, 2),
   );
-  return ws;
 }

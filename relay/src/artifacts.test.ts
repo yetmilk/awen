@@ -212,3 +212,28 @@ test('入口列表：按会话查到所属事项的全部稿，含归入事项�
   assert.deepEqual((await call('?session=w9')).artifacts, [], '事项里的稿不会从不相干的会话漏出来');
   assert.match((await call(`/${early.id}/implement`, { v: 1 })).text, /把这一版做进项目里。/);
 });
+
+test('htmlKind：区分交互设计稿（draft）与清单 / 报告 / 视频索引类普通 HTML（page）', async () => {
+  const { artifactView, htmlKind } = await import('./artifacts');
+  // 典型的清单 / 报告 / 视频索引 → page
+  assert.equal(htmlKind({ name: 'out/index.html', title: '视频清单', html: '<!doctype html><title>视频清单</title><ul><li>a.mp4</li></ul>' }), 'page');
+  assert.equal(htmlKind({ name: 'out/index.html', title: '狼王动捕对比', html: '<!doctype html><title>狼王动捕对比</title><table><tr><td>v1.mp4</td><td>v2.mp4</td></tr></table>' }), 'page');
+  assert.equal(htmlKind({ name: 'out/view.html', title: '动作预览', html: '<!doctype html><video src="a.mp4" controls></video>' }), 'page');
+  assert.equal(htmlKind({ name: 'out/qa-report.html', title: '回归结果', html: '<!doctype html><h1>回归结果</h1>' }), 'page');
+  assert.equal(htmlKind({ name: 'out/index.html', title: '狼王动捕对比', html: '<!doctype html><p>1. 慢跑</p>', companionVideo: true }), 'page');
+  assert.equal(htmlKind({ name: 'out/home.html', title: '首页', html: '<!doctype html><meta name="errand-kind" content="report"><h1>首页</h1>' }), 'page');
+
+  // 真正的交互设计稿 → draft
+  assert.equal(htmlKind({ name: 'out/宣传页改版.html', title: '宣传页改版', html: '<!doctype html><h1>宣传页改版</h1>' }), 'draft');
+  assert.equal(htmlKind({ name: 'out/home.html', title: '记账首页', caption: '最简单的列表 + 记一笔', html: '<!doctype html><button>记一笔</button>' }), 'draft');
+  assert.equal(htmlKind({ name: 'out/report-ui.html', title: '报表页面交互稿', html: '<!doctype html><h1>数据报表</h1>' }), 'draft');
+  assert.equal(htmlKind({ name: 'out/report.html', title: '报表', html: '<!doctype html><meta name="errand-kind" content="draft"><h1>报表</h1>' }), 'draft');
+  assert.equal(htmlKind({ name: 'out/Ledger.tsx', title: '记账首页 React', html: '<!doctype html><meta name="generator" content="errand-tsx"><div id="root"></div>', companionVideo: true }), 'draft');
+
+  // ArtifactStore 存下 docKind 并透给 artifactView
+  const s = new ArtifactStore(tmp());
+  const { rec: pageRec } = s.add({ acc: 'u', taskId: 't1', sessionId: 'w1', title: '视频清单', name: 'out/index.html', html: '<!doctype html><video src="a.mp4"></video>' });
+  const { rec: draftRec } = s.add({ acc: 'u', taskId: 't1', sessionId: 'w1', title: '首页改版', name: 'out/home.html', html: '<!doctype html><h1>首页</h1>' });
+  assert.equal(artifactView('k', pageRec).docKind, 'page');
+  assert.equal(artifactView('k', draftRec).docKind, undefined);
+});

@@ -169,7 +169,14 @@ const histLen = () => ev('history.length');
 const appBack = async () => { const r = await ev('window.errandHandleBack()'); await sleep(900); return r; };
 const hBack = async () => { await ev('history.back(); 1'); await sleep(900); };
 const at = async (p, name) => { const [pg, h] = [await page(), await hash()]; check(pg === p, `${name}：到${p}`, `${h} ${pg}`); };
-const openTask = () => tap('.task-home a[href^="#/t/"], .task-home .tline');
+/** 点事项列表里不是 C 的一件（后面要跳去 C）；停下的收着，先点开（quietlist.js） */
+const openTask = async () => {
+  const other = `.task-home .tline:not([href$="${st.tasks.C}"])`;
+  await ev(`document.querySelector(${JSON.stringify(other)}) || document.querySelectorAll('.task-home .qt-fold[aria-expanded="false"]').forEach((b) => b.click()); 1`);
+  await sleep(300);
+  await ev(`document.querySelector(${JSON.stringify(other)})?.scrollIntoView({ block: 'center' }); 1`);
+  return tap(other);
+};
 
 for (const kind of ['new', 'old', 'browser']) {
   console.log(`\n=== ${kind === 'old' ? '旧版 App 1.0' : kind === 'new' ? '新版 App' : '手机浏览器'} ===`);

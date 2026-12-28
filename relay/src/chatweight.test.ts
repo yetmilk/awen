@@ -51,3 +51,10 @@ test('提到的会话在等你选：选项放在卡片上；没在等了就空�
   assert.match(W.pendOptsHtml('s1', { pending: undefined }), /hidden/);
   assert.match(W.pendOptsHtml('s1', { archivedAt: 1, pending: { options: ['A'] } }), /hidden/);
 });
+
+test('没验证的、要你留意的、带按钮时最后那段问话，不折进完整汇报', () => {
+  const p = W.pickMust('改了三处。\n\n没验证的：\n\n- 没真跑一个 Codex 事项\n\n细节一堆。\n\n要不要接着修？', true);
+  assert.equal(p.keep, '没验证的：\n\n- 没真跑一个 Codex 事项\n\n要不要接着修？');
+  assert.equal(p.rest, '改了三处。\n\n细节一堆。');
+  assert.equal(W.pickMust('普通一段。\n\n又一段。', false).keep, '');
+});

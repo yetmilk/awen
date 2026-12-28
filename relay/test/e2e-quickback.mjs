@@ -1,7 +1,7 @@
 // 端到端：快速查询的结果交给 Awen 消化后再跟用户说（relay/src/quickback.ts，用户 12-20）。
 // 电脑端带 quick_back：查完不往聊天里发“查到了”，Awen 会话里记一条看不见的 quick_back，叫醒 Awen 跑一轮（输入带完整结果）；
 // 她 post_message 了就算回过；没说没动照模板发；出错再交一轮、到上限照模板；两个查询先后结束各交一次、不丢不重复；
-// 只读办不了自动转事项的也交给她（带事项）。真 relay + 假电脑端 / 假网页，不跑模型。
+// 只读办不了自动转事项的不叫醒她。真 relay + 假电脑端 / 假网页，不跑模型。
 // 用法（在仓库根目录）：node relay/test/e2e-quickback.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ let ok = 0, bad = 0;
 const check = (cond, name, extra) => { if (cond) { ok++; console.log('✔', name); } else { bad++; console.log('✘', name, extra ?? ''); } };
 for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/api/version`); break; } catch { await sleep(200); } }
 
-const FEATURES = ['projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'lead', 'secretary', 'help', 'ship', 'mem', 'sec_handled', 'readonly_query', 'quick_back'];
+const FEATURES = ['projects', 'report_status', 'worktree', 'files', 'supervisor', 'sup_memory', 'orchestration', 'sup_chat', 'lead', 'secretary', 'help', 'ship', 'mem', 'sec_handled', 'readonly_query', 'quick_back', 'sec_results'];
 const msgs = [];
 const replies = new Map();
 const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=agtok-123456`);
@@ -112,6 +112,26 @@ try {
   await sleep(300);
   check(!msgs.some(secUser) && quickSays(a).length === 0 && quickSays(b).length === 0, '都回过了，没有重复、没有模板');
 
+  // 两条查询在同一轮未结束时返回，下一轮一次交接，只确认第一条。
+  const [x, y] = await ask('查询两份版本', ['中转版本', '电脑版本']);
+  csend({ t: 'sup_send', text: '先看中转版本' });
+  const foreground = await waitFor(secUser, '插话');
+  answer(x, '中转版本甲');
+  answer(y, '电脑版本乙');
+  await call(foreground.roundId, 'post_message', { title: '收到' });
+  done(foreground.roundId);
+  const pair = await waitFor(secUser, '两份回传');
+  check(pair.background && pair.prompt.includes('## 回传核对') && !pair.delta, '纯后台收到两份结果，不接前台长会话');
+  const partial = await call(pair.roundId, 'post_message', { title: '中转版本甲', results: [x], finished: true });
+  check(partial.data?.remainingResults?.[0] === y && !partial.data.end, '回传未全部处理，不能提前收工');
+  done(pair.roundId);
+  const remaining = await waitFor(secUser, '剩余回传');
+  check(remaining.prompt.includes('### 查询 ' + y) && !remaining.prompt.includes('### 查询 ' + x), '只有未确认的一条重新交回');
+  const finished = await call(remaining.roundId, 'post_message', { title: '电脑版本乙', finished: true });
+  check(finished.data?.end, '明确办完后省掉下一次模型调用');
+  done(remaining.roundId);
+  await sleep(150);
+
   // ---------- 3. 她那一轮没说话也没动作：照模板发，不石沉大海 ----------
   [s1] = await ask('看下 LICENSE', ['LICENSE 是什么协议']);
   answer(s1, 'MIT 协议。');
@@ -134,22 +154,18 @@ try {
   check(quickSays(s1).length === 1 && /node_modules/.test(quickSays(s1)[0].detail ?? ''), '两轮都出错：照模板发');
   check(!allEvents().some((e) => e.kind === 'notice' && /没办成/.test(e.text)), '只是消化查询的那一轮出错：不提示“这一轮我没办成”');
 
-  // ---------- 5. 只读办不了：自动转事项，也交给她（带事项），聊天里不直接贴模板 ----------
+  // ---------- 5. 只读办不了：自动转事项，不算结果，不叫醒她、聊天里不贴模板 ----------
   const nTasks = lastTasks().length;
   [s1] = await ask('登录页为什么没反应', ['登录页为什么点登录没反应']);
   ev(s1, { kind: 'status', state: 'running' });
   ev(s1, { kind: 'text', text: '【需要开事项】要改 login.js 第 88 行。\n已查到：按钮没有绑定事件。' });
   ev(s1, { kind: 'status', state: 'idle' });
   const work = await waitFor(runOf, '自动转成事项的执行会话');
-  r1 = await waitFor(secUser, '转了事项也叫醒 Awen');
+  await sleep(600);
   const T = lastTasks().find((t) => t.sessionIds?.includes(work.sessionId));
   check(lastTasks().length === nTasks + 1 && !!T, '开了一个事项');
-  check(r1.prompt.includes(`[task:${T?.id}]`) && /login\.js/.test(r1.prompt) && /自动转成事项/.test(r1.prompt), '交给她的结果写明已转成哪个事项、带已查到的');
+  check(!msgs.some(secUser) && allEvents().some((e) => e.kind === 'quick_back' && e.id === s1 && e.taskId === T?.id), '半路转成事项：不叫醒 Awen，只把状态行改成那个事项');
   check(quickSays(s1).length === 0, '聊天里不直接贴“转成事项”的模板');
-  await call(r1.roundId, 'post_message', { title: '登录按钮没绑事件，开了事项去修', tasks: [T.id] });
-  done(r1.roundId);
-  await sleep(300);
-  check(supMsgs().some((e) => (e.taskCards ?? []).includes(T.id) && /开了事项/.test(e.title)) && quickSays(s1).length === 0, '她自己说、带事项卡片，没有重复的模板');
   ev(work.sessionId, { kind: 'status', state: 'running' });
   ev(work.sessionId, { kind: 'status', state: 'idle' });
 } catch (err) {
@@ -159,7 +175,7 @@ try {
   relay.kill();
   ws.close();
   client.close();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${ok} 通过，${bad} 失败`);
   process.exit(bad ? 1 : 0);
 }

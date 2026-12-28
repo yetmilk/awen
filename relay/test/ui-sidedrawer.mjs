@@ -1,5 +1,5 @@
 // 真浏览器检查（本机 Chrome，无头）：左栏事项分组（方案 A“折叠”）和手机上的左栏抽屉（public/sidedrawer.js）。
-// 电脑：需要你一直列着，下面按项目分（项目组里是进行中的），已完成收成一行；整件事做完的直接收尾进「已完成」（没有「待关闭」了）；搜索能找到已完成的。
+// 电脑：（2026-12-22 首页红点减法）只按项目列没关闭的事项，没有「需要你」「已完成」分组；做完收尾的不在左栏，搜索能找到。
 // 手机：顶上的秘书 / 事项取消标签，当前电脑与 ☰ 同行，保留状态条；抽屉平时不占宽度，点 ☰ / 右滑展开，点空白 / 左滑 / 返回键 / 点进事项收起。
 // 截图写到 out/sidebar-live-*.png
 // 用法（在仓库根目录）：node relay/test/ui-sidedrawer.mjs relay
@@ -111,20 +111,15 @@ try {
   await sleep(1200);
 
   // ---------- 电脑 ----------
-  let need = await grp('需要你');
-  check(need.rows[0] === ask.id && need.tags[0] === '待答复', '电脑：等你回答的在「需要你」最前，标“待答复”', JSON.stringify(await side()));
-  check(ready.every((id) => !need.rows.includes(id)), '电脑：做完的不留在「需要你」', JSON.stringify(need));
+  // 2026-12-22 首页红点减法：左栏只按项目列没关闭的事项，没有「需要你」「已完成」分组、没有状态标签
+  const game = await grp('game');
+  check(!(await side()).some((x) => /^(需要你|已完成)/.test(x.h)) && !(await js(`!!document.querySelector('#side .side-gh, #side .side-gf, #side .side-tag')`)), '电脑：左栏没有「需要你」「已完成」分组，也没有状态标签', JSON.stringify(await side()));
   check(!(await side()).some((x) => /待关闭/.test(x.h)) && !(await js(`document.querySelector('#side').innerText.includes('待关闭')`)), '电脑：左栏没有「待关闭」分组', JSON.stringify(await side()));
-  check((await grp('game')).rows.join() === run.id && /进行中 1/.test((await grp('game')).h), '电脑：在干活的在项目「game」下，写着进行中 1', JSON.stringify(await side()));
-  let cl = await grp('已完成');
-  check(/^已完成 ?4/.test(cl.h) && !cl.rows.length, '电脑：做完的直接收尾进「已完成」，收成一行、写着几件', JSON.stringify(cl));
-  await click('#side [data-action=side-grp][data-g=closed]');
-  cl = await grp('已完成');
-  check(ready.every((id) => cl.rows.includes(id)), '电脑：点开「已完成」，刚做完的在里面', JSON.stringify(cl));
-  await click(`#side a.side-t[href="#/t/${ready[0]}"]`, 1500);
-  check(await js(`(() => { const d = document.querySelector('#tpanel iframe')?.contentDocument; return !!d?.defaultView.AwenDrawer && !d.querySelector('.dr-btn, #pagecheck-bar') && !document.querySelector('#pagecheck-bar'); })()`), '电脑：已打开的右侧分栏正常加载，没有菜单按钮或加载错误提示');
+  check(game.rows.includes(run.id) && game.rows.includes(ask.id) && /在跑 1 · 等你 1/.test(game.h), '电脑：在干活的、等你回答的都在项目「game」下，写着在跑 1 · 等你 1', JSON.stringify(await side()));
+  check([...ready, ...old].every((id) => !game.rows.includes(id)) && !(await js(`[...document.querySelectorAll('#side a.side-t')].some((a) => /${ready[0]}|${old[0]}/.test(a.getAttribute('href')))`)), '电脑：做完收尾的不在左栏列', JSON.stringify(game));
+  await click(`#side a.side-t[href="#/t/${run.id}"]`, 1500);
+  check((await js(`location.hash`)) === '#/t/' + run.id && !(await js(`!!document.querySelector('#pagecheck-bar')`)), '电脑：点左栏事项在主区打开，没有加载错误提示', await js(`location.hash`));
   await shot('out/sidebar-live-desk.png');
-  await click('#side [data-action=side-grp][data-g=closed]');
   await click('#side .side-search');
   await js(`(() => { const q = document.querySelector('#pal-q'); q.value = '相册'; q.dispatchEvent(new Event('input')); return 1; })()`);
   check(/旅行相册整理 · 已完成/.test(await js(`document.querySelector('#pal-list').innerText.replace(/\\s+/g, ' ')`)), '电脑：搜索能找到已完成的事项', await js(`document.querySelector('#pal-list').innerText`));
@@ -135,17 +130,17 @@ try {
   await cmd('Emulation.setTouchEmulationEnabled', { enabled: true });
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await js(`location.hash = '#/'; location.reload(); 1`); await sleep(3000);
-  check(await js(`!document.querySelector('.mtabs, .mtab') && ['.main-bar .cur-mbar .cur-mchip', '#board .board-bar', '.dr-btn'].every((s) => { const b = document.querySelector('#view ' + s)?.getBoundingClientRect(); return b && b.width > 0 && b.right <= innerWidth; })`), '手机：无双标签，菜单和当前电脑同排，状态条可见');
+  check(await js(`!document.querySelector('.mtabs, .mtab') && ['.main-bar .cur-mbar .cur-mchip', '#board .calm-bar', '.dr-btn'].every((s) => { const b = document.querySelector('#view ' + s)?.getBoundingClientRect(); return b && b.width > 0 && b.right <= innerWidth; })`), '手机：无双标签，菜单和当前电脑同排，状态条可见');
   check(!(await opened()) && (await sideRight()) <= 0 && (await js(`document.querySelector('#view').getBoundingClientRect().width === innerWidth`)), '手机：侧边栏默认收起，不占宽度');
   await shot('out/sidebar-live-phone-closed.png');
   await click('.dr-btn', 500);
   check((await opened()) && (await sideRight()) > 300, '手机：点 ☰ 展开');
-  check((await grp('需要你')).rows[0] === ask.id && /^已完成 ?4/.test((await grp('已完成')).h), '手机：侧边栏内容和电脑同一套分组', JSON.stringify(await side()));
+  check((await grp('game')).rows.includes(run.id) && !(await js(`!!document.querySelector('#side .side-gh, #side .side-gf')`)), '手机：侧边栏内容和电脑一样，按项目列', JSON.stringify(await side()));
   check(await js(`[...document.querySelectorAll('#side .side-t-row')].every((e) => e.getBoundingClientRect().height >= 44 && e.scrollWidth <= e.clientWidth + 1)`), '手机：每行至少 44 高，标签没被挤出去');
-  check(await js(`(() => { const b = document.querySelector('#side .side-tag').getBoundingClientRect(); return !!document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('a.side-t'); })()`), '手机：点状态标签也能打开事项');
   await shot('out/sidebar-live-phone-open.png');
-  await click('#side [data-action=side-grp][data-g=closed]');
-  check((await opened()) && (await grp('已完成')).rows.length === 4, '手机：点开分组不会收起侧边栏');
+  await click('#side [data-action=side-pg]');
+  check(await opened(), '手机：收起项目分组不会收起侧边栏');
+  await click('#side [data-action=side-pg]');
   await js(`document.elementFromPoint(370, 500).click(); 1`); await sleep(500);
   check(!(await opened()) && (await sideRight()) <= 0, '手机：点旁边空白收起');
   check(await js(`!document.querySelector('#side').innerHTML && !document.querySelector('#view').inert`), '手机：收起后清掉内容，页面恢复可点');
@@ -155,9 +150,8 @@ try {
   await click('.dr-btn'); check(await js(`window.errandHandleBack ? (errandHandleBack(), !document.body.classList.contains('drawer-open') && location.hash === '#/') : false`), '手机 App：返回键先收起侧边栏，不离开页面');
   await sleep(400);
   await click('.dr-btn', 500);
-  if (!(await grp('已完成')).rows.length) await click(`#side [data-action=side-grp][data-g=closed]`);
-  await click(`#side a.side-t[href="#/t/${old[0]}"]`, 1300);
-  check(!(await opened()) && (await js(`location.hash`)) === '#/t/' + old[0], '手机：点进旧事项，侧边栏自己收起');
+  await click(`#side a.side-t[href="#/t/${run.id}"]`, 1300);
+  check(!(await opened()) && (await js(`location.hash`)) === '#/t/' + run.id, '手机：点进事项，侧边栏自己收起');
   check((await js(`document.querySelector('.dr-n:not([hidden])')?.textContent`)) === '1', '手机：事项页的 ☰ 上有需要你的件数', await js(`document.querySelector('#view .bar').innerText`));
   check(await js(`!!document.querySelector('#view .back')`), '手机：事项页的返回键还在');
   await shot('out/sidebar-live-phone-task.png');

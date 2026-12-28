@@ -100,8 +100,7 @@ try {
   check(await clickBtn('开事项去做'), '在网页上点【开事项去做】');
   await sleep(1500);
   ms = await msgsBox();
-  const opened = ms[ms.length - 1];
-  check(/开了事项「打包并在家里Mac/.test(opened.text) && opened.card, '开了事项，出事项卡片', opened.text);
+  check(!ms.some((x) => /^开了事项「打包并在家里Mac/.test(x.text)), '点完聊天里不发回执');
   const runN = await waitFor((m) => m.t === 'sup_run' && m.role === 'lead', '新事项负责 AI');
   check(runN.prompt.includes(STEP) && /没装 Awen 桌面 App/.test(runN.prompt), '新事项负责 AI 拿到建议和原结论');
   done(runN.roundId);

@@ -10,7 +10,7 @@ export const SPAWN = {
   openPerTask: 5,
 };
 
-export interface SpawnSpec { title: string; text: string; goal?: string; project?: string }
+export interface SpawnSpec { title: string; text: string; goal?: string; project?: string; by?: 'user' | 'self'; why?: string }
 
 const str = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 
@@ -24,8 +24,8 @@ export function cleanSpawns(many: unknown, one?: unknown): SpawnSpec[] {
     const title = str(o.title, 80).replace(/\s*\n\s*/g, ' ');
     if (!title) continue;
     const text = str(o.text, 4000) || title;
-    const goal = str(o.goal, 1000), project = str(o.project, 80);
-    out.push({ title, text, ...(goal ? { goal } : {}), ...(project ? { project } : {}) });
+    const goal = str(o.goal, 1000), project = str(o.project, 80), why = str(o.why, 120), by = o.by === 'user' || o.by === 'self' ? o.by : undefined;
+    out.push({ title, text, ...(goal ? { goal } : {}), ...(project ? { project } : {}), ...(by ? { by } : {}), ...(why ? { why } : {}) });
     if (out.length >= SPAWN.perDecision) break;
   }
   return out;

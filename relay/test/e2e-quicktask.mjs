@@ -86,12 +86,10 @@ async function autoTask(text, question) {
   ev(q, { kind: 'text', text: `【需要开事项】要改东西才能查清：${question}\n已查到：线索 A。` });
   ev(q, { kind: 'status', state: 'idle' });
   const work = await waitFor(runOf, '自动转成事项的执行会话');
-  const r = await waitFor(secUser, '转了事项叫醒 Awen');
   const T = await until(() => lastTasks().find((t) => t.sessionIds?.includes(work.sessionId)));
   if (!T) throw new Error(`找不到自动开的事项（会话 ${work.sessionId}）\n${log.slice(-1500)}`);
-  await call(r.roundId, 'post_message', { title: '查不完，开了事项接着查', tasks: [T.id] });
-  done(r.roundId);
-  await sleep(300);
+  await sleep(500);
+  if (msgs.some(secUser)) throw new Error('半路转成事项不该叫醒 Awen'); // 12-23 聊天降噪：办完再交差
   return { q, work: work.sessionId, T };
 }
 /** 事项执行会话跑完一轮，报 report */
@@ -101,6 +99,7 @@ const finish = (sid, report, text = '') => {
   ev(sid, { kind: 'report', ...report });
   ev(sid, { kind: 'status', state: 'idle' });
 };
+const toldTask = (q) => !!lastTasks().find((t) => t.fromQuick === q)?.resultBack?.told;
 const taskBacks = (q) => backs().filter((e) => e.id === q && e.taskResult);
 
 try {
@@ -120,7 +119,7 @@ try {
   await call(r.roundId, 'post_message', { title: '登录按钮没绑事件', detail: 'login.js 第 88 行，事项里接着修。', tasks: [T.id] });
   done(r.roundId);
   await sleep(300);
-  check(!!sessionNow(q)?.quick?.back?.told && sessionNow(q)?.quick?.taskResult?.via === 'back', '记成已回过（查询上记了 taskResult）');
+  check(toldTask(q) && sessionNow(q)?.quick?.taskResult?.via === 'back', '记成已回过（查询上记了 taskResult）');
   check(quickSays(q).length === 0 && !msgs.some(secUser), '没有兜底模板、不再叫她');
 
   // ---------- 2. 同一个事项再做完一轮：不重复回传 ----------
@@ -151,7 +150,7 @@ try {
   await call(r.roundId, 'post_message', { title: '加好了 3 条待办', tasks: [T.id] });
   done(r.roundId);
   await sleep(1000);
-  check(!!sessionNow(q)?.quick?.back?.told && sessionNow(q)?.quick?.taskResult?.via === 'back', '回过了（taskResult 记一次）');
+  check(toldTask(q) && sessionNow(q)?.quick?.taskResult?.via === 'back', '回过了（taskResult 记一次）');
   check(quickSays(q).length === 0 && resultMsgs(T.id).length === 0, '没有兜底模板、也没有系统结果', JSON.stringify(supMsgs().slice(-3)));
   // 之后在事项里追问、又做完：按普通事项汇报，不再回传
   for (const m of msgs.filter(secUser)) done(m.roundId);
@@ -193,17 +192,13 @@ try {
     const w6 = (await waitFor(runOf, '自动转成事项的执行会话')).sessionId;
     const T6 = await until(() => lastTasks().find((t) => t.sessionIds?.includes(w6)));
     check(T6?.title === '缓存 TTL 修复', '转成的事项用查询 AI 起的精炼标题', T6?.title);
-    const r6 = await waitFor(secUser, '转了事项叫醒 Awen');
     finish(w6, { status: 'done', text: 'TTL 配成 0 了，CACHE-ROUND-END', goalDone: false });
-    await sleep(500);
-    await call(r6.roundId, 'post_message', { title: '开了事项接着查缓存' });
-    done(r6.roundId);
-    const r7 = await waitFor(secUser, '下一轮接着交事项结论', 40000);
-    check(r7.prompt.includes('CACHE-ROUND-END') && r7.prompt.includes(`查询 ${q6}`), '下一轮带上了事项结论（没被上一轮误记成回过）', r7.prompt.slice(-500));
+    const r7 = await waitFor(secUser, '交事项结论', 40000);
+    check(r7.prompt.includes('CACHE-ROUND-END') && r7.prompt.includes(`查询 ${q6}`), '带上了事项结论', r7.prompt.slice(-500));
     await call(r7.roundId, 'post_message', { title: '缓存 TTL 配成 0 了' });
     done(r7.roundId);
     await sleep(300);
-    check(!!sessionNow(q6)?.quick?.back?.told && quickSays(q6).length === 0, '回过了，没有兜底模板');
+    check(toldTask(q6) && quickSays(q6).length === 0, '回过了，没有兜底模板');
   }
 
   // ---------- 7. 说了整件事做完、Awen 那一轮出错：再交一轮；还出错照模板发“做完了”，全程不另发系统结果 ----------
@@ -230,7 +225,7 @@ try {
   relay.kill();
   ws.close();
   client.close();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${ok} 通过，${bad} 失败`);
   process.exit(bad ? 1 : 0);
 }

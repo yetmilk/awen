@@ -76,6 +76,9 @@ test('最后的 JSON 结论变成 report；needs_decision 选项不够当卡住'
   assert.equal((parseFinal('{"status":"done","message":"好了","goal_done":true}') as { goalDone?: boolean }).goalDone, true);
   assert.equal('goalDone' in parseFinal('{"status":"waiting","message":"等 CI","goal_done":true}')!, false);
   assert.deepEqual(parseFinal('{"status":"needs_decision","message":"选哪个","options":["A"],"tests":null,"commit":null,"deliverables":[]}'), { kind: 'report', status: 'blocked', text: '选哪个' });
+  const longMsg = '#1868 结单摘要：' + '已完成两仓验证与上线。'.repeat(60) + '\n\n#1874 最小改动方案：只改发版平台，不动规划脚本。';
+  assert.ok(longMsg.length > 500);
+  assert.equal((parseFinal(JSON.stringify({ status: 'needs_decision', message: longMsg, options: ['方案A', '方案B'] })) as { text: string }).text, longMsg);
   assert.equal(parseFinal('普通的话'), undefined);
 });
 
@@ -106,6 +109,7 @@ test('Codex 交的成品真的发出去：deliver 在 report 之前；没交成�
   assert.ok(part.ev.some((e) => e.kind === 'deliver'));
   assert.match(part.text, /没交成：out\/none\.html/);
   const boom = await run(['out/a.html'], async () => { throw new Error('磁盘满了'); });
+  assert.deepEqual(boom.ev.find(e => e.kind === 'deliver'), { kind: 'deliver', items: [], errors: ['磁盘满了'] });
   assert.match(boom.text, /^画好了主角立绘（有成品没交成：磁盘满了）$/);
 });
 
@@ -131,7 +135,7 @@ test('跑一轮（假 codex）：工具、回复、结论 report、结果；没�
   assert.equal(rep.text, '画好了主角立绘');
   assert.equal(rep.tests, '3 通过');
   const call = fake.calls()[0];
-  assert.match(call.input, /在 Awen 里干活[\s\S]*项目规则：用 PNG[\s\S]*generate_image[\s\S]*画主角$/);
+  assert.match(call.input, /在 Awen 的事项里[\s\S]*项目规则：用 PNG[\s\S]*generate_image[\s\S]*画主角$/);
   assert.equal(call.env.CODEX_API_KEY, null, 'ChatGPT 登录了就不给 Key');
   // 续聊：resume 上一轮的 thread，不再重复说明
   await runCodexTurn({ cfg: cfg(loggedIn()), cwd: tmp('work-'), model: 'gpt-6.2-sol', prompt: '再改改', resume: 'thr-1', signal: new AbortController().signal, emit: () => {}, cmd: fake.cmd });

@@ -124,6 +124,7 @@ export class RoutingHub {
         models: cleanModelLists(p.models),
         ...(p.id === 'google' && cleanGeminiQuota(p.quota) ? { quota: cleanGeminiQuota(p.quota) } : {}),
         ...(p.id === 'openai' && cleanPlanUsage(p.usage) ? { usage: cleanPlanUsage(p.usage) } : {}),
+        ...(typeof p.loginAt === 'number' && p.loginAt > 0 ? { loginAt: p.loginAt } : {}),
       }));
     this.providers.set(machineKey, clean);
   }

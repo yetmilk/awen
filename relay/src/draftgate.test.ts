@@ -41,3 +41,21 @@ test('认得出“按这版实现”的消息（带 implMarker），普通消息
   assert.ok(!isImplement('按这版实现'));
   assert.ok(!isImplement('[[交互稿实现 abc/1/0]] 后面还有字'));
 });
+
+test('清单 / 报告 / 与视频同轮交付的普通 HTML 不算待定稿交互稿', () => {
+  // 5 个视频 + 1 个视频清单 index.html（#653 场景）
+  const vids = [1, 2, 3, 4, 5].map((i) => ({ kind: 'video', id: `v${i}`, name: `out/v${i}.mp4` }));
+  const idx = { kind: 'html', id: 'idx1', version: 1, title: '视频清单', name: 'out/index.html' };
+  assert.deepEqual(draftsOfRound([ev(1, { kind: 'deliver', items: [...vids, idx] })]), []);
+
+  // 即使标题中性（不含“清单”），与视频同轮交付的普通 HTML 也不误触发定稿
+  const neutral = { kind: 'html', id: 'idx2', version: 1, title: '狼王动捕对比', name: 'out/index.html' };
+  assert.deepEqual(draftsOfRound([ev(1, { kind: 'deliver', items: [...vids, neutral] })]), []);
+
+  // 单独交付的测试报告 / 验收清单也不触发定稿
+  assert.deepEqual(draftsOfRound([ev(1, { kind: 'deliver', items: [{ kind: 'html', id: 'r1', version: 1, title: '验收报告', name: 'out/report.html' }] })]), []);
+
+  // 明确标明“交互稿”的仍然算待定稿
+  const realDraft = { kind: 'html', id: 'd1', version: 1, title: '登录页交互稿', name: 'out/login.html' };
+  assert.deepEqual(draftsOfRound([ev(1, { kind: 'deliver', items: [...vids, realDraft] })]), [{ id: 'd1', v: 1, title: '登录页交互稿' }]);
+});

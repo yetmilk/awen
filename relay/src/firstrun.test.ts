@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FirstRun, parseName, parseShip, readyMsg, shipMsg, SHIP_AUTO_RULE, type SharedPick, type SupMsg } from './firstrun';
+import { FirstRun, FIRST_WAIT_MS, firstNote, openingMsg, readyMsg, type SharedPick, type SupMsg } from './firstrun';
 import { SHIP_ASK_RULE } from './awendefaults';
 
-function setup(o: { isNew?: boolean; machines?: { name: string; projects: string[] }[]; own?: string[] | null; shared?: SharedPick[] } = {}) {
+function setup(o: { isNew?: boolean; machines?: { name: string; projects: string[] }[]; own?: string[] | null; shared?: SharedPick[]; canReply?: boolean } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fr-'));
-  const log = { posts: [] as SupMsg[], voices: [] as SupMsg[], mem: '', ship: undefined as boolean | undefined, finished: 0 };
+  const log = { posts: [] as SupMsg[], wakes: [] as string[], mem: '', ship: undefined as boolean | undefined, finished: 0, spoke: false };
   let ms = o.machines ?? [];
   let own: string[] | null = o.own === undefined ? ['Claude'] : o.own;
   const d = {
@@ -17,147 +17,137 @@ function setup(o: { isNew?: boolean; machines?: { name: string; projects: string
     shared: () => o.shared ?? [],
     dataDir,
     isNew: () => o.isNew ?? true,
-    username: () => 'zaicheng',
     machines: () => ms,
     memText: () => log.mem,
     memSet: (_: string, t: string) => { log.mem = t; },
     setShipAsk: (_: string, on: boolean) => { log.ship = on; },
     post: (_: string, b: SupMsg) => { log.posts.push(b); },
-    voice: (_: string, b: SupMsg) => { log.voices.push(b); },
+    wake: (_: string, note: string) => { log.wakes.push(note); },
+    spoke: () => log.spoke,
+    canReply: () => !!o.canReply,
     finish: () => { log.finished++; },
     readyDelayMs: 5,
   };
   return { fr: new FirstRun(d), log, d, setMachines: (x: typeof ms) => { ms = x; }, setOwn: (x: string[] | null) => { own = x; } };
 }
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-test('parseName：短的称呼认，长句 / 在交代事情的不认', () => {
-  assert.deepEqual(parseName('叫我在成'), { name: '在成' });
-  assert.deepEqual(parseName('老刘吧'), { name: '老刘' });
-  assert.deepEqual(parseName('你就叫我小刘就行。'), { name: '小刘' });
-  assert.deepEqual(parseName('随便叫'), { name: '' });
-  assert.equal(parseName('帮我看看 errand 这周改了啥'), null);
-  assert.equal(parseName('今天还有啥没弄完？'), null);
-  assert.equal(parseName(''), null);
-});
-
-test('parseShip：按钮和常见说法', () => {
-  assert.equal(parseShip('先问我'), 'ask');
-  assert.equal(parseShip('测试过了直接上'), 'auto');
-  assert.equal(parseShip('要问'), 'ask');
-  assert.equal(parseShip('不用问，直接上'), 'auto');
-  assert.equal(parseShip('好'), 'ask');
-  assert.equal(parseShip('帮我把登录页的按钮颜色改成绿色，然后部署一下'), null);
-});
-
-test('新账号：报到 → 称呼记进规矩 → 上线前先问 → 接电脑卡片', () => {
+test('开场不问问题：说能帮什么 + 接电脑卡片；上线前先问是默认，写进规矩', () => {
   const { fr, log } = setup();
   assert.equal(fr.start('a'), true);
   assert.equal(fr.start('a'), false, '发过不再发');
-  assert.match(log.posts[0].text, /我怎么称呼你/);
-  assert.deepEqual(log.posts[0].options?.map((x) => x.label), ['叫我zaicheng', '随便叫']);
-  assert.equal(fr.onUser('a', '叫我在成'), 'handled');
-  assert.match(log.mem, /叫我在成就行。/);
-  assert.equal(log.posts[1].firstRun?.rule, '叫我在成就行。');
-  assert.deepEqual(log.posts[1].options?.map((x) => x.label), ['先问我', '测试过了直接上']);
-  assert.equal(fr.onUser('a', '先问我'), 'handled');
+  assert.equal(log.posts.length, 1);
+  assert.equal(log.posts[0].firstRun?.pair, true);
+  assert.equal(log.posts[0].options, undefined);
+  assert.doesNotMatch(log.posts[0].text, /[？?]|怎么称呼|事项|执行 AI/);
   assert.equal(log.ship, true);
   assert.ok(log.mem.includes(SHIP_ASK_RULE));
-  assert.equal(log.posts[2].firstRun?.pair, true);
-  assert.equal(fr.step('a'), 'pair');
-  assert.equal(fr.onUser('a', '随便说一句'), 'pass', '到了接电脑这步就照常交给 Awen');
 });
 
-test('选“直接上”：shipAsk 关、写自己的规矩', () => {
+test('接电脑前说什么都留着：不当称呼、不写规矩，电脑接上后交给 Awen', async () => {
   const { fr, log } = setup();
   fr.start('a');
-  fr.onUser('a', '随便叫');
-  assert.match(log.mem, /不用特意称呼我/);
-  fr.onUser('a', '测试过了直接上');
-  assert.equal(log.ship, false);
-  assert.ok(log.mem.includes(SHIP_AUTO_RULE));
-});
-
-test('答非所问：不再追问，引到接电脑，这句留给电脑接上后的 Awen', () => {
-  const { fr, log } = setup();
-  fr.start('a');
-  assert.equal(fr.onUser('a', '帮我看看 errand 这周都改了啥，列个三五条'), 'keep');
-  assert.equal(log.posts.at(-1)?.firstRun?.pair, true);
-  assert.equal(fr.step('a'), 'pair');
-  assert.equal(log.ship, undefined, '没回答就不动 shipAsk');
-});
-
-test('电脑接上：交给 Awen 说“接上了”，附只看不改的小事，清掉 needsSetup；只说一次', async () => {
-  const { fr, log } = setup();
-  fr.start('a');
-  fr.onUser('a', '叫我在成');
-  fr.onUser('a', '先问我');
-  fr.machineReady('a', 'MacBook Pro', [{ name: 'errand' }, { name: 'MyGame' }]);
-  fr.machineReady('a', 'MacBook Pro', [{ name: 'errand' }, { name: 'MyGame' }]);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(log.voices.length, 1);
-  assert.match(log.voices[0].text, /MacBook Pro 接上了.*errand、MyGame/);
-  assert.deepEqual(log.voices[0].options?.map((x) => x.label), ['看看 errand 这周都改了啥']);
+  const mem = log.mem;
+  assert.equal(fr.onUser('a', '你有啥用'), 'keep');
+  assert.match(log.posts.at(-1)!.text, /留着了.*第一件就回你/);
+  assert.equal(fr.onUser('a', '不是，我是问你能干什么'), 'keep');
+  assert.equal(log.posts.at(-1)!.text, '也留着了。');
+  assert.equal(log.mem, mem, '规矩一个字没动');
+  fr.machineReady('a', 'MacBook Pro', [{ name: '普通对话', chat: true }, { name: '官网改版' }]);
+  fr.machineReady('a', 'MacBook Pro', [{ name: '普通对话', chat: true }, { name: '官网改版' }]);
+  await wait();
+  assert.equal(log.wakes.length, 1, '只叫醒一次');
+  assert.match(log.wakes[0], /「你有啥用」、「不是，我是问你能干什么」/);
+  assert.match(log.wakes[0], /官网改版/);
+  assert.doesNotMatch(log.wakes[0] + log.posts.at(-1)!.text, /普通对话/);
   assert.equal(log.finished, 1);
   assert.equal(fr.step('a'), 'done');
-  fr.machineReady('a', 'MacBook Pro', [{ name: 'errand' }]);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(log.voices.length, 1, '走完了不再说');
+  assert.equal(fr.onUser('a', '好'), 'pass');
 });
 
-test('先在电脑上配好才打开网页：答完第二个问题就直接交给 Awen', () => {
-  const { fr, log } = setup({ machines: [{ name: 'Win 台式机', projects: ['builda-workflow'] }] });
+test('她开口了就不发模板；一直没开口才照模板发一次', async () => {
+  const a = setup();
+  a.fr.start('a'); a.fr.machineReady('a', 'M', [{ name: '官网改版' }]); await wait();
+  const n = a.log.posts.length;
+  a.fr.tick(); assert.equal(a.log.posts.length, n, '还没到时间');
+  a.log.spoke = true; a.fr.tick(Date.now() + FIRST_WAIT_MS + 1); assert.equal(a.log.posts.length, n);
+  const b = setup();
+  b.fr.start('a'); b.fr.machineReady('a', 'M', [{ name: '官网改版' }]); await wait();
+  b.fr.tick(Date.now() + FIRST_WAIT_MS + 1); b.fr.tick(Date.now() + FIRST_WAIT_MS * 3);
+  assert.equal(b.log.posts.length, n + 1);
+  assert.deepEqual(b.log.posts.at(-1)!.options?.map((x) => x.label), ['看看 官网改版 哪里能改进']);
+});
+
+test('先在电脑上配好才打开网页：开场后直接叫醒 Awen，不给接电脑卡片', () => {
+  const { fr, log } = setup({ machines: [{ name: 'Win 台式机', projects: ['订单系统'] }] });
   fr.start('a');
-  fr.machineReady('a', 'Win 台式机', [{ name: 'builda-workflow' }]); // 还在问称呼：先不说
-  assert.equal(log.voices.length, 0);
-  fr.onUser('a', '叫我老刘');
-  fr.onUser('a', '先问我');
-  assert.equal(log.posts.at(-1)?.firstRun?.pair, undefined, '有电脑了不再给接电脑卡片');
-  assert.equal(log.voices.length, 1);
-  assert.match(log.voices[0].text, /Win 台式机 接上了/);
+  assert.equal(log.posts[0].firstRun?.pair, undefined);
+  assert.equal(log.wakes.length, 1);
   assert.equal(fr.step('a'), 'done');
 });
 
-test('老账号不走；状态存盘，重启后接着走', () => {
-  const old = setup({ isNew: false });
-  assert.equal(old.fr.start('a'), false);
-  assert.equal(old.fr.onUser('a', '叫我在成'), 'pass');
-  const { fr, d } = setup();
+test('有人共享型号、没接电脑也能回：照常交给 Awen', () => {
+  const { fr, log } = setup({ canReply: true });
   fr.start('a');
-  fr.onUser('a', '叫我在成');
-  const again = new FirstRun(d);
-  assert.equal(again.step('a'), 'ship');
-  assert.equal(again.start('a'), false);
+  assert.equal(fr.onUser('a', '你有啥用'), 'pass');
+  assert.equal(log.posts.length, 1);
 });
 
-// ---------- 模型三家平权 + 共享订阅（方案 A，docs/onboard-models-plan.md 第二节） ----------
-const LIU: SharedPick = { id: 'o1', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Air' };
+test('老账号不走；老版本停在问称呼 / 问上线的，当成等接电脑', () => {
+  const old = setup({ isNew: false });
+  assert.equal(old.fr.start('a'), false);
+  assert.equal(old.fr.onUser('a', '叫我小明'), 'pass');
+  const { d } = setup();
+  fs.writeFileSync(path.join(d.dataDir, 'firstrun.json'), JSON.stringify({ a: { step: 'name', at: 1 }, b: { step: 'ship', at: 1 } }));
+  const again = new FirstRun(d);
+  assert.equal(again.step('a'), 'pair');
+  assert.equal(again.step('b'), 'pair');
+  assert.equal(again.onUser('a', '帮我看看'), 'keep');
+});
 
-test('有人共享给你：“记下了”那句提一下谁共享了什么；对方用不了的不提', () => {
-  assert.match(shipMsg('r', false, [LIU, { ...LIU, id: 'o2', model: 'claude-sonnet-5-5' }]).text, /刘玉辰\*\*已经把他 MacBook Air 上的 claude-opus-5-5、claude-sonnet-5-5 共享给你了/);
-  assert.doesNotMatch(shipMsg('r', false, [{ ...LIU, problem: '对方电脑不在线' }]).text, /共享给你/);
-  assert.doesNotMatch(shipMsg('r', false).text, /共享给你/);
+test('一家模型都没接：给接模型卡，接好了再叫醒 Awen，之前说的话还在', async () => {
+  const { fr, log, setOwn } = setup({ own: [] });
+  fr.start('a');
+  fr.onUser('a', '帮我改个价');
+  fr.machineReady('a', 'M', [{ name: '官网改版' }]);
+  await wait();
+  assert.equal(log.posts.at(-1)!.firstRun?.models, true);
+  assert.equal(fr.step('a'), 'models');
+  assert.equal(fr.onUser('a', '还有电话'), 'keep');
+  fr.tick(); assert.equal(log.wakes.length, 0);
+  setOwn(['ChatGPT']); fr.tick(); fr.tick();
+  assert.equal(log.wakes.length, 1);
+  assert.match(log.wakes[0], /「帮我改个价」、「还有电话」/);
+});
+
+test('叫醒她时没有项目也说清楚', () => { assert.match(firstNote('M', [], []), /还没有项目/); });
+
+// ---------- 模型三家平权 + 共享订阅（方案 A，docs/onboard-models-plan.md 第二节） ----------
+const LIU: SharedPick = { id: 'o1', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Air' };
+
+test('有人共享给你：开场提一下谁共享了什么；对方用不了的不提', () => {
+  assert.match(openingMsg(false, [LIU, { ...LIU, id: 'o2', model: 'claude-sonnet-5-5' }]).text, /林小雨\*\*已经把他 MacBook Air 上的 claude-opus-5-5、claude-sonnet-5-5 共享给你了/);
+  assert.doesNotMatch(openingMsg(false, [{ ...LIU, problem: '对方电脑不在线' }]).text, /共享给你/);
 });
 
 test('电脑接上 · 自己接好了：交给 Awen 说，写清用哪几家、额度用完换另一家', () => {
   const m = readyMsg('MacBook Pro', ['errand'], ['Claude', 'ChatGPT']);
   assert.equal(m.awen, true);
   assert.match(m.text, /\*\*Claude\*\*、\*\*ChatGPT\*\* 都接好了.*一家额度用完换另一家/);
-  assert.deepEqual(m.options?.map((x) => x.label), ['看看 errand 这周都改了啥']);
+  assert.deepEqual(m.options?.map((x) => x.label), ['看看 errand 哪里能改进']);
   assert.equal(m.firstRun?.models, undefined);
 });
 
 test('电脑接上 · 只有别人共享的：照原话发（Awen 回不了话），按钮直接开协作事项', () => {
   const { fr, log } = setup({ machines: [], own: [], shared: [LIU] });
   fr.start('a');
-  fr.onUser('a', '叫我在成');
-  fr.onUser('a', '先问我');
-  assert.match(log.posts[2].text, /刘玉辰\*\*已经把/);
+  assert.match(log.posts[0].text, /林小雨\*\*已经把/);
   fr.machineReady('a', 'MacBook Pro', [{ name: 'errand' }]);
   return new Promise<void>((r) => setTimeout(r, 30)).then(() => {
-    assert.equal(log.voices.length, 0, '不交给 Awen');
+    assert.equal(log.wakes.length, 0, '不交给 Awen');
     const m = log.posts.at(-1)!;
-    assert.match(m.text, /先用 \*\*刘玉辰 共享的 claude-opus-5-5\*\* 干活/);
-    assert.deepEqual(m.options, [{ label: '用 刘玉辰 的 claude-opus-5-5 开个事项', href: '#/t/new/peer/o1' }, { label: '接我自己的会员', href: '#/settings/models' }]);
+    assert.match(m.text, /先用 \*\*林小雨 共享的 claude-opus-5-5\*\* 干活/);
+    assert.deepEqual(m.options, [{ label: '用 林小雨 的 claude-opus-5-5 开个事项', href: '#/t/new/peer/o1' }, { label: '接我自己的会员', href: '#/settings/models' }]);
     assert.equal(log.finished, 1);
   });
 });
@@ -174,21 +164,18 @@ test('电脑接上 · 还没有：照原话发，带“接一家模型”卡，�
 test('电脑刚连上还没报接了哪几家：等报上来再说，不误判成“还没有”', async () => {
   const { fr, log, setOwn } = setup({ machines: [], own: null });
   fr.start('a');
-  fr.onUser('a', '叫我在成');
-  fr.onUser('a', '先问我');
   fr.machineReady('a', 'MacBook Pro', [{ name: 'errand' }]);
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(log.voices.length + log.posts.length, 3, '还在等');
+  assert.equal(log.wakes.length + log.posts.length, 1, '还在等');
   setOwn(['Gemini']);
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(log.voices.length, 1);
-  assert.match(log.voices[0].text, /\*\*Gemini\*\* 接好了/);
+  assert.equal(log.wakes.length, 1);
 });
 
 test('老电脑端不报接了哪几家：照以前交给 Awen 说，不误判成“还没有”', () => {
   const m = readyMsg('MacBook Pro', ['errand'], 'unknown');
   assert.equal(m.awen, true);
-  assert.deepEqual(m.options?.map((x) => x.label), ['看看 errand 这周都改了啥']);
+  assert.deepEqual(m.options?.map((x) => x.label), ['看看 errand 哪里能改进']);
   assert.doesNotMatch(m.text, /接好了|还差一步/);
 });
 

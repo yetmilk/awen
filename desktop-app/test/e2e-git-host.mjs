@@ -1,3 +1,4 @@
+import { testRoot, launchDesktop } from './isolated.mjs';
 // 端到端（Windows）：真的 Awen 桌面 App（Electron 开发版）接管“单独跑着的源码版接活程序”。
 // 全在临时目录：假的 agent 源码目录（真 start.ps1 + 假接活程序）、假“启动”文件夹（里面放旧的 Remote Claude Agent.lnk）、
 // App 数据目录（ERRAND_USER_DATA）、测试专用互斥锁名（ERRAND_LOOP_MUTEX）；ERRAND_GIT_AGENT_DIR 让 App 只认这个假目录，
@@ -19,10 +20,10 @@ const { holdMutex } = require('../src/gitagent.js');
 if (process.platform !== 'win32') { console.log('跳过：只在 Windows 上跑'); process.exit(0); }
 const DESK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.resolve(DESK, '..');
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-githost-'));
+const T = testRoot();
 const AGENT = path.join(T, 'repo', 'agent');
 const STARTUP = path.join(T, 'Startup');
-const USER_DATA = path.join(T, 'userData');
+const USER_DATA = path.join(T, 'userdata');
 const MUTEX = `Local\\ErrandE2EGitHost-${process.pid}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -73,7 +74,7 @@ const appEnv = {
   ERRAND_STARTUP_DIR: STARTUP, ERRAND_SKIP_TASKS: '1', ERRAND_URL: 'http://127.0.0.1:9/', ERRAND_NO_APP_UPDATE: '1',
   ERRAND_DEBUG: '1', ERRAND_QUIT_AFTER: '45000',
 };
-const app = spawn(exe, [DESK], { env: appEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+const app = launchDesktop(T, exe, [DESK], { env: appEnv, stdio: ['ignore', 'pipe', 'pipe'] });
 let appLog = '';
 app.stdout.on('data', (d) => (appLog += d));
 app.stderr.on('data', (d) => (appLog += d));

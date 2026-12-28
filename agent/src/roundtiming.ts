@@ -3,11 +3,12 @@
 // 只记时间、次数、工具名、模型名，不记提示词、回复和工具参数。
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import type { TokenUsage } from '../../shared/protocol';
 import type { AwenAgentTiming, AwenToolStat } from '../../shared/awentiming';
 import { fmtMs, fmtTools } from '../../shared/awentiming';
+import { LOCAL_DIR } from './appdir';
 
-export const TIMING_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/timing');
+export const TIMING_DIR = path.join(LOCAL_DIR, 'timing');
 const TIMING_MAX = 5 * 1024 * 1024;
 
 /** 追加一行 JSON；超过上限先把旧的挪成 .1（只留一份） */
@@ -33,6 +34,17 @@ export class RoundTimer {
   private initMs?: number;
   private mcp?: string;
   private firstOutMs?: number;
+  private firstTextMs?: number;
+  private lastTextAt?: number;
+  private maxTextGapMs = 0;
+
+  textDelta() {
+    const now = this.now();
+    this.firstTextMs ??= Math.round(now - this.t0);
+    if (this.lastTextAt != null) this.maxTextGapMs = Math.max(this.maxTextGapMs, Math.round(now - this.lastTextAt));
+    this.lastTextAt = now;
+  }
+
   private initAt?: number;
   // 模型调用：从“轮到模型”（init / 工具结果回来）到这次调用最后一条 assistant 消息
   private waitingSince?: number;
@@ -43,7 +55,7 @@ export class RoundTimer {
   private modelMs = 0;
   private tools = new Map<string, AwenToolStat>();
   private sdk: { sdkMs?: number; apiMs?: number; turns?: number } = {};
-  private ext: { warm?: boolean; cut?: boolean; modelCalls?: number; modelMs?: number; continued?: boolean; inputChars?: number } = {};
+  private ext: { warm?: boolean; cut?: boolean; modelCalls?: number; modelMs?: number; continued?: boolean; inputChars?: number; steps?: AwenAgentTiming['steps'] } = {};
 
   constructor(
     readonly roundId: string,
@@ -111,7 +123,7 @@ export class RoundTimer {
   }
 
   /** 引擎自己报的（agy：用没用热备进程、模型调用次数）；提前收工 */
-  external(e: { warm?: boolean; cut?: boolean; modelCalls?: number; modelMs?: number; continued?: boolean; inputChars?: number }) {
+  external(e: { warm?: boolean; cut?: boolean; modelCalls?: number; modelMs?: number; continued?: boolean; inputChars?: number; steps?: AwenAgentTiming['steps'] }) {
     for (const [k, v] of Object.entries(e)) if (v !== undefined) (this.ext as Record<string, unknown>)[k] = v;
   }
 
@@ -125,7 +137,7 @@ export class RoundTimer {
   }
 
   /** 结束：算好、写日志，返回随 sup_done 发的 timing */
-  finish(r: { ok: boolean; error?: string; model?: string }): AwenAgentTiming {
+  finish(r: { ok: boolean; error?: string; model?: string; usage?: TokenUsage }): AwenAgentTiming {
     this.closeCall();
     const tools = [...this.tools.values()];
     const toolMs = tools.reduce((s, t) => s + t.ms, 0);
@@ -138,11 +150,13 @@ export class RoundTimer {
       ...(this.attempts ? { attempts: this.attempts } : {}),
       ...(this.initMs != null ? { initMs: this.initMs } : {}),
       ...(this.mcp ? { mcp: this.mcp } : {}),
+      ...(this.firstTextMs != null ? { firstTextMs: this.firstTextMs, maxTextGapMs: this.maxTextGapMs } : {}),
       ...(this.firstOutMs != null ? { firstOutMs: this.firstOutMs } : {}),
       ...(this.modelCalls ? { modelCalls: this.modelCalls, modelMs: Math.round(this.modelMs) } : this.ext.modelCalls ? { modelCalls: this.ext.modelCalls, modelMs: Math.round(this.ext.modelMs ?? 0) } : {}),
       ...(this.ext.warm !== undefined ? { warm: this.ext.warm } : {}),
       ...(this.ext.cut ? { cut: true } : {}),
       ...(this.ext.continued !== undefined ? { continued: this.ext.continued } : {}),
+      ...(this.ext.steps?.length ? { steps: this.ext.steps.slice(0, 100) } : {}),
       ...(this.ext.inputChars != null ? { inputChars: this.ext.inputChars } : {}),
       ...(toolCalls ? { toolCalls, toolMs, tools } : {}),
       ...(this.sdk.sdkMs != null ? { sdkMs: Math.round(this.sdk.sdkMs) } : {}),
@@ -151,7 +165,7 @@ export class RoundTimer {
     };
     const model = r.model || this.model;
     console.log(timingLine(this.roundId, this.trigger, model, timing, r));
-    appendTimingLine({ at: new Date().toISOString(), roundId: this.roundId, trigger: this.trigger, model, ok: r.ok, ...(r.ok ? {} : { error: String(r.error ?? '').slice(0, 120) }), ...timing });
+    appendTimingLine({ at: new Date().toISOString(), roundId: this.roundId, trigger: this.trigger, model, ok: r.ok, ...(r.ok ? {} : { error: String(r.error ?? '').slice(0, 120) }), ...(r.usage ? { usage: r.usage } : {}), ...timing });
     return timing;
   }
 }

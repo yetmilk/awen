@@ -637,8 +637,9 @@
   // App 原生返回键先调这个函数（MainActivity）：返回 true 表示网页已处理，否则 App 自己后退 / 退到后台。
   // 从通知直接打开会话时，会话页是历史里的第一页，这里改为回到上一级（首页），而不是退出 App。
   window.errandHandleBack = () => {
-    // 图片查看器开着：只关查看器（它会 history.back() 清掉自己 push 的那条记录），不离开会话
+    // 图片查看器 / 文档阅读器开着：只关弹层，不离开会话
     if (window.awenImageViewer?.isOpen()) return window.awenImageViewer.close();
+    if (window.AwenMdView?.isOpen()) return window.AwenMdView.closeModal();
     const dlg = document.querySelector('dialog[open]');
     if (dlg) {
       dlg.close();
@@ -802,7 +803,7 @@
       } catch {}
     }
     const now = new Map();
-    for (const s of sessions ?? []) if (s.pending && !s.archivedAt) now.set(s.id, s.pending.since);
+    for (const s of sessions ?? []) if (s.pending && !s.pending.held && !s.archivedAt) now.set(s.id, s.pending.since);
     const first = pendingSeen === null;
     const before = pendingSeen ?? new Map();
     pendingSeen = now;
@@ -812,12 +813,13 @@
       // 和手机推送一个写法：标题“要你做什么 + 对象”（问句放得下就用问句），正文一句补充 + 是哪个工人
       const name = String(s.title ?? '').split('\n').find((l) => l.trim())?.replace(/[`*#>_~]/g, '').trim() || '新会话';
       const q = name.length > 8 ? name.slice(0, 7) + '…' : name;
-      const ask = typeof askSentence === 'function' ? askSentence(s.pending.text) : undefined;
-      const first = typeof gist === 'function' ? gist(s.pending.text, 30) : String(s.pending.text ?? '').slice(0, 30);
+      const pt = window.AwenCardMd?.plain(s.pending.text) ?? String(s.pending.text ?? '');
+      const ask = typeof askSentence === 'function' ? askSentence(pt) : undefined;
+      const first = typeof gist === 'function' ? gist(pt, 30) : pt.slice(0, 30);
       const k = s.pending.kind;
       const useAsk = k === 'decision' && ask && ask.length <= 16;
       const title = useAsk ? ask : k === 'decision' ? `帮「${q}」做个决定` : k === 'blocked' ? `「${q}」要你动手` : k === 'failed' ? `「${q}」出错了` : `看看「${q}」的结果`;
-      const body = useAsk ? `${s.pending.options?.length ? `可选：${s.pending.options.join(' / ')}` : '点开选一个'} · ${q}` : first;
+      const body = useAsk ? `${s.pending.options?.length ? `可选：${s.pending.options.map((o) => window.AwenCardMd?.plain(o) ?? o).join(' / ')}` : '点开选一个'} · ${q}` : first;
       try {
         desk.notify({ title, body: body || '点开看看', url: `#/s/${s.id}` });
       } catch {}

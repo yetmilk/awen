@@ -43,6 +43,10 @@ export interface AutoUpdateState {
   notify?: { key: string; text: string; at: number };
   /** 最近一次自动发起更新的时间（立即重启的两次之间至少隔一段，见 autowhen.ts） */
   lastAt?: number;
+  /** 最近一次因为自动更新重启的时间（每天最多一次，见 updatepace.ts） */
+  restartedAt?: number;
+  /** 在线、该更新、却一直有活换不上，累计了多久（updatepace.ts） */
+  waitedMs?: number;
 }
 
 export const newAutoState = (): AutoUpdateState => ({ attempts: 0 });

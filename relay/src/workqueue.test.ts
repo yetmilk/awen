@@ -33,9 +33,9 @@ test('mergeText：一条原样；多条有说明、编号、时间、来源，�
   assert.equal(mergeText([q('a', 1, '只有一条', 'lead')], fmt), '只有一条');
   const t = mergeText([q('a', 1, '先做 A', 'lead'), q('b', 2, '不对，做 B'), q('c', 3, '编译失败了', 'artifact-check')], fmt);
   assert.match(t, /^以下是你忙的时候收到的 3 条消息，冲突时以后面的为准：/);
-  assert.ok(t.indexOf('【1】T1 来自事项负责 AI：\n先做 A') > 0);
+  assert.ok(t.indexOf('【1】T1 来自Awen：\n先做 A') > 0);
   assert.ok(t.indexOf('【2】T2 来自用户：\n不对，做 B') > t.indexOf('【1】'));
-  assert.ok(t.indexOf('【3】T3 来自系统（交互稿编译失败）') > t.indexOf('【2】'));
+  assert.ok(t.indexOf('【3】T3 来自系统（成品校验失败）') > t.indexOf('【2】'));
 });
 
 test('mergedSource：同来源照旧；混着用户的算用户；有负责 AI 的算负责 AI', () => {
@@ -150,7 +150,7 @@ test('插话失败（relay 这边）：旧电脑端、电脑离线、系统授�
   assert.equal(f.sent.length, 0);
   f = fake({ running: false });
   f.meta.queued!.push(q('a', 1, 'A', 'lead'));
-  assert.deepEqual(injectNow(f.d, f.meta, 'a'), { ok: false, reason: '工人没在跑' });
+  assert.deepEqual(injectNow(f.d, f.meta, 'a'), { ok: false, reason: '这个事项没在运行' });
 });
 
 test('自动插话：排够 2 分钟插一次；失败后不再自动重试；用户自己打的字不触发', () => {

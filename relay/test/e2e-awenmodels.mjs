@@ -78,6 +78,13 @@ async function secRound(text, fn) {
 
 const settings = () => [...web.msgs].reverse().find((m) => m.t === 'supervisor')?.supervisor?.settings ?? {};
 try {
+  // 0. 什么都没设：聊天是 Claude，辅助与后台活走同厂低档（这台电脑没有 haiku，低档就是 sonnet）
+  let r0;
+  await secRound('你现在各类活用什么模型', async (rid) => { r0 = await call(rid, 'set_my_model', { job: 'chat' }); });
+  const j0 = r0.data?.jobs ?? {};
+  const aux = Object.keys(j0).filter((k) => k !== 'chat' && k !== 'task');
+  check(r0.ok && aux.length === 7 && aux.every((k) => j0[k].model === 'claude-sonnet-5-5' && j0[k].defaultLow), '没设过：辅助与后台活默认走同厂低档', JSON.stringify(r0));
+
   // 1. 聊天里：聊天用 gpt-6.2-sol，判断验收留 claude-opus-5-5
   let r1, r2, rv, rbad, rsame;
   await secRound('聊天用 gpt-6.2-sol，判断要不要我验收那个用 claude-opus-5-5', async (rid) => {
@@ -90,18 +97,23 @@ try {
   check(r1.ok && r2.ok, '聊天里改聊天和判断验收', JSON.stringify([r1, r2]));
   let s = settings();
   check(s.model === 'gpt-6.2-sol', '聊天那行改成 gpt-6.2-sol', JSON.stringify(s));
-  check(s.awenModels?.accept === 'claude-opus-5-5' && !s.awenModels?.manager, '判断验收单独设了，其他跟聊天', JSON.stringify(s.awenModels));
+  check(s.awenModels?.accept === 'claude-opus-5-5' && !s.awenModels?.manager, '判断验收单独设了，其他没设', JSON.stringify(s.awenModels));
   check(s.awenModelsSaid?.chat > 0 && s.awenModelsSaid?.accept > 0, '两行都标了“聊天里说的”', JSON.stringify(s.awenModelsSaid));
   const v = rv.ok ? rv.data : null;
-  check(v?.jobs?.manager?.model === 'gpt-6.2-sol' && v?.jobs?.manager?.same && v?.jobs?.accept?.model === 'claude-opus-5-5' && v?.available?.includes('claude-sonnet-5-5'), '只查看：每类现在的型号和能选的', JSON.stringify(rv));
+  check(v?.jobs?.manager?.model === 'gpt-6.2-sol' && v?.jobs?.manager?.same && v?.jobs?.accept?.model === 'claude-opus-5-5' && v?.available?.includes('claude-sonnet-5-5'), '只查看：每类现在的型号和能选的（OpenAI 没有低档可用，回退成跟聊天一样）', JSON.stringify(rv));
   check(!rbad.ok && /能选的：.*gpt-6.2-sol/.test(rbad.error || ''), '在线电脑没有的型号拒绝并列出能选的', JSON.stringify(rbad));
   check(!rsame.ok && /chat 不能/.test(rsame.error || ''), 'chat 不能设成 same', JSON.stringify(rsame));
 
   // 2. 全部换回：聊天用 claude-opus-5-5，后台全部跟聊天
-  let rall;
-  await secRound('额度快没了，先全换回 claude-opus-5-5', async (rid) => { rall = await call(rid, 'set_my_model', { job: 'all', model: 'claude-opus-5-5' }); });
+  let rall, rallv;
+  await secRound('额度快没了，先全换回 claude-opus-5-5', async (rid) => {
+    rall = await call(rid, 'set_my_model', { job: 'all', model: 'claude-opus-5-5' });
+    rallv = await call(rid, 'set_my_model', { job: 'chat' });
+  });
   s = settings();
-  check(rall.ok && s.model === 'claude-opus-5-5' && !s.awenModels, '全部换回：聊天换了，后台全跟聊天', JSON.stringify(s));
+  // 没设 = 走同厂低档，所以“全跟聊天”存的是显式的 same
+  check(rall.ok && s.model === 'claude-opus-5-5' && aux.every((k) => s.awenModels?.[k] === 'same'), '全部换回：聊天换了，后台全设成跟聊天一样', JSON.stringify(s));
+  check(aux.every((k) => rallv.data?.jobs?.[k]?.model === 'claude-opus-5-5' && rallv.data.jobs[k].same), '全部换回后每类实际都用 claude-opus-5-5', JSON.stringify(rallv));
 
   // 3. 设置里手动改：去掉标记
   await secRound('后台的事看一眼用 claude-sonnet-5-5', (rid) => call(rid, 'set_my_model', { job: 'manager', model: 'claude-sonnet-5-5' }));
@@ -112,7 +124,7 @@ try {
   check(w1.ok && s.awenModels?.manager === 'gpt-6.2-sol' && s.awenModels?.voice === 'claude-sonnet-5-5' && !s.awenModelsSaid?.manager, '设置里改：保存、去掉聊天标记', JSON.stringify(s));
   const w2 = await web.req({ t: 'set_awen_models', models: { manager: null } });
   await sleep(200);
-  check(w2.ok && !settings().awenModels?.manager && settings().awenModels?.voice, '设置里清空 = 跟聊天一样', JSON.stringify(settings()));
+  check(w2.ok && !settings().awenModels?.manager && settings().awenModels?.voice, '设置里清空 = 恢复出厂默认', JSON.stringify(settings()));
   const w3 = await web.req({ t: 'set_awen_models', models: { boss: 'x' } });
   check(!w3.ok && /没有这类活/.test(w3.error || ''), '认不出的活拒绝', JSON.stringify(w3));
   const w4 = await web.req({ t: 'set_supervisor', model: 'claude-sonnet-5-5' });

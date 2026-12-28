@@ -1,6 +1,6 @@
 // 真浏览器检查（本机 Chrome，无头）：执行会话要你本人动手（手机锁屏要解锁）的卡片。
 // 12-18 16:43 用户反馈：卡片标“工人 · 卡住了”、写“补上它缺的东西，回复它”，只有“不用管了”。
-// 现在：标“执行 AI · 要你动手”，写“弄好了点“我已解锁”，它就接着做”，带“我已解锁”按钮，点了发给这个会话、有“已发送”提示。
+// 现在：标“要你动手”，写“弄好了点“我已解锁”，它就接着做”，带“我已解锁”按钮，点了发给这个会话、有“已发送”提示。
 // 截图：out/blocked-act.png（手机 390 宽）。用法（在仓库根目录）：node relay/test/ui-blocked-act.mjs relay
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -73,14 +73,14 @@ try {
   // 会话在等你动手（带“我已解锁”）：直接塞进网页，画会话页那张卡（只看网页怎么画、点了发什么）
   await ev(`(() => {
     window.__sent = []; const orig = wsSend; wsSend = (m) => { window.__sent.push(m); return orig(m); };
-    S.sessions.set('s272', { id: 's272', projectId: S.projects[0]?.id ?? 'mac/p1', title: '归尘 builda 端', status: 'idle', pending: { kind: 'blocked', text: '#272 要往手机上装测试包，手机锁屏了：解锁一下，解锁后点“我已解锁”', options: ['我已解锁'], since: Date.now() } });
+    S.sessions.set('s272', { id: 's272', projectId: S.projects[0]?.id ?? 'mac/p1', title: '星岛 demoapp 端', status: 'idle', pending: { kind: 'blocked', text: '#272 要往手机上装测试包，手机锁屏了：解锁一下，解锁后点“我已解锁”', options: ['我已解锁'], since: Date.now() } });
     const box = document.createElement('div'); box.id = 'card-box'; box.style.padding = '12px';
     box.innerHTML = decisionCard(S.sessions.get('s272'), { chat: false, where: false });
     const t = document.getElementById('timeline'); t.append(box); t.scrollTop = t.scrollHeight; return 1; })()`);
   await sleep(400);
   const txt = await ev(`document.getElementById('card-box').innerText`);
   check(!/工人|卡住了|补上它缺的东西/.test(txt), '卡片上没有“工人”“卡住了”“补上它缺的东西”', txt);
-  check(/执行 AI/.test(txt) && /要你动手/.test(txt) && /弄好了点“我已解锁”/.test(txt), '标“执行 AI · 要你动手”，写弄好了点“我已解锁”', txt);
+  check(/要你动手/.test(txt) && /弄好了点“我已解锁”/.test(txt), '标“要你动手”，写弄好了点“我已解锁”', txt);
   const btns = await ev(`[...document.querySelectorAll('#card-box button')].map((b) => b.textContent.trim())`);
   check(btns?.[0] === '我已解锁' && btns.includes('不用管了'), '按钮：我已解锁、不用管了', JSON.stringify(btns));
   await shot('out/blocked-act.png');

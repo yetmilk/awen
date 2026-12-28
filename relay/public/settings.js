@@ -4,10 +4,11 @@
 // 首页、左栏、面包屑和直达链接的返回路径共用同一份分类。保留旧网址，ai / routing、account / security 分别指向合并后的同一页。
 const SETTINGS_CATEGORIES = [
   ['model', 'AI 模型', 'sparkles', '用哪个模型、登录账号、额度、用不了时换谁'],
-  ['work', 'AI 怎么干活', 'tool', '上线前问不问你、改进建议、在哪台电脑跑'],
+  ['work', 'AI 怎么干活', 'tool', '上线前问不问你、在哪台电脑跑'],
   ['mem', '我的规矩', 'read', 'Awen 和干活的 AI 照着办事的一份短文'],
   ['wakes', '自动唤醒', 'alarm', '到点叫 Awen 起来办事：排待办、提醒、事项回头看'],
-  ['hooks', '外部接入', 'key', '给飞书机器人、小脚本一个地址，往收件箱推东西'],
+  ['delegate', '我的代表', 'users', '别人在飞书里直接找你的 Awen 干活：能碰什么、谁能用'],
+  ['hooks', '外部接入', 'key', '给别的软件、小脚本一个地址，往收件箱推东西'],
   ['pcs', '电脑', 'monitor', '版本、硬盘、添加电脑'],
   ['projects', '项目', 'folder', '添加项目、简介、多个事项同时改时怎么分'],
   ['notify', '通知', 'bell', '手机和电脑怎么提醒你'],
@@ -26,7 +27,7 @@ const SETTINGS_PARENT = { peer: 'model', impact: 'model', ai: 'model', routing: 
 const settingsCategories = () => SETTINGS_CATEGORIES.filter(([k]) => k !== 'members' || (S.settings?.me ?? S.me)?.role === 'admin');
 function settingsParent(sub, id) {
   // 手机上设置最深两层：这些页的上一级直接是设置首页（setmobile.js）
-  const parent = sub === 'models' && id ? 'models' : setFlat() && sub in SETTINGS_FLAT_PARENT ? SETTINGS_FLAT_PARENT[sub] : SETTINGS_PARENT[sub];
+  const parent = (sub === 'models' || sub === 'delegate') && id ? sub : setFlat() && sub in SETTINGS_FLAT_PARENT ? SETTINGS_FLAT_PARENT[sub] : SETTINGS_PARENT[sub];
   return parent ? '#/settings/' + parent + (parent === 'm' ? '/' + encodeURIComponent(id) : '') : '#/settings';
 }
 const SET_SCOPE = { account: '所有设备和电脑通用', machine: '每台电脑各设各的', project: '每个项目各设各的', device: '只管这台设备', admin: '整个 Awen（管理员）' };
@@ -95,6 +96,7 @@ function machineBadge(x) {
   if (!m || !x.online) return '';
   if (m.update && UPDATE_BUSY.includes(m.update.phase)) return '<span class="ok-text">更新中</span>';
   if (m.outdated) return warnTxt(`落后${m.version?.behind ? ` ${m.version.behind} 个` : ''}`);
+  if (m.appStale) return warnTxt('App 没更新上');
   if (m.disk && m.disk.level !== 'ok') return warnTxt('硬盘紧张');
   if (m.mem?.level && m.mem.level !== 'ok') return warnTxt('内存紧张');
   return '';
@@ -139,7 +141,7 @@ function settingsMain(st) {
 
 function settingsComputers() {
   return setGroup('', setMachines().map(x => setRow(`<span class="online-dot${x.online && !netBad(x.m) ? ' on' : ''}"></span>${esc(x.name)}`, esc([machineSummary(x), setFlat() && x.online && setQuotaText(x.m) && '额度 ' + setQuotaText(x.m)].filter(Boolean).join(' · ')), machineBadge(x), `#/settings/m/${encodeURIComponent(x.id)}`)).join('') +
-    setRow(`<span class="sg-add">${ic('plus')}添加电脑</span>`, '装 Awen，输入 6 位配对码', '', '#/settings/add')) + '<div data-local="unpaired"></div>';
+    setRow(`<span class="sg-add">${ic('plus')}添加电脑</span>`, '装 Awen，登录后点一下接上', '', '#/settings/add')) + '<div data-local="unpaired"></div>';
 }
 
 function settingsProjects() {
@@ -208,10 +210,10 @@ function settingsMachine(id) {
   if (!x) return '<p class="muted small sg-empty">没有这台电脑</p>';
   const { m, tok } = x;
   const mid = esc(id);
-  const more = `<div data-local="machine"></div>` + setRelated([['models/' + encodeURIComponent(id), '模型账号和额度'], ['security', '远程终端、接入令牌']]);
+  const more = `<div data-local="machine"></div>` + setRelated([['models/' + encodeURIComponent(id), '模型账号和额度'], ['security', '远程终端、接入令牌']]) + AwenUnbind.row(x);
   const heading = setHeading('状态', 'machine');
   if (!x.online || !m)
-    return heading + setGroup('', setRow('<span class="online-dot"></span>离线', `${tok?.lastUsedAt ? `${timeAgo(tok.lastUsedAt)}连过。` : ''}连上以后这里会显示版本、内存和硬盘。`)) + more;
+    return heading + setGroup('', setRow('<span class="online-dot"></span>离线', `${tok?.lastUsedAt ? `${timeAgo(tok.lastUsedAt)}连过。` : ''}连上以后这里会显示版本、内存和硬盘。`) + (m ? window.AwenShellStale?.row(m) ?? '' : '')) + more;
   // Awen 电脑端：版本、更新
   const v = m.version;
   const u = m.update;
@@ -239,7 +241,7 @@ function settingsMachine(id) {
   ].filter(Boolean).map((x) => `<p class="hint">${x}</p>`).join('');
   const ddRow = settingsLink('dd/' + encodeURIComponent(id), '硬盘和文件位置', 'drive', esc(m.disk?.text || '查看占用、清理或换个盘'));
   const quota = setFlat() && (m.usage || m.claudeAccounts) ? setGroup('额度', setActRow('Claude 额度', esc(setQuotaText(m) || '点开看各账号的额度'), '', 'usage', `data-machine="${mid}"`)) : ''; // 手机：电脑页直接看额度
-  return `${heading}${quota}${setGroup('', `<div class="row sg-row" data-mver="${mid}"><div class="row-main"><div class="sg-title">Awen 电脑端版本</div><div class="sg-sub">${verParts.filter(Boolean).join(' · ')}</div>${upLine}</div>${upRight ? `<span class="sg-right">${upRight}</span>` : ''}</div>` + memRow + ddRow)}
+  return `${heading}${quota}${setGroup('', `<div class="row sg-row" data-mver="${mid}"><div class="row-main"><div class="sg-title">Awen 电脑端版本</div><div class="sg-sub">${verParts.filter(Boolean).join(' · ')}</div>${upLine}</div>${upRight ? `<span class="sg-right">${upRight}</span>` : ''}</div>` + (window.AwenShellStale?.row(m) ?? '') + memRow + ddRow)}
     ${memDetail}
     ${more}`;
 }
@@ -263,7 +265,7 @@ function settingsClaude(m, provider) {
     const pos = acc.rotation?.filter(id => id !== acc.active).indexOf(p.id);
     const rotation = pos == null || cur ? '' : pos < 0 ? '不自动轮换' : '备用顺序 ' + (pos+1);
     const limits = Object.entries(p.limitedModels || {}).filter(([,at]) => at > Date.now()).map(([model,at]) => mpResolve(model)+' 限额至 '+fmtClock(at));
-    const status = [rotation, ...limits, p.limitedUntil > Date.now() && '限额至 ' + fmtClock(p.limitedUntil), p.identity, CLAUDE_LOGIN_STATUS[p.auth] ?? '登录状态待确认'].filter(Boolean).join(' · ');
+    const status = [rotation, ...limits, p.limitedUntil > Date.now() && '限额至 ' + fmtClock(p.limitedUntil), p.identity, claudeLoginText(p) ?? '登录状态待确认'].filter(Boolean).join(' · ');
     return m.manageClaudeAccounts
       ? setActRow(`${esc(p.label)}${cur ? ' <span class="tag git">新会话默认</span>' : ''}`, esc(status), '管理', 'claude-profile', `data-machine="${mid}" data-profile="${esc(p.id)}" aria-label="管理 ${esc(p.label)}"`)
       : setRow(`${esc(p.label)}${cur ? ' <span class="tag git">新会话默认</span>' : ''}`, esc(status));
@@ -316,18 +318,15 @@ function settingsAi(sub) {
   if (sub !== 'work') {
     const role = (key, action, label, note, value) =>
       `<div class="row sg-row lm-role"><div class="row-main"><div class="sg-title">${label}</div><div class="sg-sub">${note}</div></div>
-       <button type="button" class="mp-field" data-action="${action}" data-role="${key}" aria-label="${label}默认模型，${esc(value)}">${mpDot(value)}<code class="mp-field-t">${esc(value).replace(/^默认 · (.+)$/, '默认 · <span>$1</span>')}</code>${ic('right')}</button></div>`;
+       <button type="button" class="mp-field" data-action="${action}" data-role="${key}" aria-label="${label}默认模型，${esc(value)}">${mpDot(value)}<code class="mp-field-t">${esc(value).replace(/^默认 · (.+)$/, '默认 · <span>$1</span>')}</code>${ic('right')}</button>${key === 'lead' ? qsTag('task') : ''}</div>`;
     return setHeading('角色默认模型') + setGroup('',
       role('secretary', 'sup-model', 'Awen', '和你聊天' + awenChatSaidHtml(), supModelName(sup.settings?.model)) + awenJobsHtml() +
-      role('lead', 'lead-model-pick', '事项执行会话与旧版负责 AI', '<a class="link" href="#/settings/impact">查看影响 ›</a>', lmDefaultLabel()) +
-      role('light', 'light-model-pick', '整理记忆', '笔记和偏好', mpLabel(sup.settings?.models?.light || '', sup.lightDefault || 'haiku')));
+      role('lead', 'lead-model-pick', '事项默认模型', '<a class="link" href="#/settings/impact">查看影响 ›</a>', lmDefaultLabel()) +
+      role('light', 'light-model-pick', '整理记忆', '笔记和偏好', mpLabel(sup.settings?.models?.light || '', sup.lightDefault || 'haiku'))) + claudeCapHtml();
   }
-  return `${setHeading('旧版负责 AI 的确认方式')}<div class="card set-card sg-form">
+  return `${setHeading('语音通话')}${setGroup('', setActRow('我的固定声纹', '花几秒录一句长期保存，通话接通即认你，避免嘈杂环境误收旁人声音', '管理', 'voiceprint-open'))}
+    ${setHeading('旧版事项的确认方式')}<div class="card set-card sg-form">
       ${sel('ship-ask-set', '合并、上线前要不要先问我', `<option value="ask"${sup.settings?.shipAsk ? ' selected' : ''}>先问我</option><option value="auto"${sup.settings?.shipAsk ? '' : ' selected'}>做完直接上</option>`, '先问我：改好后先给你看，你点“同意”才合并、推送、部署。做完直接上：测试通过就自动合并上线，冲突、要强推这类情况仍会停下问你')}
-    </div>
-    ${setHeading('改进建议')}<div class="card set-card sg-form">
-      ${sel('sup-review-set', '多久给我一次改进建议', REVIEW_EVERY.map(([v, name]) => `<option value="${v}"${(sup.settings?.reviewEveryDays ?? REVIEW_DEFAULT_DAYS) === v ? ' selected' : ''}>${esc(name)}</option>`).join(''), '读最近的摩擦记录，在 Awen 聊天里发改进提案（数据不够不发）。在 Awen 聊天里说“现在复盘”也一样。')}
-      <div class="set-actions"><button class="small-btn ghost" id="sup-review-now">现在就给一次建议</button></div>
     </div>
     ${setHeading('在哪运行')}<div class="card set-card sg-form">
       ${sel('sup-machine', 'Awen 在哪台电脑上跑', opts, `优先用那台电脑上已接入的模型。${sup.online ? `现在在 ${esc(supMachineName())} 上。` : '现在不在线。'}新事项在所选项目的电脑上执行。`)}
@@ -482,6 +481,7 @@ function renderSettings() {
   else if (sub === 'feedback') body = settingsFeedback();
   else if (sub === 'notes') body = window.rnSettingsPage?.() ?? '';
   else if (sub === 'wakes') body = window.wkSettingsPage?.() ?? ''; // wakes.js
+  else if (sub === 'delegate') { title = window.AwenDelegates?.title(r.id) ?? '我的代表'; body = window.AwenDelegates?.page(r.id) ?? ''; } // delegates.js
   else if (sub === 'hooks') body = window.ibSettingsPage?.() ?? ''; // inbox.js
   else if (sub === 'members') body = isAdmin ? settingsMembers(st) : '<p class="muted small sg-empty">只有管理员能看</p>';
   else {
@@ -603,6 +603,7 @@ const SETTINGS_UI_ACTIONS = {
     catch { toast('无法打开本机设置，请从 Awen 托盘菜单打开', 'err'); }
   },
   'settings-remove': el => removeProject(el.dataset.project),
+  'machine-unbind': el => AwenUnbind.ask(el),
   'logout-ask': () => setConfirm('退出登录？', '退出', '退出后这台手机收不到通知，下次要重新输入密码。', () => logout(true)),
   'pw-toggle': () => {
     S.settings.pwOpen = !S.settings.pwOpen;
@@ -613,6 +614,7 @@ const SETTINGS_UI_ACTIONS = {
     }
   },
   'web-reload': () => reloadKeepingPlace(),
+  'voiceprint-open': () => window.AwenVoice?.openVoiceprint?.(),
 };
 
 // 只给支持本机设置的新外壳显示入口。切换账号、打开另一台电脑时不把本机操作挂到远程电脑上。
@@ -631,26 +633,40 @@ async function fillLocalSettings() {
       return;
     }
     if (kind === 'unpaired') {
-      if (!info.mode || info.mode === 'view') slot.innerHTML = setGroup('', link('home', '这台电脑干不干活', '打开本机设置'));
+      slot.innerHTML = (window.AwenPairHere?.html() ?? '') + (!info.mode || info.mode === 'view' ? setGroup('', link('home', '这台电脑干不干活', '打开本机设置')) : '');
       return;
     }
     if (!info.machineId || info.machineId !== r.id) { slot.replaceChildren(); return; }
     if (kind === 'key') {
-      slot.innerHTML = setGroup('', link('key', 'Claude API Key', '在本机窗口添加，按量付费'));
+      slot.innerHTML = setGroup('', link('key', 'Claude API Key', '在本机设置里添加，按量付费'));
       return;
     }
     const auto = desktop.setAutostart ? setRow('开机自动启动', '登录后在后台待命，不弹窗口',
       setSwitch('data-local-auto', info.autostart, '开机自动启动')) : '';
-    slot.innerHTML = setHeading('只能在这台电脑上改', 'machine') + setGroup('', auto +
+    const awake = desktop.setKeepAwake ? setRow('防止电脑休眠', '待命时保持系统不休眠，避免掉线（不影响息屏）',
+      setSwitch('data-local-awake', info.keepAwake !== false, '防止电脑休眠')) : '';
+    slot.innerHTML = setHeading('只能在这台电脑上改', 'machine') + setGroup('', auto + awake +
       link('env', 'Claude Code 和 Git 装好没') + link('logs', '打开日志文件夹') +
-      link('home', '这台电脑干不干活', '打开本机设置', info.mode === 'view' ? '只看网页' : '用来干活') +
-      (info.mode === 'agent' ? link('unpair', '<span class="sg-danger">解除配对（Awen 不再用这台电脑）</span>', '在本机窗口确认') : ''));
+      link('home', '这台电脑干不干活', '打开本机设置', info.mode === 'view' ? '只看网页' : '用来干活'));
     const toggle = slot.querySelector('[data-local-auto]');
     if (toggle) toggle.onchange = async () => {
       toggle.disabled = true;
       try { toggle.checked = await desktop.setAutostart(toggle.checked); }
       catch { toggle.checked = !toggle.checked; toast('开机自动启动设置失败', 'err'); }
       finally { toggle.disabled = false; }
+    };
+    const awakeToggle = slot.querySelector('[data-local-awake]');
+    if (awakeToggle) awakeToggle.onchange = async () => {
+      awakeToggle.disabled = true;
+      try {
+        awakeToggle.checked = await desktop.setKeepAwake(awakeToggle.checked);
+        toast(awakeToggle.checked ? '已打开防止休眠' : '已关闭防止休眠');
+      } catch {
+        awakeToggle.checked = !awakeToggle.checked;
+        toast('防止休眠设置失败', 'err');
+      } finally {
+        awakeToggle.disabled = false;
+      }
     };
   } catch { /* 外壳不支持时沿用托盘里的本机设置。 */ }
 }

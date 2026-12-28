@@ -27,7 +27,7 @@ test('在事项里说过的话：最近的才给她看，只留最后几句', ()
   for (let i = 0; i < 5; i++) u.spoke('a', 'T1', `第${i}句\n换行`, 1000 + i);
   const f = u.facts('a', 'T1', hm, 2000);
   assert.equal(f.length, HERE.keep);
-  assert.match(f[0], /t1002 在这个事项页里直接对执行 AI 说：「第2句 换行」/);
+  assert.match(f[0], /t1002 在这个事项里刚说过：「第2句 换行」/);
   assert.deepEqual(u.facts('a', 'T1', hm, 1004 + HERE.recentMs + 1), [], '过了“最近”就不算');
 });
 

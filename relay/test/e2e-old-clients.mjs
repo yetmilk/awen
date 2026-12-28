@@ -1,3 +1,4 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 旧版客户端照常能连（服务器兼容没及时更新的电脑端）：用新的 relay（这个分支的代码）+ 真的旧版接活程序（分支开出来之前 main 上的代码，
 // 也就是用户两台电脑现在跑的 git 版），旧共享令牌（RELAY_AGENT_TOKEN）接入。全部在临时目录：独立的 HOME、relay 数据目录、随机端口。
 // 测：
@@ -76,7 +77,7 @@ fs.writeFileSync(path.join(old, 'agent', 'config.json'), JSON.stringify({
 }, null, 2));
 const agent = spawn(path.join(old, 'agent', 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
   cwd: path.join(old, 'agent'),
-  env: { ...process.env, HOME: home, USERPROFILE: home, ERRAND_HOME: '', ERRAND_PACKAGED: '' },
+  env: { ...testAgentEnv(home, path.join(old, 'agent', 'config.json')) },
   stdio: ['ignore', 'pipe', 'pipe'], detached: true,
 });
 procs.push(agent);

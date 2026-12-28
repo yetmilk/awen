@@ -93,6 +93,18 @@ install_ios() {
   echo "iPhone App 配置（APNs 密钥、TestFlight 链接）已更新：$dst/ios.json"
 }
 
+# 火山豆包云端语音配置：$ROOT/tts/volc.json，含凭证，只给 relay 读（640，组 remote-claude）。
+# deploy.sh 发现本机 ~/.config/errand/volc-tts.json 和服务器上的不一样才带上来；部署成功之后放，relay 按修改时间热重载。
+install_volc_tts() {
+  src="$1/tts/volc.json"
+  dst="$ROOT/tts"
+  mkdir -p "$dst" && chmod 750 "$dst" && cp "$src" "$dst/.volc.json.tmp" && chmod 640 "$dst/.volc.json.tmp" || return 1
+  rm -f "$src"
+  if id -g remote-claude >/dev/null 2>&1; then chgrp remote-claude "$dst" "$dst/.volc.json.tmp" || return 1; fi
+  mv "$dst/.volc.json.tmp" "$dst/volc.json" || return 1
+  echo "云端语音配置（火山豆包 TTS）已更新：$dst/volc.json"
+}
+
 # 电脑端更新包放在 $ROOT/desktop/{agent,app}（relay 的 desktoprelease.ts 从这里读，不登录就能下载）：
 # 部署包里有 desktop/<类>/latest.json 才放：先放文件（临时名再改名），最后换 latest.json，客户端不会读到指向半个文件的清单。
 # 每类默认只留最新 1 个版本的文件（DESK_KEEP；latest.json 指着的一定保留）。部署成功之后才放。
@@ -145,7 +157,7 @@ install_journald() {
 }
 
 # 数据备份里不打包的目录：relay 存的图片 / 附件副本，丢了能从电脑上重新取（交互稿只存在 relay，照样备份）
-DATA_SKIP='data/uploads/files data/deliverables/files'
+DATA_SKIP='data/uploads/files data/deliverables/files data/slides-cache'
 data_tar() { # data_tar <输出文件>
   # shellcheck disable=SC2046
   tar -czf "$1" -C "$ROOT/relay" $(for x in $DATA_SKIP; do printf -- '--exclude=%s ' "$x"; done) data
@@ -153,7 +165,7 @@ data_tar() { # data_tar <输出文件>
 # 回滚时把数据换回备份：备份里没有的副本目录从现在的数据里挪过去（不丢）
 restore_data() {
   rt="$ROOT/relay/.data-restore"
-  rm -rf "$rt" && mkdir -p "$rt" && tar -xzf "$1" -C "$rt" || return 1
+  rm -rf "$rt" && mkdir -p "$rt" && tar -xf "$1" -C "$rt" || return 1
   for x in $DATA_SKIP; do
     [ -d "$ROOT/relay/$x" ] || continue
     rm -rf "${rt:?}/$x" && mkdir -p "$(dirname "$rt/$x")" && mv "$ROOT/relay/$x" "$rt/$x" || return 1
@@ -183,7 +195,7 @@ install_caddy() {
 }
 
 # 部署的文件（和 deploy.sh 里 git archive 的范围一致）
-PATHS='relay/src relay/public shared relay/package.json relay/package-lock.json relay/tsconfig.json'
+PATHS='relay/src relay/public shared relay/package.json relay/package-lock.json relay/tsconfig.json relay/COMMITS'
 
 # 上次部署被打断留下的 .prev（换代码换到一半、或者回滚没做完）
 leftovers() {
@@ -260,6 +272,7 @@ if [ "$MODE" = status ]; then
   if lock_held; then echo "LOCKED=$(lock_holder || echo '不知道是谁')"; fi
   LEFT=$(leftovers)
   [ -n "$LEFT" ] && echo "LEFTOVER=$LEFT"
+  tail -n 3 "$ROOT/URGENT" 2>/dev/null | sed 's/^/URGENT=/'
   if [ -f "$ROOT/android/android.json" ]; then
     echo "APK_VC=$(json_num "$ROOT/android/android.json" versionCode)"
     echo "APK_NAME=$(json_field "$ROOT/android/android.json" file)"
@@ -267,6 +280,7 @@ if [ "$MODE" = status ]; then
     echo "APK_COMMIT=$(json_field "$ROOT/android/android.json" commit)"
   fi
   [ -f "$ROOT/ios/ios.json" ] && echo "IOS_SHA=$(file_sha "$ROOT/ios/ios.json")"
+  [ -f "$ROOT/tts/volc.json" ] && echo "VOLC_TTS_SHA=$(file_sha "$ROOT/tts/volc.json")"
   if [ -f "$ROOT/desktop/agent/latest.json" ]; then
     echo "DESK_AGENT_VER=$(json_field "$ROOT/desktop/agent/latest.json" version)"
     echo "DESK_AGENT_SRC=$(json_field "$ROOT/desktop/agent/latest.json" src)"
@@ -336,6 +350,7 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 NEW="$ROOT/.deploy-new"
 rm -rf "$NEW" && mkdir -p "$NEW" || exit 1
 tar -xzf "$DIR/payload.tgz" -C "$NEW" || { echo '解包失败'; exit 1; }
+[ -f "$DIR/COMMITS" ] && cp "$DIR/COMMITS" "$NEW/relay/COMMITS"
 
 # ---------- 备份代码（数据在停了服务之后备份，见下面）----------
 mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
@@ -363,8 +378,43 @@ health() {
 
 # ---------- 换代码（旧的先改名成 .prev，失败时换回来）----------
 OWNER=$(stat -c %U:%G "$ROOT/relay" 2>/dev/null || true)
-NEED_NPM=0
-if ! cmp -s "$NEW/relay/package-lock.json" "$ROOT/relay/package-lock.json" || [ ! -d "$ROOT/relay/node_modules" ]; then NEED_NPM=1; fi
+if [ -n "$OWNER" ]; then chown -R "$OWNER" "$NEW/relay" "$NEW/shared" || exit 1; fi
+# Explicit opt-in on Debian hosts only, before touching the running service.
+if [ "${INSTALL_SLIDES:-}" = 1 ]; then
+  echo '== 准备 PPT 预览工具与中文字体'
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+  apt-get -o Acquire::Retries=2 -o Dir::Etc::sourceparts=- update -qq || exit 1
+  apt-get install -y --no-install-recommends libreoffice-impress poppler-utils bubblewrap fonts-wqy-zenhei fonts-liberation2 || exit 1
+fi
+if [ -f "$DIR/sample.pptx" ]; then
+  cp "$DIR/test-slides.mjs" "$NEW/relay/test-slides.mjs" || exit 1
+  (cd "$NEW/relay" && $RUNAS env SLIDES_DIAGNOSTICS=1 "$NODE" --experimental-strip-types test-slides.mjs) <"$DIR/sample.pptx" || exit 1
+  rm -f "$NEW/relay/test-slides.mjs" "$DIR/sample.pptx"
+fi
+if ! cmp -s "$NEW/relay/package-lock.json" "$ROOT/relay/package-lock.json" || [ ! -d "$ROOT/relay/node_modules" ]; then
+  echo "== 停服前准备依赖：npm ci"
+  (cd "$NEW/relay" && $RUNAS $NPM ci --omit=dev --no-audit --no-fund) || { echo 'npm ci 失败，线上未动'; exit 1; }
+fi
+stage() { echo "== $(date -u +%H:%M:%S) UTC $1"; }
+archive_snapshot() {
+  [ -f "$DATA_BAK" ] || return 0
+  target="$BACKUP_DIR/data-$STAMP.tgz"
+  if gzip -1c "$DATA_BAK" >"$target.tmp" && mv "$target.tmp" "$target"; then
+    rm -f "$DATA_BAK"
+    DATA_BAK="$target"
+  else
+    rm -f "$target.tmp"
+    echo "压缩失败，保留独立快照 $DATA_BAK"
+  fi
+}
+prune_backups() {
+  KEEP_N=${BACKUP_KEEP:-2}
+  case "$KEEP_N" in '' | *[!0-9]* | 0) KEEP_N=2 ;; esac
+  # code-<时间>、data-<时间>、data-failed-<时间> 各算各的（data-* 不能把 data-failed-* 算进去）
+  for kind in code-2 data-2 data-failed-; do
+    ls -1t "$BACKUP_DIR"/$kind*.tgz 2>/dev/null | tail -n +$((KEEP_N + 1)) | while read -r f; do rm -f "$f" && echo "删掉旧备份：$(basename "$f")"; done
+  done
+}
 rollback() {
   trap '' INT TERM HUP
   echo "== 回滚：$1"
@@ -385,6 +435,7 @@ rollback() {
   if [ -n "$DATA_BAK" ]; then
     $SYSTEMCTL stop "$SERVICE" 2>/dev/null
     data_tar "$BACKUP_DIR/data-failed-$STAMP.tgz" 2>/dev/null
+    archive_snapshot
     if restore_data "$DATA_BAK"; then
       echo "数据换回了部署前的备份（新版本这次写的数据另存在 $BACKUP_DIR/data-failed-$STAMP.tgz）"
     else
@@ -398,70 +449,66 @@ rollback() {
     echo "已回滚代码并重启（旧版本的健康检查没通过，或者旧版本没有 /api/version：请到服务器上看看）"
   fi
   command -v journalctl >/dev/null 2>&1 && journalctl -u "$SERVICE" -n 40 --no-pager 2>/dev/null | tail -40
+  prune_backups
   rm -rf "$NEW"
   exit 6
 }
 
 # ---------- 停服务、备份数据（停了才是一致的快照；各留最近 BACKUP_KEEP 份，默认 2（回滚只用这次刚打的）；图片 / 附件副本不打包，见 DATA_SKIP）----------
 DATA_BAK=''
-echo "== 停 ${SERVICE}，备份数据"
+stage "停 ${SERVICE}，备份数据"
 $SYSTEMCTL stop "$SERVICE" || { echo '停服务失败'; exit 1; }
 STOPPED=1
+stage 生成独立快照
 if [ -d "$ROOT/relay/data" ]; then
-  if data_tar "$BACKUP_DIR/data-$STAMP.tgz"; then
-    DATA_BAK="$BACKUP_DIR/data-$STAMP.tgz"
-  else
+  DATA_BAK="$BACKUP_DIR/data-$STAMP.tar"
+  if ! tar -cf "$DATA_BAK" -C "$ROOT/relay" $(for x in $DATA_SKIP; do printf -- '--exclude=%s ' "$x"; done) data; then
     echo '备份数据失败，没部署，把服务起回来'
-    rm -f "$BACKUP_DIR/data-$STAMP.tgz"
+    rm -f "$DATA_BAK"
     $SYSTEMCTL restart "$SERVICE"
     exit 1
   fi
 fi
-KEEP_N=${BACKUP_KEEP:-2}
-case "$KEEP_N" in '' | *[!0-9]* | 0) KEEP_N=2 ;; esac
-# code-<时间>、data-<时间>、data-failed-<时间> 各算各的（data-* 不能把 data-failed-* 算进去）
-for kind in code-2 data-2 data-failed-; do
-  ls -1t "$BACKUP_DIR"/$kind*.tgz 2>/dev/null | tail -n +$((KEEP_N + 1)) | while read -r f; do rm -f "$f" && echo "删掉旧备份：$(basename "$f")"; done
-done
-echo "备份：$BACKUP_DIR/code-$STAMP.tgz、data-$STAMP.tgz"
+stage 切换版本
 
 cp -p "$ROOT/VERSION" "$ROOT/VERSION.prev" 2>/dev/null || rm -f "$ROOT/VERSION.prev"
 for p in $PATHS; do
   rm -rf "$ROOT/$p.prev"
   if [ -e "$ROOT/$p" ]; then
     SWAPPED="$SWAPPED $p"
-    mv "$ROOT/$p" "$ROOT/$p.prev"
+    mv "$ROOT/$p" "$ROOT/$p.prev" || rollback "备份 $p 失败"
   else
     ADDED="$ADDED $p"
   fi
   mkdir -p "$(dirname "$ROOT/$p")"
   if [ -e "$NEW/$p" ]; then
-    mv "$NEW/$p" "$ROOT/$p"
-    [ -n "$OWNER" ] && chown -R "$OWNER" "$ROOT/$p"
+    mv "$NEW/$p" "$ROOT/$p" || rollback "切换 $p 失败"
   fi
 done
 
-if [ "$NEED_NPM" = 1 ]; then
-  echo "== relay 的依赖变了：npm ci"
-  rm -rf "$ROOT/relay/node_modules.prev"
-  [ -d "$ROOT/relay/node_modules" ] && mv "$ROOT/relay/node_modules" "$ROOT/relay/node_modules.prev"
-  # shellcheck disable=SC2086
-  (cd "$ROOT/relay" && $RUNAS $NPM ci --omit=dev --no-audit --no-fund) || rollback 'npm ci 失败'
+if [ -d "$NEW/relay/node_modules" ]; then
+  if [ -d "$ROOT/relay/node_modules" ]; then mv "$ROOT/relay/node_modules" "$ROOT/relay/node_modules.prev" || rollback '备份依赖失败'; fi
+  mv "$NEW/relay/node_modules" "$ROOT/relay/node_modules" || rollback '切换依赖失败'
 fi
 
 printf '{"commit":"%s","version":"%s","at":"%s","by":"%s"}\n' "$COMMIT" "$RELEASE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$BY" >"$ROOT/VERSION.tmp" && mv "$ROOT/VERSION.tmp" "$ROOT/VERSION"
 chmod 644 "$ROOT/VERSION"
 
 # ---------- 重启 ----------
-echo "== 重启 $SERVICE"
+stage "重启 $SERVICE"
 $SYSTEMCTL restart "$SERVICE" || rollback '重启失败'
 health "$COMMIT" || rollback "健康检查没通过（${HEALTH_TIMEOUT} 秒内服务没在跑、/api/version 不是 ${COMMIT}，或者首页不是 200）"
 DONE=1
+stage 健康检查通过
+archive_snapshot
+prune_backups
+echo "备份：$BACKUP_DIR/code-$STAMP.tgz、$DATA_BAK"
 
 for p in $SWAPPED; do rm -rf "$ROOT/$p.prev"; done
 rm -rf "$ROOT/relay/node_modules.prev" "$ROOT/VERSION.prev" "$NEW"
 printf '%s %s %s\n' "$RELEASE" "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$ROOT/VERSIONS" && chmod 644 "$ROOT/VERSIONS"
 echo "部署成功：版本 ${RELEASE}（${COMMIT}）"
+[ -n "${URGENT:-}" ] && printf '%s %s %s %s：%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE" "$(printf '%.12s' "$COMMIT")" "$BY" "$URGENT" >>"$ROOT/URGENT"
 install_caddy "$DIR" || echo '警告：Caddy 配置没更新（服务器部署已经成功；线上还是原来的 Caddy 配置）'
 install_journald || echo '警告：系统日志上限没设上（服务器部署已经成功）'
 DESK_RC=0
@@ -472,6 +519,9 @@ fi
 for kind in agent app; do [ -f "$ROOT/desktop/$kind/latest.json" ] && prune_desktop "$ROOT/desktop/$kind"; done
 if [ -f "$DIR/ios/ios.json" ]; then
   install_ios "$DIR" || echo '警告：iPhone App 配置（ios.json）没放上去（服务器部署已经成功），下次部署会再带'
+fi
+if [ -f "$DIR/tts/volc.json" ]; then
+  install_volc_tts "$DIR" || echo '警告：云端语音配置（volc.json）没放上去（服务器部署已经成功），下次部署会再带'
 fi
 if [ -f "$DIR/android/android.json" ]; then
   install_apk "$DIR" || { echo '警告：安卓安装包没放上去（服务器部署已经成功）'; exit 11; }

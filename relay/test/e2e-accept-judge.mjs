@@ -135,5 +135,5 @@ try {
   console.log('✔ Awen 答不上来：退回关键词判断');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

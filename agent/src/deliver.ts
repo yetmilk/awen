@@ -1,5 +1,5 @@
-// 工人交的成品图片 / 视频（report_status 的 deliverables）：检查路径、复制一份快照、压缩，交给 relay 显示在事项聊天里。
-// - 只收这个工人工作目录里的图片 / 视频（解开符号链接后还在工作目录里；不收 .git 里的、SVG）；
+// 事项成品（report_status 的 deliverables）：检查路径、复制一份快照、压缩，交给 relay 显示在事项聊天里。
+// - 只收事项工作目录里的文档、交互稿和媒体（解开符号链接后还在工作目录里；不收 .git 里的、SVG）；
 // - 快照放在 agent/.local/deliverables/<日期>/<会话>-<内容哈希>/：分支合并、worktree 清理后也还在；
 // - 图片压成长边 1600 的 JPEG（小的、模型能直接看的格式原样留；GIF 原样留才会动，太大的另截第一帧给模型看）；视频截封面、按“秘书能完整看视频”的办法挑帧写时间线，
 //   再在后台转成 480p H.264 MP4（play.mp4，moov 前置，手机浏览器和 App 都能边下边播）。
@@ -8,19 +8,21 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { DeliverItem } from '../../shared/protocol';
+import type { DeliverItem, SessionEventBody } from '../../shared/protocol';
+import { CHAT_FILE_MAX, REPORT_FILES_MAX, REPORT_HTML_MAX, officeFile, privateFile } from '../../shared/chatfiles';
 import { mediaType } from '../../shared/media';
 import { MODEL_IMAGE_MAX, sniffImage } from '../../shared/attachments';
 import { findFfmpeg } from './preview';
+import { probeMp4Meta, sniffDirectVideo } from './mp4meta';
 import { analyzeVideo, probe } from './video';
 import { inside } from './workspace';
+import { LOCAL_DIR } from './appdir';
 
-export const DELIVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.local/deliverables');
+export const DELIVER_DIR = path.join(LOCAL_DIR, 'deliverables');
 
 export const DELIVER = {
   /** 一次 report_status 最多交几件 */
-  perReport: 6,
+  perReport: REPORT_FILES_MAX,
   /** 单个原文件最大 */
   fileMax: 300 * 1024 * 1024,
   /** 快照目录总大小、保留天数 */
@@ -42,7 +44,8 @@ export interface DeliverRequest {
 }
 
 /** 交互稿（单文件 HTML）最大：和 relay 存一版的上限一样 */
-export const HTML_MAX = 2 * 1024 * 1024;
+export const HTML_MAX = REPORT_HTML_MAX;
+const SOURCE_MAX = 2 * 1024 * 1024;
 
 function ffmpeg(args: string[], timeoutMs = 10 * 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -64,28 +67,42 @@ async function sha256(file: string): Promise<string> {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 检查工人声明的一个文件，返回电脑上的真实路径和类型（不合格就抛异常，消息给工人看） */
-export function checkDeliverable(cwd: string, p: string): { file: string; kind: 'image' | 'video' | 'html'; src?: 'tsx' | 'jsx' } {
+export function checkDeliverable(cwd: string, p: string): { file: string; kind: 'image' | 'video' | 'html' | 'markdown' | 'file'; src?: 'tsx' | 'jsx' } {
   const file = inside(cwd, p);
   const st = fs.statSync(file, { throwIfNoEntry: false });
   if (!st) throw new Error('文件不存在');
   if (!st.isFile()) throw new Error('不是文件');
   if (st.size === 0) throw new Error('文件是空的');
+  const root = fs.realpathSync.native(cwd);
+  const raw = path.resolve(cwd, p.trim());
+  const requested = path.relative(cwd, raw);
+  if (privateFile(path.relative(root, file)) || privateFile(requested.startsWith('..' + path.sep) ? path.relative(root, raw) : requested))
+    throw new Error('不能交隐藏文件、密钥或配置文件');
+  if (officeFile(file)) {
+    if (st.size > CHAT_FILE_MAX) throw new Error(`办公文件太大（最大 ${CHAT_FILE_MAX / 1048576}MB）`);
+    return { file, kind: 'file' };
+  }
   if (st.size > DELIVER.fileMax) throw new Error(`文件太大（最大 ${DELIVER.fileMax / 1024 / 1024}MB）`);
   if (/\.html?$/i.test(file)) {
     if (st.size > HTML_MAX) throw new Error(`HTML 太大（交互稿最大 ${HTML_MAX / 1024 / 1024}MB，图片请内联或压小）`);
     return { file, kind: 'html' };
   }
+  // Markdown 文档（.md / .markdown）：内容直接带给 relay 存盘，网页可直接排版阅读
+  if (/\.(md|markdown)$/i.test(file)) {
+    if (st.size > SOURCE_MAX) throw new Error(`Markdown 文档太大（最大 ${SOURCE_MAX / 1024 / 1024}MB）`);
+    return { file, kind: 'markdown' };
+  }
   // React 交互稿（单个 .tsx / .jsx）：源码带给 relay，relay 编译成 HTML（见 relay/src/tsxcompile.ts）
   const rx = /\.(tsx|jsx)$/i.exec(file);
   if (rx) {
-    if (st.size > HTML_MAX) throw new Error(`源码太大（交互稿最大 ${HTML_MAX / 1024 / 1024}MB）`);
+    if (st.size > SOURCE_MAX) throw new Error(`源码太大（交互稿最大 ${SOURCE_MAX / 1024 / 1024}MB）`);
     return { file, kind: 'html', src: rx[1].toLowerCase() as 'tsx' | 'jsx' };
   }
   const mime = mediaType(file) ?? '';
   if (mime === 'image/svg+xml') throw new Error('SVG 不能作为成品显示，请导出成 PNG');
   if (mime.startsWith('image/')) return { file, kind: 'image' };
   if (mime.startsWith('video/')) return { file, kind: 'video' };
-  throw new Error('只能交图片或视频，或者交互稿（单文件 HTML，或单个 React .tsx / .jsx）');
+  throw new Error('只能交办公文件（如 PPTX、PDF、XLSX、DOCX）、图片或视频、Markdown 文档（.md），或者交互稿（单文件 HTML，或单个 React .tsx / .jsx）');
 }
 
 /** 正在后台压缩的视频（一次压一个） */
@@ -122,19 +139,19 @@ async function prepareOne(cwd: string, sessionId: string, req: DeliverRequest, s
   const hash = await sha256(file);
   if (seen.has(hash)) return null;
   seen.add(hash);
-  // 交互稿：内容直接带给 relay（relay 按事项 + 标题存成版本，原电脑关机也能看），不用快照
-  if (kind === 'html') {
+  // 交互稿 / Markdown 文档：内容直接带给 relay（原电脑关机也能看），不用快照
+  if (kind === 'html' || kind === 'markdown') {
     const title = String(req.title ?? '').trim().slice(0, 80);
     const caption = String(req.caption ?? '').trim().slice(0, 200);
+    const content = fs.readFileSync(file, 'utf8');
     return {
-      kind: 'html',
+      kind,
       name: path.relative(fs.realpathSync.native(cwd), file).replaceAll('\\', '/'),
       ...(title ? { title } : {}),
       ...(caption ? { caption } : {}),
       hash,
       size: st.size,
-      html: fs.readFileSync(file, 'utf8'),
-      ...(src ? { src } : {}),
+      ...(kind === 'html' ? { html: content, ...(src ? { src } : {}) } : { text: content }),
     };
   }
   const d = new Date();
@@ -148,6 +165,11 @@ async function prepareOne(cwd: string, sessionId: string, req: DeliverRequest, s
   const caption = String(req.caption ?? '').trim().slice(0, 200) || undefined;
   const base: DeliverItem = { kind, name, ...(caption ? { caption } : {}), hash, size: st.size };
 
+  if (kind === 'file') {
+    const out = path.join(dir, `file${ext}`);
+    fs.copyFileSync(file, out);
+    return { ...base, name: path.basename(file), path: out };
+  }
   if (kind === 'image') {
     const head = Buffer.alloc(16);
     const fd = fs.openSync(file, 'r');
@@ -199,7 +221,14 @@ async function prepareOne(cwd: string, sessionId: string, req: DeliverRequest, s
     return { ...base, path: out };
   }
 
-  if (!findFfmpeg()) throw new Error('这台电脑没有 ffmpeg，处理不了视频');
+  if (!findFfmpeg()) {
+    const directMime = sniffDirectVideo(file);
+    if (!directMime) throw new Error('这台电脑没有 ffmpeg，无法转码此格式视频（请导出为标准 MP4 / WebM，或安装 ffmpeg）');
+    const video = path.join(dir, `video${ext}`);
+    if (!fs.existsSync(video)) fs.copyFileSync(file, video);
+    const meta = directMime === 'video/mp4' ? probeMp4Meta(video) : {};
+    return { ...base, path: video, play: video, ...meta };
+  }
   const video = path.join(dir, `video${ext}`);
   if (!fs.existsSync(video)) fs.copyFileSync(file, video);
   const p = await probe(video);
@@ -228,6 +257,7 @@ async function prepareOne(cwd: string, sessionId: string, req: DeliverRequest, s
 export async function prepareDeliverables(cwd: string, sessionId: string, reqs: DeliverRequest[]): Promise<{ items: DeliverItem[]; errors: string[] }> {
   const errors: string[] = [];
   const list = reqs.filter((r) => r && typeof r.path === 'string' && r.path.trim());
+  if (list.length < reqs.length) errors.push('成品缺少文件路径');
   if (list.length > DELIVER.perReport) errors.push(`一次最多交 ${DELIVER.perReport} 件，后面 ${list.length - DELIVER.perReport} 件没收`);
   const seen = new Set<string>();
   const items: (DeliverItem | null)[] = [];
@@ -290,4 +320,27 @@ export function pruneDeliverables(root = DELIVER_DIR, now = Date.now()) {
       if (fs.statSync(dd).isDirectory() && !fs.readdirSync(dd).length) fs.rmdirSync(dd);
     }
   } catch {}
+}
+
+// 单条 WebSocket 消息最多 16 MiB。按 JSON 转义后的字节数分批，给事件外层留空间。
+export function emitDeliveries(emit: (event: SessionEventBody) => void, result: { items: DeliverItem[]; errors: string[] }) {
+  const errors = result.errors.slice(0, DELIVER.perReport + 1).map(x => x.slice(0, 600));
+  const max = 15 * 1024 * 1024;
+  let batch: DeliverItem[] = [];
+  let bytes = 0;
+  for (const item of result.items) {
+    const size = Buffer.byteLength(JSON.stringify(item));
+    if (size > max) {
+      errors.push(`${item.name}：编码后超过传输上限，请压小文件`);
+      continue;
+    }
+    if (bytes + size > max) {
+      emit({ kind: 'deliver', items: batch });
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(item);
+    bytes += size;
+  }
+  if (batch.length || errors.length) emit({ kind: 'deliver', items: batch, ...(errors.length ? { errors } : {}) });
 }

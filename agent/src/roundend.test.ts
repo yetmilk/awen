@@ -1,7 +1,7 @@
 // 话说完就收工（roundend.ts）：relay 说 end 后，等这一批调用都跑完再结束；同一批后面的调用照常跑；新的一次模型回复马上结束。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BatchEnd, saysEnd } from './roundend';
+import { BatchEnd, saysEnd, saysStay } from './roundend';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,4 +56,23 @@ test('saysEnd 只认 end: true', () => {
   assert.equal(saysEnd({ ok: true, end: true }), true);
   assert.equal(saysEnd({ ok: true, end: 'true' }), false);
   assert.equal(saysEnd(null), false);
+});
+
+test('end 之后同一批又说先别结束：不结束，等下一次 end', async () => {
+  let n = 0;
+  const e = new BatchEnd(10);
+  e.bindEnd(() => n++);
+  e.started('post');
+  e.started('create');
+  e.request();
+  e.done('post');
+  e.cancel();
+  e.done('create');
+  e.newOutput();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(n, 0);
+  e.request();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(n, 1);
+  assert.deepEqual([saysStay({ end: false }), saysStay({ end: true }), saysStay({}), saysStay(null)], [true, false, false, false]);
 });

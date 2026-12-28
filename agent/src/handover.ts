@@ -9,9 +9,34 @@ import path from 'node:path';
 
 export const HANDOVER_REQUEST = 'handover-request';
 export const HANDED_OVER = 'handed-over';
+/** 这台电脑已经改用桌面 App（安装包版）：App 转换时在 agent/.local 放这个文件，源码版看到就不再当电脑端跑（index.ts） */
+export const MOVED_TO_APP = 'moved-to-app';
+
+const read = (dir: string): { why?: unknown; handoff?: unknown; at?: unknown } | undefined => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, HANDOVER_REQUEST), 'utf8'));
+  } catch {
+    return undefined;
+  }
+};
+
+/** App 刚请求过交接、并且要求在跑的执行别停（Mac 上 App 先放请求再 launchctl bootout，SIGTERM 可能先到） */
+export function handoffAsked(dir: string, now = Date.now()): boolean {
+  const r = read(dir);
+  return r?.handoff === true && typeof r.at === 'number' && Math.abs(now - r.at) < 120_000;
+}
+
+/** 源码版还能不能当电脑端跑；不能就写 handed-over（让 start.ps1 循环也停）并返回 true。只管默认配置，测试用自己的配置文件不受影响 */
+export function movedToApp(dir: string): boolean {
+  if (!fs.existsSync(path.join(dir, MOVED_TO_APP))) return false;
+  try {
+    fs.writeFileSync(path.join(dir, HANDED_OVER), new Date().toISOString());
+  } catch {}
+  return true;
+}
 
 /** 每 intervalMs 看一次 dir/handover-request；看到了就删掉它、写 handed-over，再调用 onRequest（只调一次） */
-export function watchHandover(dir: string, onRequest: (why: string) => void, intervalMs = 2000): () => void {
+export function watchHandover(dir: string, onRequest: (why: string, handoff: boolean) => void, intervalMs = 2000): () => void {
   const req = path.join(dir, HANDOVER_REQUEST);
   let done = false;
   const timer = setInterval(() => {
@@ -19,15 +44,14 @@ export function watchHandover(dir: string, onRequest: (why: string) => void, int
     done = true;
     clearInterval(timer);
     let why = '桌面 App 接管接活';
-    try {
-      const r = JSON.parse(fs.readFileSync(req, 'utf8')) as { why?: unknown };
-      if (typeof r.why === 'string' && r.why.trim()) why = r.why.trim().slice(0, 60);
-    } catch {}
+    const handoff = handoffAsked(dir);
+    const r = read(dir);
+    if (typeof r?.why === 'string' && r.why.trim()) why = r.why.trim().slice(0, 60);
     try {
       fs.rmSync(req, { force: true });
       fs.writeFileSync(path.join(dir, HANDED_OVER), new Date().toISOString());
     } catch {}
-    onRequest(why);
+    onRequest(why, handoff);
   }, intervalMs);
   timer.unref();
   return () => clearInterval(timer);

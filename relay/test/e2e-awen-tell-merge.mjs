@@ -100,7 +100,7 @@ try {
   assert.ok(after[0].text.includes('有两点要你知道'), '她要告诉你的话完整在这一条里');
   console.log('✔ Awen 验收通过时要告诉你的话并进结果，一条说完');
 
-  // 她只是告诉你、事项没做完（不是 done）：照旧单独发
+  // 她只是告诉你、事项没做完（不是 done）：只写进事项页（12-23）
   const { task: t2 } = await web.request({ t: 'task_create', title: '想想登录方案', text: '先聊聊登录方案', projectId: 'mac/p', machineId: 'mac' });
   const s2 = t2.sessionIds[0];
   await agent.take('run', m => m.sessionId === s2);
@@ -111,8 +111,9 @@ try {
   await sleep(200);
   turn(s2, { kind: 'report', status: 'done', text: '又改了一点，在等 CI' });
   answer(await sup(), { action: 'none', reason: '在等构建', tell: '「想想登录方案」在等 CI' });
-  await until(() => chat(t2.id).some(e => e.text === '「想想登录方案」在等 CI'), '单独告诉你');
-  console.log('✔ 没做完时的“告诉你”照旧单独发');
+  await until(() => fs.readFileSync(path.join(data, 'events', s2 + '.jsonl'), 'utf8').includes('Awen：「想想登录方案」在等 CI'), '写进事项页');
+  assert.ok(!chat(t2.id).some(e => /在等 CI/.test(e.text)), '中途进度不进聊天');
+  console.log('✔ 没做完时的“告诉你”只写进事项页');
 } catch (err) {
   failed = true;
   console.error('✘', err);

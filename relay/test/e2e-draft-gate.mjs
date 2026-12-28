@@ -164,5 +164,5 @@ try {
   console.log('✔ 预览器里的按这版实现：同样交给执行 AI，终点是上线');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

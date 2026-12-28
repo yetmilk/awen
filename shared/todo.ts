@@ -69,7 +69,7 @@ export interface TodoPlanMeta {
   /** 上一次 Awen 排期：改了哪些（能撤销）、什么时候 */
   last?: { at: number; note?: string; changes: { id: string; title: string; from?: string; to?: string; why?: string }[]; undone?: boolean };
   /** Awen 挂着的叫醒（给网页“Awen 什么时候来看”列出来） */
-  wakes?: { id: string; daily?: string; at?: number; todoId?: string; note: string; kind?: 'todo' | 'other' }[];
+  wakes?: { id: string; daily?: string; at?: number; todoId?: string; note: string; taskId?: string; kind?: 'todo' | 'other' | 'watch' }[];
 }
 
 /** 网页 → relay：增删改、勾选、转成事项（回 reply） */

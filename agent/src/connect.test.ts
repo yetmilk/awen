@@ -63,7 +63,7 @@ if (a === 'login --device-auth') {
   return f;
 }
 
-const cfg = (home: string, codexPath?: string): AgentConfig => ({ relayUrl: 'ws://x', agentToken: 't', machineId: 'pc', machineName: 'pc', projects: [], openai: { codexHome: home, ...(codexPath ? { codexPath } : {}) } });
+const cfg = (home: string, codexPath?: string): AgentConfig => ({ relayUrl: 'ws://x', agentToken: 't', machineId: 'pc', machineName: 'pc', projects: [], gemini: { disabled: true }, openai: { codexHome: home, ...(codexPath ? { codexPath } : {}) } });
 const until = async (f: () => boolean, ms = 5000) => {
   for (let t = 0; t < ms / 20 && !f(); t++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(f(), '等不到');

@@ -17,6 +17,10 @@ export interface QuoteRef {
   text: string;
   /** 原消息的时间 */
   ts?: number;
+  /** 引的是这个事项页里的话（不是 Awen 聊天里的）：点了去事项页找那条 */
+  taskId?: string;
+  /** 不是他打的字，是点按钮发出的 */
+  picked?: true;
 }
 
 export type QuoteRole = 'user' | 'awen' | 'worker' | 'system';

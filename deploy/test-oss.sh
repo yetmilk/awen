@@ -84,7 +84,7 @@ DEPLOY_OSS_ARGS='--merge' deploy --oss
 VER=$(sed -n 's/^.*部署成功.*版本 \([0-9.]*\).*$/\1/p' "$T/out" | head -n 1)
 [ -n "$VER" ] || VER=$(sed -n 's/^.*（版本 \([0-9.]*\)）.*$/\1/p' "$T/out" | head -n 1)
 check '--oss 部署成功' [ "$RC" = 0 ]
-check "--oss 带上提交号和版本号（$VER）" grep -qx -- "--ref $HEAD_SHA --version $VER --merge" "$FAKE_OSS_LOG"
+check "--oss 带上提交号和版本号（${VER}）" grep -qx -- "--ref $HEAD_SHA --version $VER --merge" "$FAKE_OSS_LOG"
 check '版本号是 YYYY.MM.DD.N' sh -c "printf '%s' '$VER' | grep -qE '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+\$'"
 [ "$BAD" = 0 ] || { cat "$T/out"; cat "$FAKE_OSS_LOG"; }
 

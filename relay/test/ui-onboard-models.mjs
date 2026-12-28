@@ -82,19 +82,6 @@ try {
   await typeInto('#password', 'pw-newbie-1');
   await typeInto('#password2', 'pw-newbie-1');
   await tap('#invite-form button[type=submit]');
-  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('我怎么称呼你'))`, 15000), 'Awen 聊天里出了报到消息');
-  check(!(await ev(`!!document.querySelector('.ob-mask')`)), '不再弹“先定两件事”');
-  check(/待你处理/.test(await lastSup()) && /执行 AI/.test(await lastSup()), '报到消息讲清两层：执行 AI、待你处理');
-  check(await ev(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('叫我newbie'))`), '有“叫我newbie”按钮');
-  const acc0 = accOf('newbie');
-  check(acc0?.needsSetup === true, '新账号带 needsSetup');
-  check(!supOf(acc0.id)?.model, 'Awen 模型用默认（不再让选）');
-  check(await ev(`!document.querySelector('.ask-seg .ask-n') && !document.querySelector('.sup-flag.act:not([hidden])')`), '报到的问题不算“待你处理”');
-  
-
-  await tap('.sup-msg button', '叫我newbie');
-  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('要不要先问你一声'))`), '问合并上线前要不要先问');
-  await tap('.sup-msg button', '先问我');
   check(await until(`!!document.querySelector('[data-fr-pair] .fr-pin')`), '出“把电脑接进来”卡片');
   const start = await post('/api/pair/start', { hostname: 'mbp', machineName: 'MacBook Pro', os: 'darwin' });
   await typeInto('[data-fr-pair] .fr-pin', start.code);

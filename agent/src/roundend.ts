@@ -30,6 +30,12 @@ export class BatchEnd {
     this.arm();
   }
 
+  /** relay 又说还不能结束（同一批里开事项有要她看的结果）：等模型看完再说 */
+  cancel() {
+    this.want = false;
+    this.clear();
+  }
+
   /** 一个工具调用开始了 */
   started(id: string) {
     if (this.fired) return;
@@ -79,6 +85,9 @@ export class BatchEnd {
     this.onEnd();
   }
 }
+
+/** 工具结果里写了 end: false：这个结果她得看到，先别结束 */
+export const saysStay = (data: unknown): boolean => !!data && typeof data === 'object' && (data as { end?: unknown }).end === false;
 
 /** 工具结果（relay 回的 JSON）里有没有 end: true */
 export function saysEnd(data: unknown): boolean {

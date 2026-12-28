@@ -6,7 +6,7 @@ import type { AutoResume, UpdateStatus } from '../../shared/protocol';
 import { type RestartWait, waitAlive } from './restartwait';
 
 /** 原来在等空闲后重启，这次改成立即时，电脑状态上显示的话 */
-export const ESCALATED_TEXT = '改成立即重启（在跑的工人会被打断，重启后自动接着做）';
+export const ESCALATED_TEXT = '改成立即重启（在跑的事项会被打断，重启后自动接着做）';
 
 /**
  * 原来在等空闲后更新 / 重启、这次改成立即时，结果里怎么说：如实说重启用的是哪份代码。
@@ -20,7 +20,7 @@ export function escalatedText(name: string, kind: 'self_update' | 'restart_agent
 
 /** 卡片 / 标签里说什么时候重启 */
 export function restartWhen(whenIdle: boolean): string {
-  return whenIdle ? '等手上的活做完再重启' : '立即重启，在跑的工人会被打断、重启后自动接着做';
+  return whenIdle ? '等手上的活做完再重启' : '立即重启，在跑的事项会被打断、重启后自动接着做';
 }
 
 /**
@@ -46,7 +46,7 @@ export const NO_RESTART_IF_LATEST = '已是最新的话这台电脑端版本旧�
 export function startedTexts(results: Started[], name: (id: string) => string, kind: 'self_update' | 'restart_agent', wantNow: boolean): string[] {
   const started = results.filter((x) => x.ok && !x.already);
   const group = (now: boolean, restart: boolean) => started.filter((x) => !!x.now === now && (kind !== 'self_update' || !!x.restart === restart)).map((x) => name(x.machineId));
-  const when = (now: boolean) => (now ? '立即重启，在跑的工人会被打断，重启后自动接着做' : `等手上的活做完再重启${wantNow ? '：这台电脑端版本旧，不支持立即重启' : ''}`);
+  const when = (now: boolean) => (now ? '立即重启，在跑的事项会被打断，重启后自动接着做' : `等手上的活做完再重启${wantNow ? '：这台电脑端版本旧，不支持立即重启' : ''}`);
   const line = (ids: string[], text: string) => (ids.length ? `${ids.join('、')} ${text}` : '');
   if (kind === 'restart_agent') return [line(group(true, false), `开始重启了（${when(true)}）`), line(group(false, false), `开始重启了（${when(false)}）`)].filter(Boolean);
   return [true, false]
@@ -67,7 +67,7 @@ export function helpSettledMessage(label: string, done: string[], allOk: boolean
   const head = `${label}：${done.join('；')}。`;
   if (!allOk) return `${head}没有全部做成，看看怎么处理（需要用户做什么就 say(awaitUser) 告诉用户）`;
   if (done.some((x) => /没有重启/.test(x))) return `${head}代码已是最新，但上面写着“没有重启”的电脑端进程没换：要新进程生效就用 restart_agent（带 forTaskId）重启它，再接着做`;
-  return `${head}电脑端已经是新的了，接着做（需要的话让工人或 check_commit 核对）`;
+  return `${head}电脑端已经是新的了，接着做（需要的话用 check_commit 核对）`;
 }
 
 /**

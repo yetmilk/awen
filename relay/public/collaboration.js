@@ -27,15 +27,20 @@ function peerPaint(box, html) {
       return peerRequest(b, { t: 'peer_decide', id, allow: b.dataset.decision === 'yes', ...(b.dataset.scope ? { scope: b.dataset.scope } : {}) });
     };
   });
-  // “要不要问我”：data-trust 是授权 id（以后这个人的），data-trust-session 是事项的会话
-  box.querySelectorAll('button[data-trust], button[data-trust-session]').forEach(b => {
-    b.onclick = () => peerRequest(b, b.dataset.trustSession
-      ? { t: 'peer_trust', sessionId: b.dataset.trustSession, trust: false }
-      : { t: 'peer_trust', id: b.dataset.trust, trust: b.dataset.on === '1' });
+  // “要不要问我”：data-scope-id 是授权 id，同一个人的几份一起定
+  box.querySelectorAll('button[data-scope-id]').forEach(b => {
+    b.onclick = () => peerRequest(b, { t: 'peer_scope', id: b.dataset.scopeId, scope: b.dataset.to });
   });
 }
-/** 这份授权（别人给我的）现在是不是“不用问我” */
-const peerTrusted = id => !!(S.peer?.incoming ?? []).find(c => c.id === id)?.trusted;
+/** 借某个人的型号时我同意的范围：full 不用问 / ask 每次问 / 没有 = 还没看过新范围 */
+const peerScopeOf = s => (S.peer?.incoming ?? []).find(c => c.id === s.peer?.id)?.scope;
+/** 第一次借某个人的型号时说清楚的那句话（新建事项、换型号、旧授权升级都用它） */
+const peerScopeText = (owner, html) => `${html ? esc(owner) : owner} 的模型能在你电脑上跑命令、联网、读写文件；项目名、事项记录和读到的内容会传给对方电脑和模型服务商。`;
+const peerScopeBtn = (id, to, label, main) => `<button type="button" class="${main ? 'peer-primary' : 'chip'}" data-scope-id="${esc(id)}" data-to="${to}">${label}</button>`;
+/** 附件存在我电脑上、不在项目里：同意过不用问的，借来的型号才读得到 */
+const peerCanAttach = s => !s?.peer || ['all', 'task'].includes(peerPermLevel(s));
+/** 新建事项时定的范围；同意过的不用再带 */
+const peerNewScope = () => $('#nt-disclosure').hidden ? {} : { peerScope: $('#nt-ask').checked ? 'ask' : 'full' };
 function peerButton(id, action, label) {
   return `<button type="button" class="${action === 'yes' ? 'peer-primary' : 'chip'}" data-decision="${action}" data-id="${esc(id)}">${label}</button>`;
 }
@@ -54,8 +59,8 @@ function peerRefresh() {
     '可用 <code>' + esc(o.model) + '</code>' + (o.machine ? ' · 在「' + esc(o.machine) + '」上' : '') + ' · ' + (o.automatic ? '自动启动' : '逐轮确认') + ' · 新建事项时在选型号里选（标着“来自 ' + esc(o.owner) + '”），或跟 Awen 说用 ' + esc(o.owner) + ' 的型号' +
       (o.problem ? '<br><span class="err-text">现在用不了：' + esc(o.problem) + '</span>' : '') +
       '<br>Awen 借它回话：' + (o.awenProblem ? '<span class="muted">' + esc(o.awenProblem) + '</span>' : '可以（在 Awen 的模型里选，或自己的用不了时自动借）') +
-      '<br>改文件、跑测试：' + (o.trusted ? '不用问我' : '每次问我'),
-    `<button type="button" class="chip" data-trust="${esc(o.id)}" data-on="${o.trusted ? '0' : '1'}">${o.trusted ? '改成每次问' : '改成不用问'}</button>` + peerButton(o.id, 'revoke', '退出'))).join('')) : '');
+      '<br>' + (o.scope ? '跑命令、联网、改文件：' + (o.scope === 'full' ? '不用问我' : '每次问我') : '现在只能改项目文件、跑 npm test。同意后，' + peerScopeText(o.owner, true)),
+    (o.scope === 'full' ? peerScopeBtn(o.id, 'ask', '改成每次问我') : peerScopeBtn(o.id, 'full', o.scope ? '改成不用问' : '同意，不再问') + (o.scope ? '' : peerScopeBtn(o.id, 'ask', '每次问我'))) + peerButton(o.id, 'revoke', '退出'))).join('')) : '');
   if (!$('#peer-mask').hidden) peerSheetPaint();
 }
 
@@ -283,12 +288,13 @@ function peerNewSync(p, m) {
   }
   const id = sel.value;
   const choice = choices.find(c => c.id === id);
-  sel.onchange = () => { $('#nt-agree').checked = false; lmNewSync(); };
+  sel.onchange = () => { $('#nt-agree').checked = $('#nt-ask').checked = false; lmNewSync(); };
   sel.parentNode.hidden = true; // 不再单独一个“协作”下拉框
   if (id) $('#nt-chips').innerHTML = `<button type="button" class="chip pick mp-btn lm-chip peer-lent-chip" data-action="lm-new-model" aria-label="执行模型">${mpDot(choice?.model ?? '')}<span class="pick-text">${esc(choice?.model ?? '邀请已失效')}</span>${choice ? `<span class="peer-from">来自 ${esc(choice.owner)}</span>` : ''}<span class="caret"></span></button>`;
-  const agreed = !!(choice?.trusted || choice?.agreed); // 同意过一次（或选了“以后都不用问”）：不再勾
-  $('#nt-disclosure').hidden = !id || agreed;
-  $('#nt-peer-access').textContent = choice?.automatic ? '发送后会自动启动，模型可读取所选项目。' : '对方确认后模型可读取所选项目。';
+  const agreed = !!choice?.scope; // 看过、定过范围：不再勾；以前同意的只是改文件、跑测试，要再看一次
+  $('#nt-disclosure').hidden = $('#nt-ask-row').hidden = !id || agreed;
+  $('#nt-peer-scope').textContent = '同意：' + peerScopeText(choice?.owner ?? '对方');
+  $('#nt-peer-access').textContent = choice?.automatic ? '同意一次，以后不再问。' : '每一轮要对方确认后才开始；同意一次，以后不再问。';
   const allowed = !!choice && !choice.problem && p && !p.chat && m?.canCollaborate;
   if (id && !allowed) $('#nt-hint').innerHTML = !choice ? '<span class="err-text">这份授权已失效，换个型号</span>'
     : choice.problem ? `<span class="err-text">${esc(choice.owner)} 的 ${esc(choice.model)} 现在用不了：${esc(choice.problem)}</span> <button type="button" class="link" data-peer-nudge="${esc(choice.id)}">提醒 ${esc(choice.owner)}</button>`
@@ -312,22 +318,24 @@ async function peerNudge(id, el) {
     if (el) el.textContent = '已提醒';
   } catch (err) { toast(err.message, 'err'); }
 }
-/** 选型号面板里“来自 XX”那几组（modelpick.js 的 lentHtml / onLent / onNudge） */
+/** 选型号面板里“来自 XX”那几组；sid：在哪个事项里换（正占着对方电脑的就是它自己时照样能选） */
+function peerLentHtml(list, cur, sid) {
+  const groups = new Map();
+  for (const o of list) {
+    const c = sid && o.busyIn === sid ? { ...o, problem: undefined } : o;
+    const k = c.owner + '\u0000' + (c.machine ?? '');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  return [...groups.values()].map(g => `<div class="mpc-lent"><div class="mpc-lent-h"><span class="peer-av">${esc(g[0].owner.slice(0, 1).toUpperCase())}</span>来自 ${esc(g[0].owner)}${g[0].machine ? ' · ' + esc(g[0].machine) : ''}<small>用对方的订阅额度</small></div>` +
+    g.map(c => `<${c.problem ? 'div' : 'button type="button"'} class="mpc-raw${cur === c.id ? ' cur' : ''}${c.problem ? ' mpc-off' : ''}" ${c.problem ? 'data-off="1"' : `data-lent="${esc(c.id)}"`}>${mpDot(c.model)}<span class="mpc-t"><code>${esc(c.model)}</code><span class="peer-from">来自 ${esc(c.owner)}</span>${c.problem ? `<small class="peer-why">现在用不了：${esc(c.problem)}</small>` : ''}</span>${c.problem ? `<span class="link peer-nudge" role="button" data-nudge="${esc(c.id)}">提醒 ${esc(c.owner)}</span>` : cur === c.id ? `<span class="mpc-ck">${ic('ok')}</span>` : ''}</${c.problem ? 'div' : 'button'}>`).join('') + '</div>').join('');
+}
+/** 新建事项的选型号面板（modelpick.js 的 lentHtml / onLent / onNudge） */
 function peerPickerExtra() {
   const list = S.peer?.incoming ?? [];
   if (!list.length || !$('#nt-peer')) return {};
   return {
-    lentHtml: () => {
-      const cur = $('#nt-peer')?.value;
-      const groups = new Map();
-      for (const c of list) {
-        const k = c.owner + '\u0000' + (c.machine ?? '');
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(c);
-      }
-      return [...groups.values()].map(g => `<div class="mpc-lent"><div class="mpc-lent-h"><span class="peer-av">${esc(g[0].owner.slice(0, 1).toUpperCase())}</span>来自 ${esc(g[0].owner)}${g[0].machine ? ' · ' + esc(g[0].machine) : ''}<small>用对方的订阅额度</small></div>` +
-        g.map(c => `<${c.problem ? 'div' : 'button type="button"'} class="mpc-raw${cur === c.id ? ' cur' : ''}${c.problem ? ' mpc-off' : ''}" ${c.problem ? 'data-off="1"' : `data-lent="${esc(c.id)}"`}>${mpDot(c.model)}<span class="mpc-t"><code>${esc(c.model)}</code><span class="peer-from">来自 ${esc(c.owner)}</span>${c.problem ? `<small class="peer-why">现在用不了：${esc(c.problem)}</small>` : ''}</span>${c.problem ? `<span class="link peer-nudge" role="button" data-nudge="${esc(c.id)}">提醒 ${esc(c.owner)}</span>` : cur === c.id ? `<span class="mpc-ck">${ic('ok')}</span>` : ''}</${c.problem ? 'div' : 'button'}>`).join('') + '</div>').join('');
-    },
+    lentHtml: () => peerLentHtml(list, $('#nt-peer')?.value),
     onLent: id => {
       const sel = $('#nt-peer');
       if (!sel) return;
@@ -337,31 +345,49 @@ function peerPickerExtra() {
     onNudge: (id, el) => peerNudge(id, el),
   };
 }
+/** 确认卡：[标题, 内容]（HTML） */
+function peerReviewText(tool, a) {
+  const t = x => esc(String(x ?? ''));
+  const pre = x => `<pre dir="auto">${x}</pre>`;
+  switch (tool) {
+    case 'run_command': return ['允许在你电脑上跑这条命令？', pre((a.cwd ? '在目录 ' + t(a.cwd) + ' 里\n' : '') + t(a.command)) + '<span class="warn">命令以你的系统权限执行，输出会发给对方模型。</span>'];
+    case 'open_page': return ['允许打开这个网页？', pre(t(a.url))];
+    case 'download_file': return ['允许下载这个文件？', pre(t(a.url) + (a.path ? '\n存到 ' + t(a.path) : ''))];
+    case 'mcp_tools': return ['允许连接你电脑上的 MCP 服务器？', pre(t(a.server)) + '<span class="warn">会运行它配置里写的程序；项目里的 .mcp.json 也算。</span>'];
+    case 'mcp_call': return ['允许用你电脑上的 MCP 工具？', pre(t(a.server) + ' · ' + t(a.tool) + '\n' + t(a.args ?? '{}'))];
+    case 'run_test': return ['允许在本机运行 npm test？', '<span class="warn">测试会以你的系统权限执行项目代码，可能访问项目外的文件和网络。输出会发给对方模型。仅在信任当前代码时允许。</span>'];
+    case 'copy_file': return [`允许复制文件到 ${t(a.path)}？`, '<pre>从 ' + t(a.from) + '\n复制到本事项的 ' + t(a.path) + (a.overwrite ? '（会覆盖本事项里现有的这个文件）' : '（新文件）') + '</pre>'];
+    default: return [`允许修改 ${t(a.path)}？`, '<pre>' + (a.before ? '原文\n' + t(a.before) + '\n\n替换为' : '新建文件') + '\n' + t(a.after) + '</pre>'];
+  }
+}
 function peerSession(s) {
   const box = $('#peer-review');
   if (!box) return;
   const reviews = (S.peer?.reviews ?? []).filter(r => r.sessionId === s.id);
-  box.hidden = !reviews.length;
+  // 以前的授权：没看过新范围的不放开，在这里问一次
+  const old = peerPermLevel(s) === 'old' && (S.peer?.incoming ?? []).some(c => c.id === s.peer?.id);
+  box.hidden = !reviews.length && !old;
   // 要不要问：放在输入框底下的权限按钮里（peerPermPaint），确认卡只剩允许 / 拒绝
-  peerPaint(box, reviews.map(r => {
-    const a = r.args, test = r.tool === 'run_test';
-    return `<div class="peer-card"><b>${test ? '允许在本机运行 npm test？' : '允许修改 ' + esc(String(a.path)) + '？'}</b>
-      ${test ? '<span class="warn">测试会以你的系统权限执行项目代码，可能访问项目外的文件和网络。输出会发给对方模型。仅在信任当前代码时允许。</span>' :
-        '<pre>' + (a.before ? '原文\n' + esc(String(a.before)) + '\n\n替换为' : '新建文件') + '\n' + esc(String(a.after)) + '</pre>'}
+  peerPaint(box, (old ? `<div class="peer-card peer-upgrade"><b>让 ${esc(s.peer.owner ?? '对方')} 的型号能做更多？</b>
+      <div class="sg-sub">同意后，${peerScopeText(s.peer.owner ?? '对方', true)}现在只能改项目文件、跑 npm test。下一轮起生效。</div>
+      <div class="peer-actions">${peerScopeBtn(s.peer.id, 'ask', '给，但每次问我')}${peerScopeBtn(s.peer.id, 'full', '同意，不再问', true)}</div></div>` : '') + reviews.map(r => {
+    const [title, body] = peerReviewText(r.tool, r.args);
+    return `<div class="peer-card"><b>${title}</b>
+      ${body}
       <div class="peer-actions">${peerButton(r.id, 'no', '拒绝')}<button type="button" class="peer-primary" data-decision="yes" data-id="${esc(r.id)}">允许</button></div>
       <div class="peer-hint">不想每次问：点输入框左下角的权限按钮</div></div>`;
   }).join(''));
-  $('#s-model').closest('button').hidden = $('#s-eff-wrap').hidden = $('#ctx-chip').hidden = !!s.peer;
+  AwenPeerSwitch.paint(s); // 选型号按钮（peerswitch.js）
   const attach = $('#msg').closest('.composer').querySelector('.attach-btn');
-  if (attach) attach.hidden = !!s.peer;
+  if (attach) attach.hidden = !peerCanAttach(s);
   peerPermPaint(s);
 }
-/** 借来的型号改文件、跑测试要不要问我：现在是哪一档 */
+/** 借来的型号动手要不要问我：现在是哪一档；old = 还没看过新范围（跑命令、联网），照旧只有老的项目工具 */
 function peerPermLevel(s) {
-  if (peerTrusted(s.peer.id)) return 'all';
-  return (S.peer?.allowed ?? []).includes(s.id) ? 'task' : 'ask';
+  if ((S.peer?.allowedFull ?? []).includes(s.id)) return peerScopeOf(s) === 'full' ? 'all' : 'task';
+  return { full: 'all', ask: 'ask' }[peerScopeOf(s)] ?? 'old';
 }
-const PEER_PERM_CHIP = { ask: '每次问', task: '本事项自动允许', all: '都自动允许' };
+const PEER_PERM_CHIP = { old: '权限待更新', ask: '每次问', task: '本事项自动允许', all: '都自动允许' };
 /** 输入框底下的权限按钮（像 Claude 桌面版的权限模式），点开从上方弹出 3 档 */
 function peerPermPaint(s) {
   const row = $('#msg')?.closest('.composer')?.querySelector('.composer-row');
@@ -372,14 +398,14 @@ function peerPermPaint(s) {
     btn = document.createElement('button');
     btn.type = 'button'; btn.id = 'peer-perm'; btn.className = 'peer-perm';
     btn.setAttribute('aria-haspopup', 'menu');
-    btn.title = '借来的型号改文件、跑测试要不要问你';
+    btn.title = '借来的型号跑命令、联网、改文件要不要问你';
     row.insertBefore(btn, row.querySelector('.sp'));
     btn.onclick = (e) => { e.stopPropagation(); peerPermMenu(btn); };
   }
   const level = peerPermLevel(s);
   btn.dataset.level = level;
   btn.dataset.session = s.id;
-  btn.innerHTML = `<span>${level === 'ask' ? '🛡' : '✓'} ${PEER_PERM_CHIP[level]}</span><span class="caret"></span>`;
+  btn.innerHTML = `<span>${level === 'ask' || level === 'old' ? '🛡' : '✓'} ${PEER_PERM_CHIP[level]}</span><span class="caret"></span>`;
   if ($('#peer-perm-menu')) peerPermMenu(btn, true);
 }
 function peerPermMenu(btn, repaint = false) {
@@ -389,9 +415,9 @@ function peerPermMenu(btn, repaint = false) {
   if (!s?.peer) return menu?.remove();
   const level = peerPermLevel(s), owner = esc(s.peer.owner ?? '对方');
   const items = [
-    ['ask', '每次问我', '改文件、跑测试前在这里弹确认，最多等 10 分钟'],
+    ['ask', '每次问我', '跑命令、联网、改文件前在这里弹确认，最多等 10 分钟'],
     ['task', '这个事项里不用问', '只在这个事项里自动允许，别的事项照旧问'],
-    ['all', `${owner} 的型号都不用问`, '以后借这份授权都自动允许，设置里也能改回'],
+    ['all', `${owner} 的型号都不用问`, '以后借 TA 的型号都自动允许，设置里也能改回'],
   ];
   if (!menu) {
     menu = document.createElement('div');
@@ -401,7 +427,7 @@ function peerPermMenu(btn, repaint = false) {
       if (!menu.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { menu.remove(); document.removeEventListener('click', off, true); } };
     setTimeout(() => document.addEventListener('click', off, true));
   }
-  menu.innerHTML = '<div class="peer-perm-head">改文件、跑测试要不要问你</div>' + items.map(([k, t, d]) =>
+  menu.innerHTML = `<div class="peer-perm-head">${level === 'old' ? peerScopeText(s.peer.owner ?? '对方', true) : '跑命令、联网、改文件要不要问你'}</div>` + items.map(([k, t, d]) =>
     `<button type="button" role="menuitemradio" aria-checked="${k === level}" data-level="${k}"><span class="ck">${k === level ? '✓' : ''}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('');
   const r = btn.getBoundingClientRect(), host = btn.closest('.composer').getBoundingClientRect();
   menu.style.left = Math.max(8, r.left - host.left) + 'px';
@@ -411,13 +437,16 @@ function peerPermMenu(btn, repaint = false) {
     if (want !== level) await peerPermSet(b, s, level, want);
   });
 }
-/** 切档：all = 这份授权不用问；task = 这个事项不用问；ask = 两个都撤掉 */
+/** 切档：all = 这个人的型号都不用问；task = 只这个事项不用问；ask = 都要问 */
 async function peerPermSet(b, s, from, to) {
   const id = s.peer.id;
-  if (from === 'all' && !(await peerRequest(b, { t: 'peer_trust', id, trust: false }))) return;
-  if (from === 'task' && to !== 'all' && !(await peerRequest(b, { t: 'peer_trust', sessionId: s.id, trust: false }))) return;
-  if (to === 'all') await peerRequest(b, { t: 'peer_trust', id, trust: true });
-  if (to === 'task') await peerRequest(b, { t: 'peer_trust', id, sessionId: s.id, trust: true });
+  // 先收回这个事项的，再定这个人的：task 之外都不留事项级的放开
+  if (to === 'task') {
+    if (peerScopeOf(s) !== 'ask' && !(await peerRequest(b, { t: 'peer_scope', id, scope: 'ask' }))) return;
+    return peerRequest(b, { t: 'peer_scope', id, sessionId: s.id, scope: 'full' });
+  }
+  if (to === 'ask' && !(await peerRequest(b, { t: 'peer_scope', id, sessionId: s.id, scope: 'ask' }))) return;
+  return peerRequest(b, { t: 'peer_scope', id, scope: to === 'all' ? 'full' : 'ask' });
 }
 function peerChanged(next) {
   const prev = S.peer;
@@ -428,8 +457,9 @@ function peerChanged(next) {
   for (const el of document.querySelectorAll('#sup-model')) el.textContent = awenPeerModelName(supModelName(S.supervisor?.settings?.model));
   const s = S.sessions.get(route().id);
   if (s && $('#s-title')) peerSession(s);
+  window.AwenPeerNeeds?.changed(prev, next);
   const fresh = (list, test = () => true) => next[list].find(x => test(x) && !prev?.[list]?.some(y => y.id === x.id));
   const review = fresh('reviews');
   const note = review ? '项目操作需要你确认' : fresh('turns', t => !t.running) ? '协作请求等待你确认' : fresh('incoming') ? '收到协作邀请' : '';
-  if (note) toast(note, '', { label: '查看', fn: () => go(review ? '#/s/' + review.sessionId : '#/settings/peer') });
+  if (note && !(review && route().name === 'needs')) toast(note, '', { label: '查看', fn: () => go(review ? '#/s/' + review.sessionId : '#/settings/peer') });
 }

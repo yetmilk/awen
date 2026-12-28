@@ -13,6 +13,6 @@ test('模型状态：三家 ready、去掉公钥；共享列表只留界面字�
   assert.equal(sharedNow(), undefined);
   const m = localModels([{ id: 'openai', label: 'ChatGPT / OpenAI', ready: true, auth: 'subscription', canResearch: false }], { pubKey: 'PK', codex: { installed: true }, chatgpt: true });
   assert.deepEqual(m, { providers: [{ id: 'openai', label: 'ChatGPT / OpenAI', ready: true }], connect: { codex: { installed: true }, chatgpt: true } });
-  setShared([{ id: 'o1', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, secret: 'x' }, { bad: 1 }]);
-  assert.deepEqual(localModels([], undefined).shared, [{ id: 'o1', owner: '刘玉辰', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null }]);
+  setShared([{ id: 'o1', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null, secret: 'x' }, { bad: 1 }]);
+  assert.deepEqual(localModels([], undefined).shared, [{ id: 'o1', owner: '林小雨', model: 'claude-opus-5-5', machine: 'MacBook Air', expires: null }]);
 });

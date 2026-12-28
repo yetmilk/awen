@@ -1,0 +1,11 @@
+export declare const NEED_TASK_MARK: string;
+export declare const READONLY_DENY_TOOLS: string[];
+export declare const GEMINI_READONLY_DENY_TOOLS: string[];
+export declare const READONLY_NOTE: string;
+export declare const PLAN_ONLY_NOTE: string;
+export declare function readOnlyBashReason(command: string): string | undefined;
+export declare function readOnlyToolReason(tool: string, input: Record<string, unknown> | undefined): string | undefined;
+export declare function readOnlyDenyText(reason: string): string;
+export declare function planToolReason(tool: string, input: Record<string, unknown> | undefined): string | undefined;
+export declare function planDenyText(reason: string): string;
+export function shellWords(command: string): string[][];

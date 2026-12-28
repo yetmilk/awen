@@ -170,7 +170,11 @@ export async function tally(p: string, skip?: (p: string) => boolean): Promise<T
 // ---------------- 状态 ----------------
 
 let migrating = false;
-export const isMigrating = () => migrating;
+let migratePending = false;
+export const setMigratePending = (v: boolean) => {
+  migratePending = v;
+};
+export const isMigrating = () => migrating || migratePending;
 
 /** 不能迁移的原因（数据目录被环境变量写死：重启后还会回到旧目录） */
 export function migrateBlocker(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -243,9 +247,30 @@ async function removeDir(dir: string) {
   await fsp.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
 }
 
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/** 预备池条目的锁是否仍被活进程拿着（未过期） */
+function poolLockActive(lockFile: string): boolean {
+  if (!fs.existsSync(lockFile)) return false;
+  try {
+    const [pid, at] = fs.readFileSync(lockFile, 'utf8').trim().split(/\s+/).map(Number);
+    return Number.isFinite(pid) && pidAlive(pid) && Number.isFinite(at) && Date.now() - at <= 2 * 3600_000;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 清理半成品 worktree（检出失败 / 中断留下的）：各项目 git worktree prune；数据目录 wt/<项目>/ 下
- * 有 .creating 标记（建到一半）的目录、以及没登记也没有 .git 的残留目录删掉，这次新建的分支还没有提交的一起删。
+ * 有 .creating 标记（建到一半）的目录、以及没登记也没有 .git 的残留目录删掉，这次新建的分支还没有提交的一起删；
+ * wtpool/<项目>/ 下没有活进程锁着的 .filling / .dropping（预热或回收中途失败的残留）一并清掉。
  * 正在建的（creatingNow）、busy 返回 true 的不动。
  */
 export async function cleanupHalfWorktrees(
@@ -262,9 +287,7 @@ export async function cleanupHalfWorktrees(
     let segs: fs.Dirent[] = [];
     try {
       segs = fs.readdirSync(wt, { withFileTypes: true }).filter((e) => e.isDirectory());
-    } catch {
-      continue;
-    }
+    } catch {}
     for (const seg of segs) {
       const pdir = path.join(wt, seg.name);
       const project = bySeg.get(seg.name);
@@ -322,6 +345,52 @@ export async function cleanupHalfWorktrees(
         }
       }
     }
+    // 预备池里中断留下的 .filling / .dropping（没有活进程持锁）
+    const poolBase = path.join(root, 'wtpool');
+    let psegs: fs.Dirent[] = [];
+    try {
+      psegs = fs.readdirSync(poolBase, { withFileTypes: true }).filter((e) => e.isDirectory());
+    } catch {}
+    for (const seg of psegs) {
+      const pdir = path.join(poolBase, seg.name);
+      const project = bySeg.get(seg.name);
+      let names: string[] = [];
+      try {
+        names = fs.readdirSync(pdir);
+      } catch {
+        continue;
+      }
+      for (const n of names) {
+        if (!n.endsWith('.filling') && !n.endsWith('.dropping')) continue;
+        const id = n.replace(/\.(filling|dropping)$/, '');
+        const dir = path.join(pdir, n);
+        const lock = path.join(pdir, `${id}.lock`);
+        if (o.busy?.(dir) || poolLockActive(lock)) continue;
+        let isDir = false;
+        try {
+          isDir = fs.statSync(dir).isDirectory();
+        } catch {
+          continue;
+        }
+        if (!isDir) continue;
+        const size = (await tally(dir)).bytes;
+        if (project) await tryGit(project.path, ['worktree', 'remove', '--force', dir]);
+        try {
+          await removeDirHard(dir, o.hard);
+        } catch (err) {
+          console.warn(`[worktree] 清理预备池半成品 ${dir} 失败：${(err as Error).message}`);
+          (res.failed ??= []).push({ path: dir, error: (err as Error).message });
+          continue;
+        }
+        fs.rmSync(path.join(pdir, `${id}.json`), { force: true });
+        fs.rmSync(lock, { force: true });
+        if (project) await tryGit(project.path, ['worktree', 'prune']);
+        res.removed++;
+        res.freedBytes += size;
+        res.paths.push(dir);
+        console.warn(`[worktree] 清掉预备池半成品 ${dir}（${fmtGB(size)}）`);
+      }
+    }
   }
   return res;
 }
@@ -332,7 +401,7 @@ export async function cleanupHalfWorktrees(
 const PKG_HOME_KEEP = new Set(['config.json', 'agent', 'logs', 'guard.json', 'local.json', 'datadir-redirect.json']);
 /** scope=worktrees 只搬这些；secrets 等小文件复制过去（新数据目录里接活程序要用） */
 const WT_ENTRIES = ['wt', 'wtpool', 'subwt'];
-const SMALL_COPY = ['secrets', 'reclaim-confirmed'];
+const SMALL_COPY = ['secrets', 'reclaim-confirmed', 'wt-pinned.json', 'stowed.jsonl'];
 
 export interface MigrateOpts {
   target: string;
@@ -569,8 +638,8 @@ export async function migrateDataDir(o: MigrateOpts): Promise<DataDirMigrateResu
       throw new MigrateError(code === 'EROFS' ? `新位置所在的盘是只读的：${to}` : code === 'EACCES' || code === 'EPERM' ? `没有写入权限：${to}` : `新位置写不进去：${(err as Error).message}`);
     }
 
-    // 等工人
-    step('wait_workers', 2, '等在干活的工人停下（新工人先排队，迁移完自动接着做）');
+    // 等执行 AI 停下
+    step('wait_workers', 2, '等在跑的事项停下（新会话先排队，迁移完自动接着做）');
     if (o.waitIdle) {
       waited = true;
       interrupted = (await o.waitIdle((msg, extra) => emit('wait_workers', 2, msg, undefined, extra))) || [];
@@ -780,6 +849,6 @@ export async function migrateDataDir(o: MigrateOpts): Promise<DataDirMigrateResu
 }
 
 const PHASE_NAME: Record<MigratePhase, string> = {
-  prepare: '检查', wait_workers: '等工人', cleanup: '清理半成品', copy: '复制', verify: '核对', repair: '修正 git 登记',
+  prepare: '检查', wait_workers: '等在跑的事项停下', cleanup: '清理半成品', copy: '复制', verify: '核对', repair: '修正 git 登记',
   switch: '切换配置', remove_old: '删旧目录', rollback: '回滚', done: '完成', failed: '失败',
 };

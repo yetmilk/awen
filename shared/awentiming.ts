@@ -28,6 +28,8 @@ export interface AwenAgentTiming {
   mcp?: string;
   /** init 到第一条模型输出 */
   firstOutMs?: number;
+  firstTextMs?: number;
+  maxTextGapMs?: number;
   /** 模型调用次数（按 assistant 消息 id 算）和合计耗时（不含工具执行） */
   modelCalls?: number;
   modelMs?: number;
@@ -49,6 +51,8 @@ export interface AwenAgentTiming {
   continued?: boolean;
   /** 实际交给模型的输入字数（续聊时是增量那份） */
   inputChars?: number;
+  /** Gemini CLI 各步原始值，与整轮 usage 分列，不能相加。 */
+  steps?: { index: number; input: number; cached: number; output: number; thinking: number }[];
 }
 
 /** 毫秒写成人看的：850ms / 3.2s / 1m05s */
@@ -80,12 +84,22 @@ export function cleanAgentTiming(x: unknown): AwenAgentTiming | undefined {
   const recvAt = n(o.recvAt);
   if (totalMs == null || recvAt == null) return undefined;
   const out: AwenAgentTiming = { engine, recvAt, totalMs };
-  for (const k of ['slotWaitMs', 'attempts', 'initMs', 'firstOutMs', 'modelCalls', 'modelMs', 'toolCalls', 'toolMs', 'sdkMs', 'apiMs', 'turns', 'inputChars'] as const) {
+  for (const k of ['slotWaitMs', 'attempts', 'initMs', 'firstOutMs', 'firstTextMs', 'maxTextGapMs', 'modelCalls', 'modelMs', 'toolCalls', 'toolMs', 'sdkMs', 'apiMs', 'turns', 'inputChars'] as const) {
     const v = n(o[k]);
     if (v != null) out[k] = v;
   }
   if (typeof o.mcp === 'string' && o.mcp) out.mcp = o.mcp.slice(0, 80);
   for (const k of ['warm', 'cut', 'continued'] as const) if (typeof o[k] === 'boolean') out[k] = o[k] as boolean;
+  if (Array.isArray(o.steps)) {
+    const steps = o.steps.slice(0, 100).flatMap(step => {
+      if (!step || typeof step !== 'object') return [];
+      const index = n(step.index);
+      if (index == null) return [];
+      return [{ index, input: n(step.input) ?? 0, cached: n(step.cached) ?? 0,
+        output: n(step.output) ?? 0, thinking: n(step.thinking) ?? 0 }];
+    });
+    if (steps.length) out.steps = steps;
+  }
   if (Array.isArray(o.tools)) {
     const tools = o.tools
       .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object' && typeof (t as { name?: unknown }).name === 'string')

@@ -30,7 +30,7 @@ function checkResultNote(u) {
   switch (u.phase) {
     case 'latest': return u.available ? { title: `有新版本 ${u.available}`, body: '下载被取消过：托盘菜单里点“立即更新”重新下载并安装' } : { title: '已是最新版本', body: `Awen App ${u.current}` };
     case 'ready': return { title: `新版本 ${v} 已下载好`, body: u.waitIdle ? '等在跑的执行 AI 做完后自动安装' : '托盘菜单里点“立即安装”，Awen 会重启到新版本' };
-    case 'manual': return { title: `有新版本 ${v}`, body: '这份 Awen 是免安装版，托盘菜单里点“去下载安装”打开下载页' };
+    case 'manual': return { title: `有新版本 ${v}`, body: '这份 Awen 不在能自己更新的位置，托盘菜单里点“去下载安装”打开下载页' };
     case 'unknown': return { title: '暂时没查到更新', body: `${u.reason || '连不上服务器'}，不影响使用，稍后会自动再查` };
     case 'failed': return { title: '更新没成功', body: u.error || '' };
     default: return null;

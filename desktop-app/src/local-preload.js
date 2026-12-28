@@ -23,8 +23,11 @@ contextBridge.exposeInMainWorld('errandLocal', {
   agent: call('local:agent'),
   pickFolder: call('local:pickFolder'),
   autostart: call('local:autostart'),
+  keepAwake: call('local:keepAwake'),
   openLogs: call('local:openLogs'),
   openWeb: call('local:openWeb'),
+  // 收进主窗口后：收起“本机”这一层，回到网页（local-embed.js）
+  close: call('local:close'),
   openUrl: call('local:openUrl'),
   checkUpdate: call('local:checkUpdate'),
   applyUpdate: call('local:applyUpdate'),
@@ -40,7 +43,7 @@ contextBridge.exposeInMainWorld('errandLocal', {
   dataDirMigrate: call('local:dataDirMigrate'),
   worktreeCleanup: call('local:worktreeCleanup'),
   on(ch, fn) {
-    const ok = ['local:state', 'local:paired', 'local:pairFailed', 'local:install', 'local:goto', 'local:dataDirProgress'];
+    const ok = ['local:state', 'local:paired', 'local:pairFailed', 'local:pairRenew', 'local:install', 'local:goto', 'local:dataDirProgress'];
     if (!ok.includes(ch)) return;
     ipcRenderer.on(ch, (_e, v) => fn(v));
   },

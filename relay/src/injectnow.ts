@@ -12,7 +12,7 @@ export const INJECT_FEATURE = 'inject_now';
 export const OLD_AGENT = '电脑端版本旧，不支持插话';
 
 /** 立即发送等结果时，这一轮先结束了（电脑端没回结果，按失败算） */
-export const TURN_ENDED = '工人这一轮结束了，没来得及插话，接着照常发出';
+export const TURN_ENDED = '这一轮刚好结束了，没来得及插话，接着照常发出';
 
 export interface InjectDeps {
   /** 排队消息 */
@@ -42,11 +42,11 @@ const short = (id: string) => id.slice(0, 8);
  * id：用户点的 / 刚进排队的那条（系统授权消息点了也插不了，写明原因）；不给 id 是系统自动插话（auto）。
  * 工人不在跑时返回失败（调用方照常立即执行）。
  */
-export function injectNow(d: InjectDeps, meta: SessionMeta, id?: string, opts?: { auto?: boolean; single?: boolean }): NowResult {
+export function injectNow(d: InjectDeps, meta: SessionMeta, id?: string, opts?: { auto?: boolean; single?: boolean; cut?: boolean }): NowResult {
   const q = id ? d.find(meta, id) : undefined;
   if (id && !q) return { ok: false, reason: '这条消息已经不在排队里了' };
   if (q?.now) return { ok: true }; // 已经在送了
-  if (!d.running(meta)) return { ok: false, reason: '工人没在跑' };
+  if (!d.running(meta)) return { ok: false, reason: '这个事项没在运行' };
   const queue = meta.queued ?? [];
   const fail = (items: readonly QueuedMessage[], reason: string): NowResult => {
     for (const x of items) d.patch(meta, x.id, { nowFail: reason, ...(opts?.auto ? { autoNow: true as const } : {}) });
@@ -56,22 +56,23 @@ export function injectNow(d: InjectDeps, meta: SessionMeta, id?: string, opts?: 
   };
   if (q?.source === 'user-confirmed') return fail([q], '系统授权的消息要等这一轮做完再发');
   // 用户指定的插话只发这一条。后台转达也不能把用户留给下一轮的消息一起带走。
-  const batch = nowBatch(queue).filter(x => opts?.single ? x.id === id : (x.source ?? 'user') !== 'user' || x.id === id);
+  const batch = opts?.single && q ? nowBatch([q]) : nowBatch(queue).filter(x => (x.source ?? 'user') !== 'user' || x.id === id);
   if (!batch.length) return { ok: false, reason: '没有能插话的消息' };
   if (meta.injectBlocked) return fail(batch, meta.injectBlocked);
   const m = d.machine(meta);
   if (!m?.send) return fail(batch, '电脑不在线，这一轮做完后照常发出');
   if (!m.features?.includes(INJECT_FEATURE)) return fail(batch, OLD_AGENT);
-  // 同一轮按用户发送顺序等待回执，不能让后面的纯文本越过还在传附件的消息。
+  const cut = opts?.cut ? { cut: true as const } : {};
+  // 同一轮按用户发送顺序等待回执，不能让后面的纯文本越过还在传附件的消息。前面那条不打断命令、这条要打断时不等（不然要等命令跑完）。
   if (q && opts?.single && (q.source ?? 'user') === 'user' &&
-      queue.some(x => x.now && (x.source ?? 'user') === 'user')) {
-    d.patch(meta, q.id, { afterReceipt: true, nowFail: undefined });
+      queue.some(x => x.now && (x.source ?? 'user') === 'user' && (!opts.cut || x.now.cut))) {
+    d.patch(meta, q.id, { afterReceipt: true, ...(opts.cut ? { afterCut: true as const } : {}), nowFail: undefined });
     d.changed(meta);
     return { ok: true };
   }
   const group = batch[0].id;
   const since = Date.now();
-  for (const x of batch) d.patch(meta, x.id, { now: { since, group }, afterReceipt: undefined, nowFail: undefined, ...(opts?.auto ? { autoNow: true as const } : {}) });
+  for (const x of batch) d.patch(meta, x.id, { now: { since, group, ...cut }, afterReceipt: undefined, afterCut: undefined, nowFail: undefined, ...(opts?.auto ? { autoNow: true as const } : {}) });
   const source = mergedSource(batch);
   m.send({
     t: 'inject',
@@ -82,6 +83,7 @@ export function injectNow(d: InjectDeps, meta: SessionMeta, id?: string, opts?: 
     ...(source ? { source: source as MessageSource } : {}),
     model: meta.model,
     ...(meta.effort ? { effort: meta.effort } : {}),
+    ...cut,
   });
   wqLog('now-try', { sid: short(meta.id), n: batch.length, auto: opts?.auto ? 1 : undefined, src: source ?? 'user', oldest: Math.round((since - Math.min(...batch.map((x) => x.ts))) / 1000) + 's' });
   d.changed(meta);
@@ -107,8 +109,9 @@ export function onInjectResult(d: InjectDeps, meta: SessionMeta, ev: Extract<Ses
     }
     const next = meta.queued?.find(q => q.afterReceipt);
     if (next && !meta.queuePaused && d.running(meta) && !meta.queued?.some(q => q.now && (q.source ?? 'user') === 'user')) {
-      d.patch(meta, next.id, { afterReceipt: undefined });
-      if (injectNow(d, meta, next.id, { single: true }).ok) return;
+      const cut = next.afterCut;
+      d.patch(meta, next.id, { afterReceipt: undefined, afterCut: undefined });
+      if (injectNow(d, meta, next.id, { single: true, cut }).ok) return;
       clearFollowers(d, meta);
     }
     d.changed(meta);
@@ -126,8 +129,15 @@ export function onInjectResult(d: InjectDeps, meta: SessionMeta, ev: Extract<Ses
   d.changed(meta);
 }
 
+/** 电脑端正在打断手上的命令：排队条上如实显示 */
+export function onInjectCutting(d: InjectDeps, meta: SessionMeta, ev: Extract<SessionEventBody, { kind: 'inject_cutting' }>) {
+  const items = inFlight(meta, ev.id);
+  for (const x of items) d.patch(meta, x.id, { now: { ...x.now!, cutting: ev.what === 'command' ? 'command' : 'step' } });
+  if (items.length) d.changed(meta);
+}
+
 function clearFollowers(d: InjectDeps, meta: SessionMeta) {
-  for (const q of meta.queued ?? []) if (q.afterReceipt) d.patch(meta, q.id, { afterReceipt: undefined });
+  for (const q of meta.queued ?? []) if (q.afterReceipt) d.patch(meta, q.id, { afterReceipt: undefined, afterCut: undefined });
 }
 
 /** 这一轮结束了还标着“正在立即发送”的（电脑端没回结果，例如重启了）：按失败算，留在排队里照常发 */

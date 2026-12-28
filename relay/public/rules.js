@@ -7,7 +7,7 @@
 // 本文件在 settings.js 之后、app.js 之前加载；用到的 S、$、esc、ic、request、toast、sheet、setConfirm… 都是全局的。
 
 const RULES = { data: null, loading: false, err: '', tab: '', q: '', open: new Set(), groups: new Set(), editing: null, tries: 0 };
-const RULE_BY = { lead: '负责 AI', secretary: 'Awen', user: '你' };
+const RULE_BY = { lead: 'Awen', secretary: 'Awen', user: '你' };
 const LINK_HOW = { auto: '自动认定：git 远程地址相同', manual: '手动关联', migrate: '部署时迁移关联' };
 const RULES_HINT_KEY = 'rules_hint_seen';
 
@@ -102,7 +102,7 @@ function rulesBody() {
   if (!RULES.data) return RULES.err ? `<p class="err-text small sg-empty">读不到规则：${esc(RULES.err)} <button class="small-btn ghost" data-action="rules-reload">重试</button></p>` : '<p class="muted small sg-empty">正在读取规则…</p>';
   const hint = storage.get(RULES_HINT_KEY)
     ? ''
-    : `<div class="rl-hint"><span>Awen 规则每一轮对话都会用到；项目规则会自动带给这个项目的执行 AI、负责 AI 和 Awen。点一条展开，能改写、删除。</span><button type="button" data-action="rules-hint-x">知道了</button></div>`;
+    : `<div class="rl-hint"><span>Awen 规则每一轮对话都会用到；项目规则会自动带给这个项目的事项和 Awen。点一条展开，能改写、删除。</span><button type="button" data-action="rules-hint-x">知道了</button></div>`;
   if (RULES.tab === 'sec') {
     const rs = [...(rulesSec()?.rules ?? [])].sort(ruleRank).filter(rulesHit);
     return `${hint}${setHeading('Awen 规则')}${rs.length ? `<div class="card rl-card">${rs.map((r) => ruleHtml(r, null)).join('')}</div>` : `<p class="muted small sg-empty">${RULES.q ? '没有匹配的 Awen 规则' : '还没有 Awen 规则'}</p>`}`;
@@ -150,7 +150,7 @@ function rulesBody() {
       </div>`;
     })
     .join('');
-  if (!groups.length) return `${hint}${setHeading('项目规则', 'project')}<p class="muted small sg-empty">还没有项目规则：事项收尾时负责 AI 会记下学到的规则。</p>`;
+  if (!groups.length) return `${hint}${setHeading('项目规则', 'project')}<p class="muted small sg-empty">还没有项目规则：事项收尾时 Awen 会记下学到的规则。</p>`;
   return `${hint}${setHeading('项目规则', 'project')}${any ? cards : '<p class="muted small sg-empty">没有匹配的项目规则</p>'}`;
 }
 
@@ -195,7 +195,7 @@ function rulesDelete(id) {
   const shared = (f.s.aliases ?? []).length;
   const desc = f.s.secretary
     ? '删除后 Awen 之后每一轮都不会再用它。'
-    : `删除后${shared ? `${shared + 1} 个共用这份规则的项目` : '这个项目'}的执行 AI、负责 AI、Awen 都不会再收到它。`;
+    : `删除后${shared ? `${shared + 1} 个共用这份规则的项目` : '这个项目'}的事项和 Awen 都不会再收到它。`;
   setConfirm('删除这条规则？', '删除', `「${f.r.rule.length > 40 ? f.r.rule.slice(0, 39) + '…' : f.r.rule}」${desc}`, async () => {
     try {
       await request({ t: 'rule_delete', id });
@@ -265,7 +265,7 @@ function rulesLinkPick(key, name) {
       label: c.name,
       sub: c.extra,
       fn: () =>
-        setConfirm(`关联「${c.name}」和「${name}」？`, '关联', `「${c.name}」的规则并进「${name}」，以后两边的执行 AI、负责 AI、Awen 看到同一份。之后可以解除，但已经并进来的规则会留在「${name}」。`, async () => {
+        setConfirm(`关联「${c.name}」和「${name}」？`, '关联', `「${c.name}」的规则并进「${name}」，以后两边的事项和 Awen 看到同一份。之后可以解除，但已经并进来的规则会留在「${name}」。`, async () => {
           try {
             const r = await request({ t: 'rule_link', from: c.name, to: name });
             toast(`已关联${r.moved ? `，并进来 ${r.moved} 条` : ''}`);

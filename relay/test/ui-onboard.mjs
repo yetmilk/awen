@@ -1,7 +1,7 @@
 // 真浏览器检查（本机 Chrome，无头，390 宽，触摸）：新用户第一次用 Awen 的聊天式报到（relay/src/firstrun.ts + relay/public/onboard.js，方案 A）。
-// - 凭邀请注册 → 不弹配置页；Awen 聊天里出报到消息，问怎么称呼（按钮 + 自己打字都行）
-// - 打字回称呼 → 出“记下了（通用）”、写进规矩；点“先问我” → shipAsk 开、规矩里多一条、出“把电脑接进来”卡片
-// - 模拟电脑申请配对（/api/pair/start）→ 在卡片里填 6 位数 → 确认 → 电脑拿令牌连上、报项目 → 卡片变“接上了”，Awen 说“接上了”并给只看不改的小事按钮；needsSetup 清掉
+// - 凭邀请注册 → 不弹配置页；开场说清能干什么、直接带“把电脑接进来”卡片，一个问题都不问；shipAsk 默认开、规矩里有这一条
+// - 没接电脑时说话 → 回“留着了”，不当称呼记进规矩；电脑接上后这句交给真的 Awen
+// - 模拟电脑申请配对（/api/pair/start）→ 在卡片里填 6 位数 → 确认 → 电脑拿令牌连上、报项目 → 卡片变“接上了”，系统说“接上了”、叫醒 Awen；她没开口才照模板给只看不改的小事按钮；needsSetup 清掉
 // - 刷新不重复报到；老账号（管理员）不走这一遍
 // 截图写到 out/onboard-*.png。用法（在仓库根目录）：node relay/test/ui-onboard.mjs relay（CHROME=Chrome 路径）
 import { spawn } from 'node:child_process';
@@ -13,7 +13,7 @@ const RELAY = process.argv[2] || 'relay';
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const port = await freePort();
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-ob-'));
-const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', AWEN_VOICE_MS: '1500' };
+const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', AWEN_VOICE_MS: '1500', AWEN_FIRST_WAIT_MS: '4000' };
 const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
@@ -83,32 +83,25 @@ try {
   await typeInto('#password', 'pw-newbie-1');
   await typeInto('#password2', 'pw-newbie-1');
   await tap('#invite-form button[type=submit]');
-  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('我怎么称呼你'))`, 15000), 'Awen 聊天里出了报到消息');
-  check(!(await ev(`!!document.querySelector('.ob-mask')`)), '不再弹“先定两件事”');
-  check(/待你处理/.test(await lastSup()) && /执行 AI/.test(await lastSup()), '报到消息讲清两层：执行 AI、待你处理');
-  check(await ev(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('叫我newbie'))`), '有“叫我newbie”按钮');
+  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('你把事丢给我'))`, 15000), 'Awen 聊天里出了开场');
+  check(!(await ev(`!!document.querySelector('.ob-mask')`)), '不弹配置页');
+  check(!/称呼|执行 AI|问你一声/.test(await lastSup()), '开场不提问、不出现没解释的词', await lastSup());
+  check(await until(`!!document.querySelector('[data-fr-pair] .fr-pin')`), '开场就带“把电脑接进来”卡片');
+  check(await until(`document.querySelector('#sup-off')?.hidden === true`), '有接电脑卡片时不再重复提示没接电脑');
   const acc0 = accOf('newbie');
   check(acc0?.needsSetup === true, '新账号带 needsSetup');
   check(!supOf(acc0.id)?.model, 'Awen 模型用默认（不再让选）');
-  check(await ev(`!document.querySelector('.ask-seg .ask-n') && !document.querySelector('.sup-flag.act:not([hidden])')`), '报到的问题不算“待你处理”');
+  await sleep(1500);
+  check(supOf(acc0.id)?.shipAsk === true, '上线前先问默认开', JSON.stringify(supOf(acc0.id)));
+  check(/合并、推送、部署前先问我/.test(memOf(acc0.id)), '规矩里看得见“合并、推送、部署前先问我”');
+  check(await ev(`!document.querySelector('.ask-seg .ask-n:not([hidden])') && !document.querySelector('.sup-flag.act:not([hidden])')`), '开场不算“待你处理”', await ev(`[...document.querySelectorAll('.ask-seg .ask-n, .sup-flag.act:not([hidden])')].map(e=>e.outerHTML+e.closest('[data-seq]')?.innerText).join()`));
   await shot('out/onboard-hello.png');
 
-  // 2. 自己打字回称呼
-  await typeInto('#msg', '叫我在成');
+  // 2. 没接电脑时说话：留着，不当称呼
+  await typeInto('#msg', '你有啥用');
   await tap('#send-btn');
-  check(await until(`!!document.querySelector('.fr-rule') && document.querySelector('.fr-rule').innerText.includes('叫我在成就行')`), '出“记下了（通用）：叫我在成就行。”');
-  check(/叫我在成就行/.test(memOf(acc0.id)), '规矩里写进了称呼', memOf(acc0.id).slice(0, 300));
-  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('要不要先问你一声'))`), '接着问合并上线前要不要先问');
-  await shot('out/onboard-rule.png');
-
-  // 3. 点“先问我”
-  await tap('.sup-msg button', '先问我');
-  check(await until(`!!document.querySelector('[data-fr-pair] .fr-pin')`), '出“把电脑接进来”卡片');
-  check(await until(`document.querySelector('#sup-off')?.hidden === true`), '有接电脑卡片时不再重复提示没接电脑');
-  await sleep(300);
-  check(supOf(acc0.id)?.shipAsk === true, 'shipAsk 打开了', JSON.stringify(supOf(acc0.id)));
-  check(/合并、推送、部署前先问我/.test(memOf(acc0.id)), '规矩里多了“合并、推送、部署前先问我”');
-  check(await ev(`document.querySelectorAll('.fr-rule').length`) === 2, '两条“记下了”');
+  check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('这句我留着了'))`), '回“这句我留着了”');
+  check(!/你有啥用/.test(memOf(acc0.id)), '没当成称呼记进规矩', memOf(acc0.id).slice(0, 300));
   await ev(`document.querySelector('[data-fr-pair]').scrollIntoView()`);
   await shot('out/onboard-pair.png');
 
@@ -124,12 +117,15 @@ try {
   // 电脑用令牌连上、报项目
   const agent = new WebSocket(`ws://127.0.0.1:${port}/ws?role=agent&token=${poll.agentToken}`);
   await new Promise((r) => (agent.onopen = r));
-  agent.onmessage = (e) => { const m = JSON.parse(e.data); if (m.reqId && m.t !== 'sup_reply') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} })); };
+  const runs = [];
+  agent.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === 'sup_run') runs.push(e.data); if (m.reqId && m.t !== 'sup_reply') agent.send(JSON.stringify({ t: 'reply', reqId: m.reqId, ok: true, data: {} })); };
   agent.send(JSON.stringify({ t: 'hello', machine: { id: poll.machineId, name: 'MacBook Pro' }, running: [], bootAt: Date.now(),
     projects: [{ id: 'p', name: 'errand', path: data, isGit: true, errand: true }], features: ['secretary', 'supervisor', 'lead', 'manager'] }));
   check(await until(`(document.querySelector('[data-fr-pair]')?.innerText ?? '').includes('接上了')`, 10000), '卡片变成“接上了”');
   check(await until(`[...document.querySelectorAll('.sup-msg')].some((e) => e.innerText.includes('接上了') && e.innerText.includes('errand'))`, 20000), 'Awen 说“接上了”，列出项目');
-  check(await ev(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('看看 errand 这周都改了啥'))`), '给了只看不改的小事按钮');
+  for (let i = 0; i < 50 && !runs.some((r) => r.includes('你有啥用')); i++) await sleep(200);
+  check(runs.some((r) => r.includes('你有啥用')), '叫醒了真的 Awen，带着接电脑前说的那句');
+  check(await until(`[...document.querySelectorAll('.sup-msg button')].some((b) => b.innerText.includes('看看 errand 哪里能改进'))`, 20000), '她一直没开口：照模板给只看不改的小事按钮');
   check(!accOf('newbie').needsSetup, 'needsSetup 清掉了');
   await shot('out/onboard-ready.png');
   agent.close();
@@ -137,7 +133,7 @@ try {
   // 5. 刷新：不重复报到
   await cmd('Page.reload');
   await sleep(3000);
-  check((await supTexts()).filter((t) => t.includes('我怎么称呼你')).length === 1, '刷新后报到消息只有一条');
+  check((await supTexts()).filter((t) => t.includes('你把事丢给我')).length === 1, '刷新后开场只有一条');
 
   // 6. 老账号（管理员）：不走这一遍
   await ev(`localStorage.clear()`);
@@ -150,7 +146,7 @@ try {
   await tap('#login-form button[type=submit]');
   await sleep(3000);
   check(!(await ev(`!!document.querySelector('#login-form')`)), '管理员登录成功');
-  check(!(await supTexts()).some((t) => t.includes('我怎么称呼你')), '老账号没有报到消息');
+  check(!(await supTexts()).some((t) => t.includes('你把事丢给我')), '老账号没有报到消息');
   check(supOf(accOf('admin').id)?.shipAsk === undefined, '老账号的设置没被改');
   check(pageErrors.length === 0, '页面没有脚本错误', pageErrors.join('\n'));
 } catch (err) {

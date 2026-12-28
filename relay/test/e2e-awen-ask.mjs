@@ -1,5 +1,5 @@
 // node relay/test/e2e-awen-ask.mjs relay — 执行 AI 中途交给 Awen（ask_awen，relay/src/awenasks.ts）：她先看，自己能办的回执行 AI，
-// 要你处理的挂进待你处理（链接、码、倒计时从原件带）；她没回到时间原样转给你；没交给她的事项原样给你；她在聊天里能挂、列、改、撤。
+// 要你处理的挂进待你处理（链接、码、倒计时从原件带）；有时效的她没回马上转给你，别的再叫两次才转；没交给她的事项原样给你；她在聊天里能挂、列、改、撤。
 // 真 relay，模拟电脑和网页；Awen 的判断由测试代替模型回答。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,7 +18,7 @@ const versionFile = path.join(data, 'VERSION');
 fs.writeFileSync(versionFile, JSON.stringify({ commit: 'b'.repeat(40) }));
 const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
   cwd: process.argv[2] || 'relay', stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
+  env: { ...process.env, AASK_USER_RETRY_MS: '100', AASK_OWN_RETRY_MS: '100', AASK_TICK_MS: '100', AWEN_TODO_TICK_MS: '200', AWEN_TODO_AGAIN_MS: '300', ERRAND_VERSION_FILE: versionFile, AWEN_DIRECT_TASKS: 'on', AUTO_UPDATE_AGENTS: '0', WAIT_WAKE_TICK_MS: '100', WAIT_WAKE_MS: '600000', AWEN_PATROL_MS: '400', AWEN_PATROL_STOPPED_MS: '300', AWEN_MINUTE_MS: '60', AWEN_PATROL_FRESH_MS: '300', AWEN_RETRY_MS: '100', AWEN_REWAKE_MS: '1200', AWEN_FALLBACK_MS: '3500', AWEN_FOLLOW_TICK_MS: '200', AASK_FALLBACK_MS: '1500', AASK_FALLBACK_MIN_MS: '500', AWEN_PATROL_MS: '600000',
     PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456' },
 });
 let log = '', n = 0;
@@ -83,13 +83,22 @@ try {
   const answer = (r, obj) => agent.send({ t: 'sup_done', roundId: r.roundId, ok: true, text: JSON.stringify(obj) });
   const call = (r, tool, args) => agent.request({ t: 'sup_call', roundId: r.roundId, tool, args });
   const askRun = () => agent.take('sup_run', m => m.trigger === 'manager' && /跑到一半/.test(JSON.parse(m.prompt).why ?? ''));
+  /** 这一件叫她几次都没答上来，直到 done */
+  const missAll = (title, done) => until(() => {
+    for (;;) {
+      const i = agent.msgs.findIndex(m => m.t === 'sup_run' && m.trigger === 'manager' && JSON.parse(m.prompt).ask?.title === title);
+      if (i < 0) break;
+      agent.send({ t: 'sup_done', roundId: agent.msgs.splice(i, 1)[0].roundId, ok: true, text: '我看看再说' });
+    }
+    return done();
+  }, title + ' 有着落', 1000);
   const uasks = () => web.msgs.findLast(m => m.t === 'uasks')?.asks ?? [];
   const toWorker = (sid, re) => agent.msgs.find(m => (m.t === 'run' || m.t === 'inject') && m.sessionId === sid && re.test(JSON.stringify(m)));
   const timeline = sid => web.msgs.filter(m => m.t === 'events').flatMap(m => m.events).filter(e => e.sessionId === sid || true);
   await web.request({ t: 'mem_set', text: '# 通用\n- 先说结论\n\n# 项目：proj\n- 默认终点：上线\n' });
 
   // 交给 Awen 的事项：先让她接手
-  const { task } = await web.request({ t: 'task_create', title: 'Builda 接入', text: '接上 Builda 登录，做完上线', projectId: 'mac/p', machineId: 'mac' });
+  const { task } = await web.request({ t: 'task_create', title: 'DemoApp 接入', text: '接上 DemoApp 登录，做完上线', projectId: 'mac/p', machineId: 'mac' });
   const sid = task.sessionIds[0];
   await agent.take('run', m => m.sessionId === sid);
   ev(sid, { kind: 'status', state: 'running' });
@@ -100,20 +109,15 @@ try {
 
   // 1) 跑到一半要授权：交给 Awen，她挂进待你处理；链接、码、倒计时用原件的（她写错了也不用她的）
   ev(sid, { kind: 'status', state: 'running' });
-  ev(sid, { kind: 'awen_ask', id: 'auth-1', ask: 'auth', title: '打开 Builda 授权页', url: 'https://b.example/auth', code: 'AB12', expiresInSec: 420, options: ['我已授权'] });
-  const r1 = await askRun();
-  const in1 = JSON.parse(r1.prompt);
-  assert.equal(in1.ask.code, 'AB12', '她看得到交来的原样');
-  assert.equal(uasks().length, 0, '她判断前不直接进待你处理');
-  answer(r1, { action: 'none', user_ask: { from: 'auth-1', kind: 'auth', title: '#1 要你点一下 Builda 授权', url: 'https://wrong', code: 'XXXX' } });
+  ev(sid, { kind: 'awen_ask', id: 'auth-1', ask: 'auth', title: '打开 DemoApp 授权页', url: 'https://b.example/auth', code: 'AB12', expiresInSec: 420, options: ['我已授权'] });
   const u1 = await until(() => uasks().find(a => a.id === 'auth-1'), '挂进待你处理');
   assert.equal(u1.by, 'awen');
-  assert.equal(u1.title, '#1 要你点一下 Builda 授权');
+  assert.equal(u1.title, '打开 DemoApp 授权页');
   assert.equal(u1.url, 'https://b.example/auth');
   assert.equal(u1.code, 'AB12');
   assert.ok(u1.expiresAt > Date.now() + 300_000);
   assert.deepEqual(u1.options, ['我已授权']);
-  console.log('✔ 执行 AI 中途交给 Awen：她先看，挂进待你处理时链接、码、倒计时由系统从原件带上');
+  console.log('✔ 执行 AI 中途交给 Awen：时效授权直接挂进待你处理，链接、码、倒计时由系统从原件带上');
 
   // 你点了：发给执行 AI
   await web.request({ t: 'uask', id: 'auth-1', act: 'choice', choice: '我已授权' });
@@ -129,27 +133,23 @@ try {
   assert.ok(!uasks().some(a => a.id === 'cfg-1'), '她办了的不进待你处理');
   console.log('✔ 她能办的直接回执行 AI，不进待你处理');
 
-  // 3) 她没回：到时间原样转给你，卡片上标“Awen 没接上”
+  // 3) 她没答上来（空回、回的认不出来）：要你动手的再叫两次，还不行才转给你，写明是哪件事；不当成“先不动”压着
   ev(sid, { kind: 'awen_ask', id: 'phone-1', ask: 'act', title: '解锁测试手机', options: ['我已解锁'] });
-  await askRun(); // 不回
-  const u3 = await until(() => uasks().find(a => a.id === 'phone-1'), '兜底原样转给你', 400);
+  const u3 = await missAll('解锁测试手机', () => uasks().find(a => a.id === 'phone-1'));
   assert.equal(u3.by, 'direct');
   assert.deepEqual(u3.options, ['我已解锁']);
-  console.log('✔ Awen 到时间没回：系统原样转进待你处理（标 Awen 没接上）');
+  assert.match(u3.text, /DemoApp 接入/);
+  console.log('✔ Awen 几次都没答上来：转进待你处理，写明是哪件事');
 
-  // 她回的认不出来（不是 JSON）：不当成“先不动”压着，马上原样转给你
-  ev(sid, { kind: 'awen_ask', id: 'bad-1', ask: 'act', title: '插上测试机的线' });
-  agent.send({ t: 'sup_done', roundId: (await askRun()).roundId, ok: true, text: '我看看再说' });
-  assert.equal((await until(() => uasks().find(a => a.id === 'bad-1'), '认不出来的原样转给你')).by, 'direct');
-  // 兜底转出去以后她才回：这次判断作废，不挂第二张、不改卡片
-  ev(sid, { kind: 'awen_ask', id: 'late-1', ask: 'auth', title: '登录测试后台', url: 'https://t.example', expiresInSec: 600 });
+  // 有时效的（登录）：到时间没回马上转；转出去以后她才回，这次判断作废，不挂第二张、不改卡片
+  ev(sid, { kind: 'awen_ask', id: 'late-1', ask: 'auth', title: '登录测试后台', url: 'https://t.example' });
   const late = await askRun();
   await until(() => uasks().find(a => a.id === 'late-1'), '先兜底转出', 600);
   answer(late, { action: 'none', user_ask: { from: 'late-1', kind: 'auth', title: '她迟到的标题' } });
   await sleep(600);
   assert.equal(uasks().filter(a => a.id === 'late-1').length, 1);
   assert.equal(uasks().find(a => a.id === 'late-1').title, '登录测试后台', '迟到的判断不改卡片');
-  console.log('✔ 她回的认不出来就原样转给你；兜底转出后她迟到的判断作废，不挂两张');
+  console.log('✔ 登录没接上马上转给你；转出后她迟到的判断作废，不挂两张');
 
   // 执行 AI 撤回：卡片跟着撤
   ev(sid, { kind: 'awen_ask_done', id: 'phone-1', reason: '不用了' });
@@ -162,7 +162,7 @@ try {
   await agent.take('run', m => m.sessionId === sid2);
   ev(sid2, { kind: 'status', state: 'running' });
   ev(sid2, { kind: 'awen_ask', id: 'x-1', ask: 'decision', title: '要不要看昨天的', options: ['看', '不看'] });
-  const u4 = await until(() => uasks().find(a => a.id === 'x-1'), '没交给 Awen 的原样给你');
+  const u4 = await missAll('要不要看昨天的', () => uasks().find(a => a.id === 'x-1'));
   assert.equal(u4.by, 'direct');
   console.log('✔ 还没交给 Awen 的事项：原样转给你');
 
@@ -172,8 +172,8 @@ try {
   const a1 = await call(sec, 'ask_user', { kind: 'act', title: '交周报', options: ['交了'], expires_in_sec: 3600 });
   const a2 = await call(sec, 'ask_user', { taskId: task.id, kind: 'decision', title: '#1 上线前要不要录视频', options: ['要', '不要'], recommend: '不要' });
   const list = await call(sec, 'list_asks', {});
-  assert.ok(list.asks.some(x => x.id === a1.id && x.by === '你挂的'));
-  assert.ok(list.asks.some(x => x.id === a2.id && /Builda 接入/.test(x.task)));
+  assert.ok(list.notOnPage.some(x => x.id === a1.id && x.by === '你挂的' && /聊天里/.test(x.why)), '只在聊天里的卡片单独列，不算页面上的');
+  assert.ok(list.asks.some(x => x.id === a2.id && /DemoApp 接入/.test(x.task)));
   await call(sec, 'update_ask', { id: a2.id, title: '#1 上线前要不要录个视频' });
   await until(() => uasks().find(a => a.id === a2.id)?.title === '#1 上线前要不要录个视频', '改了');
   assert.equal(uasks().find(a => a.id === a2.id).recommend, '不要');
@@ -185,5 +185,5 @@ try {
   console.log('✔ Awen 在聊天里能挂、列、改、撤待你处理；不属于事项的，你点了发回给她');
 } finally {
   relay.kill();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // relay 退出前还在写，多试几次，不然会盖住真正的结果
 }

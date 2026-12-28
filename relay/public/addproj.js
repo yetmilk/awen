@@ -181,7 +181,7 @@ function addpDone(projectId, name, machineId, path) {
   const m = S.machines.find((x) => x.id === machineId);
   const items = [
     S.supervisor
-      ? { label: '在这个项目开事项', sub: '说要做什么，负责 AI 在这个项目里办', fn: () => addpTask(projectId) }
+      ? { label: '在这个项目开事项', sub: '说要做什么，Awen 在这个项目里办', fn: () => addpTask(projectId) }
       : { label: '在这个项目新建会话', fn: () => go(`#/new/${encodeURIComponent(projectId)}`) },
   ];
   if (from !== 'workers' && from !== 'settings') items.push({ label: '看项目列表', sub: '全部会话里按电脑列出', fn: () => go('#/w') });

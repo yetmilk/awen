@@ -1,6 +1,6 @@
 // node relay/test/e2e-no-closing.mjs relay — 去掉“待关闭”（12-21）：真 relay，模拟电脑和网页，不连模型（Awen 的判断请求回空，走系统兜底）。
-// 1) 你自己开的事项也由 Awen 看管（12-21）：执行 AI 报整件事做完、分支干净，但 Awen 这次没核对上（不连模型）：挂进“待你处理”，验收通过就关，
-//    Awen 聊天里交差一条（不带关闭询问卡），事项上没有“待关闭”标记（Awen 核对过直接关的见 e2e-close-once）
+// 1) 你自己开的事项也由 Awen 看管（12-21）：执行 AI 报整件事做完、分支干净，但 Awen 这次没核对上（不连模型）：过一阵再请她核对，不找你验收（innerasks.ts），
+//    事项上没有“待关闭”标记（Awen 核对过直接关的见 e2e-close-once）
 // 2) 做完了但留着没合并的改动：不关，挂进“待你处理”（验收通过 / 要改）；回“验收通过”就关，交差里带 ⚠ 留着的改动
 // 3) 你在事项里说“关闭事项”：马上关掉
 // 4) 升级兼容：数据里还标着“做完了，待关闭”的开着的事项，重启后收尾关掉，聊天里说一条；只剩确认关闭卡标记的清掉
@@ -71,6 +71,8 @@ async function connect(role, token) {
   } };
 }
 
+/** 事项的账（不发给网页，看盘上的） */
+const lead = (id) => { for (const f of fs.readdirSync(path.join(data, 'tasks'))) { const m = fs.readFileSync(path.join(data, 'tasks', f), 'utf8'); try { const j = JSON.parse(m); const t = (Array.isArray(j) ? j : j.tasks)?.find((x) => x.id === id); if (t) return t.workLog; } catch {} } };
 let ok = 0;
 const pass = (name) => { ok++; console.log('✔ ' + name); };
 
@@ -105,18 +107,14 @@ try {
   // 1) 做完、分支干净，Awen 没核对上：挂进待你处理，验收通过就关，聊天里交差
   const a = await open('改按钮颜色');
   await finish(a.sid, '按钮改成深绿，已合并上线');
-  const pa = await web.take('session', m => m.session.id === a.sid && m.session.pending?.kind === 'decision');
-  assert.match(pa.session.pending.text, /还没人核对过终点/);
+  await until(() => lead(a.id)?.heldClose?.n, 'Awen 没核对上：记着过一阵再请她核对');
   assert.equal(state(a.id).status, 'in_progress', 'Awen 没核对上不自己关');
-  web.send({ t: 'send', sessionId: a.sid, text: '验收通过' });
-  await until(() => state(a.id)?.status === 'closed', '验收通过后关闭');
+  assert.ok(!web.msgs.some(m => m.t === 'session' && m.session.id === a.sid && m.session.pending), '不拿来让你验收');
+  web.send({ t: 'send', sessionId: a.sid, text: '关闭事项' });
+  await until(() => state(a.id)?.status === 'closed', '你说关就关');
   assert.ok(!state(a.id).done, '不再有“待关闭”标记');
-  const ra = await until(() => supMsgs().find(e => e.result === a.id), '聊天里的交差');
-  assert.match(ra.title, /「改按钮颜色」做完了/);
-  assert.deepEqual(ra.taskCards, [a.id]);
-  assert.ok(!ra.doneCards?.length, '交差消息不带关闭询问卡');
   assert.ok(!supMsgs().some(e => /要关闭吗/.test(e.text ?? '')), '聊天里没有“要关闭吗”');
-  pass('你自己开的事项做完、分支干净、Awen 没核对上：挂进待你处理，验收通过就关，聊天里交差一条，没有待关闭');
+  pass('你自己开的事项做完、分支干净、Awen 没核对上：过一阵再请她核对，不找你验收；没有待关闭');
 
   // 2) 留着没合并的改动：挂进待你处理，验收通过才关
   const b = await open('登录页文案');
@@ -159,9 +157,10 @@ try {
   assert.ok(!state(v.id).done);
   web.send({ t: 'send', sessionId: v.sid, text: '验收通过' });
   await until(() => state(v.id)?.status === 'closed', '验收通过后关闭');
-  await until(() => supMsgs().find(e => e.result === v.id), '验收后的交差');
+  await sleep(300);
+  assert.ok(!supMsgs().some(e => e.result === v.id), '验收通过无额外交代默认静默收尾，不在主聊天重复发关闭消息');
   await web.request({ t: 'mem_set', text: '' });
-  pass('规矩里要亲自确认的：做完挂进“待你处理”等验收，验收通过才关并交差');
+  pass('规矩里要亲自确认的：做完挂进“待你处理”等验收，验收通过后静默收尾关闭');
 
   // 4) 升级兼容：旧数据里的待关闭
   const d = await open('旧的待关闭');

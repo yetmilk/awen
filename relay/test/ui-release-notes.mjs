@@ -1,5 +1,5 @@
 // node relay/test/ui-release-notes.mjs relay — 更新公告 v2（焦点轮播 + 点卡片进详情）：刷新后弹公告卡、重点功能大图翻页、点卡进详情 / 放大图、
-// 小修折叠、攒了几次一起列、看过不再弹、设置里时间轴翻历史（老的纯文本历史照常显示）/ 关掉弹窗。
+// 小修折叠、只弹最新一次、看过不再弹、设置里时间轴翻历史（老的纯文本历史照常显示）/ 关掉弹窗。
 // 临时数据，不连电脑。手机（390）和电脑（1280）各跑一遍，截图在 out/ui-release-notes-*.png。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -62,7 +62,7 @@ try {
   const r3 = all.releases.find((r) => r.seq === 3);
   const maj3 = r3.items.filter((x) => x.major).length;
   const min3 = r3.items.length - maj3;
-  const majors = maj3 + 1, minors = min3 + 2;
+  const majors = maj3, minors = min3;
   check(all.releases.find((r) => r.seq === 1).items[0].major === undefined, '老的纯文本历史原样给前端');
   for (const [name, w, h, mobile, acc] of [['电脑', 1280, 820, false, login], ['手机', 390, 844, true, member]]) {
     const v0 = await post('release-notes/seen', { seq: 1 }, acc.token);
@@ -76,7 +76,7 @@ try {
     await js("document.querySelector('#ob-go')?.click(); 1");
     await expect("!document.querySelector('.ob-mask')", name + '：没有挡在前面的引导页');
     const head = await js("document.querySelector('.rn-ht').innerText");
-    check(head.includes(`有 ${majors} 项新功能`) && head.includes(`还有 ${minors} 处小改进`) && /共 2 次更新/.test(head), name + '：标题写几项新功能、几处小改进、共 2 次', head);
+    check(head.includes(`有 ${majors} 项新功能`) && head.includes(`还有 ${minors} 处小改进`) && head.includes(new Date(r3.at).toLocaleDateString('sv-SE')) && !head.includes('共 2 次'), name + '：标题写几项新功能、几处小改进、只列最新日期', head);
     check(await js("document.querySelectorAll('.rn-card').length === 1"), name + '：重点功能一次一张卡');
     check((await js("document.querySelectorAll('.rn-dots i').length")) === (majors > 1 ? majors : 0), name + '：圆点数 = 重点功能数');
     check(!(await js("!!document.querySelector('.rn-list .rn-ul')")), name + '：小修先收着');
@@ -84,24 +84,24 @@ try {
     const box = await js("(() => { const r = document.querySelector('.rn-dlg').getBoundingClientRect(); return [r.left, r.bottom, r.width] })()");
     check(mobile ? box[0] === 0 && Math.abs(box[1] - h) < 2 : box[2] > 700 && box[1] < h - 10, name + (mobile ? '：手机从底部出来、占满宽' : '：电脑居中、宽卡'), JSON.stringify(box));
     if (!mobile) check(await js("(() => { const p = document.querySelector('.rn-card .rn-pic'), t = document.querySelector('.rn-card .rn-ctx'); return !p || p.getBoundingClientRect().right <= t.getBoundingClientRect().left + 1 })()"), '电脑：左图右文');
-    // 翻到示例那张（第 2 次更新里的待办）
-    for (let i = 0; i < majors && !(await js("document.querySelector('.rn-ct').innerText.includes('丢一句')")); i++)
+    // 翻到示例那张（第 3 次更新里的收件箱）
+    for (let i = 0; i < majors && !(await js("document.querySelector('.rn-ct').innerText.includes('收件箱重做')")); i++)
       await js(`document.querySelector('[data-rn="next"]').click(); 1`);
-    check(await js("document.querySelector('.rn-ct').innerText.includes('新增「待办」，丢一句就记下')"), name + '：能翻到上一次的重点功能');
+    check(await js("document.querySelector('.rn-ct').innerText.includes('收件箱重做')"), name + '：能翻到本次的重点功能');
     await expect("document.querySelector('.rn-card img')?.complete && document.querySelector('.rn-card img').naturalWidth > 0", name + '：示例截图加载出来');
     const src = await js("document.querySelector('.rn-card img').getAttribute('src')");
-    check(src.endsWith(mobile ? 'example-todos.png' : 'example-todos-desk.png'), name + '：手机用手机图、电脑用电脑图', src);
+    check(src.endsWith(mobile ? '2026-12-22-inbox.png' : '2026-12-22-inbox-desk.png'), name + '：手机用手机图、电脑用电脑图', src);
     await sleep(300); await shot(name + '-弹出');
     // 小修展开
     await js("document.querySelector('[data-rn=minor]').click(); 1");
     await expect(`document.querySelectorAll('.rn-minor .rn-ul li').length === ${minors}`, name + `：展开后列出 ${minors} 处小改进`);
-    check(await js("document.querySelector('.rn-minor').innerText.includes('昨天那次')"), name + '：攒下的上一次小修也列出来');
+    check(!await js("document.querySelector('.rn-minor').innerText.includes('昨天那次')"), name + '：不混入上一次未读的小修');
     await js("document.querySelector('[data-rn=minor]').click(); 1");
     // 点卡片进详情
     await js("document.querySelector('.rn-card').click(); 1");
     await expect("!!document.querySelector('.rn-det')", name + '：点卡片进详情');
     const det = await js("document.querySelector('.rn-det').innerText");
-    check(det.includes('右滑完成') && det.includes('细节'), name + '：详情里有细节', det.slice(0, 200));
+    check(det.includes('按来源分类') && det.includes('细节'), name + '：详情里有细节', det.slice(0, 200));
     await sleep(300); await shot(name + '-详情');
     await js("document.querySelector('.rn-det-pic img').click(); 1");
     await expect("!!document.querySelector('.iv')", name + '：点详情里的图放大看');
@@ -124,7 +124,7 @@ try {
     await js("location.hash = '#/settings/notes'; 1");
     await expect("document.querySelectorAll('.rn-tlr').length === 3", name + '：更新公告页时间轴按次列出 3 次');
     check(await js("document.querySelector('#rn-hist').innerText.includes('更早的一次')"), name + '：老的纯文本历史照常显示');
-    check((await js("document.querySelectorAll('.rn-mini').length")) === majors, name + '：历史里重点功能是缩略卡');
+    check((await js("document.querySelectorAll('.rn-mini').length")) === majors + 1, name + '：历史里重点功能是缩略卡');
     await sleep(300); await shot(name + '-历史');
     await js("[...document.querySelectorAll('.rn-mini')].find((b) => b.innerText.includes('丢一句')).click(); 1");
     await expect("!!document.querySelector('#rn-mask .rn-det')", name + '：历史里点缩略卡弹详情');

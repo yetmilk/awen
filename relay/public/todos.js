@@ -116,7 +116,7 @@
     if (wm) { who = wm[1]; t = t.replace(wm[0], ''); }
     const d = new Date();
     let hit = false;
-    const dm = t.match(/(今天|今晚|明天|明晚|明早|后天|下周[一二三四五六日天]|周[一二三四五六日天])/);
+    const dm = t.match(/(今天|今晚|明天|明晚|明早|后天|下周[一二三四五六日天]|周[一二三四五六日天])(?:之前|以前|前(?![台端面后往]))?/); // “周五前把…”：连“前”一起去掉
     if (dm) {
       hit = true;
       const w = dm[1];
@@ -169,12 +169,23 @@
       if (filter !== 'all' && filter !== 'today') filter = 'all';
       if (x) pday = colOf(x); // 手机：跳到新加的那天
       flashId = x?.id;
+      const look = x && awenUp();
+      if (look) { placing.set(x.id, Date.now()); setTimeout(paint, 3 * 60_000 + 500); }
       paint();
-      say('加好了' + (x?.at != null ? `，${dueText(x)}${x.remind ? ' 提醒你' : ''}` : ''));
+      say(look ? '收到，Awen 看看放哪天合适' : '加好了' + (x?.at != null ? `，${dueText(x)}${x.remind ? ' 提醒你' : ''}` : ''));
     }).catch((err) => { i.value = v; fail(err); });
     i.focus();
   }
   let flashId = null;
+  // 刚加的、Awen 正在看放哪天：她排好了 / 过了 3 分钟就不显示（电脑不在线、没接电脑的不说“在看”）
+  const placing = new Map();
+  const awenUp = () => ((typeof S !== 'undefined' && S.machines) || []).some((m) => m.online);
+  function placingNow(x) {
+    const t = placing.get(x.id);
+    if (!t) return false;
+    if (x.plan || x.taskId || x.done || Date.now() - t > 3 * 60_000) { placing.delete(x.id); return false; }
+    return true;
+  }
 
   // ---------- 片段 ----------
   // 点了转成事项、还没关联上事项：10 分钟内显示“已交给 Awen”；过了还没关联上，放出“转成事项”能再转一次
@@ -221,6 +232,7 @@
     if (x.from && !short) a.push(`<span class="td-from">来自${e(x.from)}</span>`);
     if (x.talkSeqs?.length && !short) a.push(`<button class="td-src" data-td-jump="${x.talkSeqs.at(-1)}">${svg('chat')}聊过 ↩</button>`);
     else if (x.chatSeq && !short) a.push(`<button class="td-src" data-td-jump="${x.chatSeq}">来自聊天 ↩</button>`);
+    if (placingNow(x)) a.push('<span class="td-placing"><i class="td-spin"></i>Awen 在看放哪天…</span>');
     const why = x.plan?.why && !x.done ? `<div class="td-why">${svg('spark')}<span>${e(x.plan.why)}</span></div>` : '';
     return (a.length ? `<div class="td-meta">${a.join('')}</div>` : '') + why;
   }
@@ -254,7 +266,7 @@
   function listHtml() {
     const gs = BK.map(([k, l]) => ({ k, l, it: all().filter((x) => bucket(x) === k && passFilter(x)) })).filter((g) => g.it.length);
     let h = gs.map((g) => `<div class="td-gh${g.k === 'over' ? ' over' : ''}">${g.l}<span>${g.it.length}</span></div><div class="td-list">${g.it.map(swHtml).join('')}</div>`).join('');
-    if (!gs.length) h = `<div class="empty-state">${all().length ? '这里没有要办的了 🎉' : '还没有待办或备忘<br><small class="muted">在下面写一句就能加，比如「明晚8点 跟郝季对接口」；也可以直接跟 Awen 说</small>'}</div>`;
+    if (!gs.length) h = `<div class="empty-state">${all().length ? '这里没有要办的了 🎉' : '还没有待办或备忘<br><small class="muted">在下面写一句就能加，比如「明晚8点 跟小何对接口」；也可以直接跟 Awen 说</small>'}</div>`;
     const dl = all().filter((x) => x.done && passFilter(x));
     if (dl.length) h += `<div class="td-gh">已完成<span>${dl.length}</span><button data-td-done-toggle>${showDone ? '收起' : '展开'}</button></div>${showDone ? `<div class="td-list">${dl.map(swHtml).join('')}</div>` : ''}`;
     return h;
@@ -311,12 +323,12 @@
     const others = all.length - ws.length;
     const tw = open().filter((x) => x.wake && x.wake.firedAt !== x.wake.at);
     const rows = [
-      ...ws.map((w) => `<div class="td-wk"><b>${w.daily ? '每天 ' + e(w.daily) : e(dueText({ at: w.at, hasTime: true }))}</b><div>${e(w.note)}${w.todoId && byId(w.todoId) ? `<small>关于「${e(byId(w.todoId).title)}」</small>` : ''}</div></div>`),
+      ...ws.map((w) => `<div class="td-wk"><b>${w.daily ? '每天 ' + e(w.daily) : w.cron ? e(w.repeat || w.cron) : e(dueText({ at: w.at, hasTime: true }))}</b><div>${e(w.note)}${w.todoId && byId(w.todoId) ? `<small>关于「${e(byId(w.todoId).title)}」</small>` : ''}${w.cron && w.next ? `<small>下次 ${e(dueText({ at: w.next, hasTime: true }))}</small>` : ''}</div></div>`),
       ...tw.map((x) => `<div class="td-wk"><b>${e(dueText({ at: x.wake.at, hasTime: true }))}</b><div>「${e(x.title)}」到点叫醒 Awen${x.wake.note ? '：' + e(x.wake.note) : ''}<small>这条待办上设的</small></div></div>`),
     ];
     openLayer('wakes', `<h3>${svg('alarm')}Awen 什么时候来看待办<button class="td-x" data-td-close>关闭</button></h3>
       <div class="td-scroll"><div class="td-hint" style="margin-bottom:8px">到点叫醒的是 Awen 本人：她会过一遍待办、重排、备好材料再找你。每天几点来看写在你的规矩里，改规矩或者跟她说一句就变。</div>
-      <div class="td-list">${rows.join('') || '<div class="td-wk"><div class="muted">还没有。Awen 读到你规矩里的节奏后会自己挂上；也可以直接跟她说“每天早上 9 点帮我过一遍待办”。</div></div>'}
+      <div class="td-list">${rows.join('') || '<div class="td-wk"><div class="muted">还没有。直接跟她说“每天早上 9 点帮我过一遍待办”就行。</div></div>'}
       <div class="td-wk"><b>有变化时</b><div>前置做完、关联事项做完待验收、你改了截止：系统叫 Awen 看要不要重排<small>一天最多 6 次</small></div></div></div>
       <a class="td-wk-more" href="#/settings/wakes" data-td-stop>${svg('alarm')}<span>${others ? `其他定时（${others} 个，比如生活提醒）和事项回头看` : '生活提醒、事项回头看这些'}在设置里管</span><b>全部唤醒 ›</b></a></div>
       <div class="td-foot"><a class="td-b sm ghost" href="#/settings/rules" data-td-stop>去改规矩</a><button class="td-b sm" data-td-close>好的</button></div></div>`);
@@ -778,12 +790,18 @@
   /** ws 的 todos 消息 */
   function onList(m) {
     S.todos = m.todos ?? [];
-    if (m.meta) S.todoMeta = m.meta;
+    if (m.meta) {
+      S.todoMeta = m.meta;
+      paintWatches();
+      window.AwenQuiet?.sync();
+      if (window.WK) WK.at = 0;
+      if (location.hash.startsWith('#/settings/wakes')) window.wkLoad?.(true);
+    }
     paintCards();
     if (onPage()) paint();
     else { syncCounts(); paintLayer(); }
     if (m.remind?.length) remindCard(m.remind);
   }
 
-  window.AwenTodo = { render, onList, sideLink, segTab, todayN, parseQuick, cardsHtml, refHtml, talkPeek: () => talk?.id, talkTake: () => { talk = null; paintTalk(); } };
+  window.AwenTodo = { jumpChat, render, onList, sideLink, segTab, todayN, parseQuick, cardsHtml, refHtml, talkPeek: () => talk?.id, talkTake: () => { talk = null; paintTalk(); } };
 })();

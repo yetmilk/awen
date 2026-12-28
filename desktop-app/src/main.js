@@ -9,7 +9,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const { setupCapture } = require('./capture'); // 快捷收集：剪贴板投进收件箱
-const local = require('./local'); // 本机干活：配对、向导、“本机”页、Awen 电脑端守护、外壳更新
+const { setupFileOpen, isAppPage } = require('./fileopen'); // 在 Finder 中显示、用编辑器打开、文件预览窗口
 
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
@@ -30,7 +30,9 @@ const BG_DARK = '#0F1714';
 // Mac 的 CFBundleName 也不能改：Electron 按它找“<名字> Helper.app”，改了直接起不来（实测）。
 app.setName('Errand');
 // 测试用：换一个数据目录（Mac 上 Electron 的数据目录不跟 HOME 环境变量走，测试必须用它隔开，免得碰到真实设置）
-if (process.env.ERRAND_USER_DATA) app.setPath('userData', path.resolve(process.env.ERRAND_USER_DATA));
+const safety = require('./runtime-safety').configure(app);
+const local = require('./local'); // 本机干活：配对、向导、“本机”页、Awen 电脑端守护、外壳更新
+local.setSafety(safety);
 if (IS_WIN) app.setAppUserModelId(APP_ID); // 没有它 Windows 通知不显示、点击也回不到本应用
 
 // ---------- 配置：环境变量 > 用户目录 config.json > 默认值 ----------
@@ -100,12 +102,18 @@ function saveWindowState() {
   }, 400);
 }
 
-// ---------- 标题栏拖动区 ----------
-// macOS 用 hiddenInset 标题栏：网页铺满整个窗口，左上角是红绿灯。
-// 这里给网页顶栏 .bar 和顶部 10px 加上可拖动区域，按钮/输入框等保持可点；不改网页自身布局。
+// ---------- 标题栏拖动区与红绿灯避让 ----------
+// macOS 用 hiddenInset 标题栏（trafficLightPosition: { x: 16, y: 18 }）：网页铺满整个窗口，左上角是红绿灯。
+// 仅在 macOS 桌面端给左栏 #side（宽屏常驻与窄窗抽屉）增加顶部留白避开红绿灯，并让左栏顶部空白区、.bar 和顶部 10px 可拖动；
+// 交互元素保持可点，全屏隐藏红绿灯时（html.mac-fs）自动恢复网页默认留白，不影响 Windows 和普通网页版。
 const MAC_DRAG_CSS = `
   html::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 10px;
     -webkit-app-region: drag; z-index: 2147483647; }
+  html:not(.mac-fs) body.desk #side { position: relative; padding-top: 48px; }
+  html:not(.mac-fs) body:not(.desk) #side { padding-top: 48px; }
+  html:not(.mac-fs) #side::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 48px;
+    -webkit-app-region: drag; }
   .bar { -webkit-app-region: drag; }
   .bar button, .bar a, .bar input, .bar select, .bar textarea, .bar label, .bar summary,
   .bar [role="button"], .bar [tabindex], .bar .chip, .bar .back, .bar .icon-btn {
@@ -113,6 +121,7 @@ const MAC_DRAG_CSS = `
 `;
 
 function createWindow() {
+  if (win) return; // 主窗口永远只有一个：多建一个的话，“本机”页会留在看不见的那个里
   const st = loadWindowState();
   win = new BrowserWindow({
     width: st.width,
@@ -145,7 +154,7 @@ function createWindow() {
 
   win.once('ready-to-show', () => {
     // 开机自动启动（Windows 带 --hidden；Mac 看 wasOpenedAtLogin）时只在托盘待命
-    if (!process.argv.includes('--hidden') && !(IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin)) win.show();
+    if (!process.argv.includes('--hidden') && !(safety.system && IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin)) win.show();
   });
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, saveWindowState);
 
@@ -169,12 +178,21 @@ function createWindow() {
   win.on('focus', () => { if (IS_WIN) win.flashFrame(false); });
 
   const wc = win.webContents;
+  const syncMacFullScreen = () => {
+    if (!IS_MAC || !win || win.isDestroyed() || !isRelayUrl(wc.getURL())) return;
+    wc.executeJavaScript(`document.documentElement.classList.toggle('mac-fs', ${win.isFullScreen()})`).catch(() => {});
+  };
+  if (IS_MAC) {
+    win.on('enter-full-screen', syncMacFullScreen);
+    win.on('leave-full-screen', syncMacFullScreen);
+  }
 
-  // 只允许在 relay 同源内跳转，其它一律交给系统浏览器
+  // 只允许在 relay 同源内跳转，其它一律交给系统浏览器；同源的文件地址（PDF、原图）开预览窗口，不把主窗口换掉
   wc.on('will-navigate', (e, url) => {
-    if (isRelayUrl(url)) return;
+    if (isAppPage(url, ORIGIN, SERVER_URL.pathname)) return;
     e.preventDefault();
-    openExternalSafe(url);
+    if (isRelayUrl(url)) fileOpen.openPreview(url);
+    else openExternalSafe(url);
   });
   wc.on('will-redirect', (e, url) => {
     if (!isRelayUrl(url)) { e.preventDefault(); openExternalSafe(url); }
@@ -184,7 +202,10 @@ function createWindow() {
   wc.on('did-finish-load', () => {
     const url = wc.getURL();
     log('did-finish-load', url, JSON.stringify(wc.getTitle()));
-    if (IS_MAC && isRelayUrl(url)) wc.insertCSS(MAC_DRAG_CSS).catch(() => {});
+    if (IS_MAC && isRelayUrl(url)) {
+      wc.insertCSS(MAC_DRAG_CSS).catch(() => {});
+      syncMacFullScreen();
+    }
     // 调试：ERRAND_DEBUG=1 ERRAND_SNAPSHOT=/path/x.png 时，加载完 3 秒后截一张窗口图
     if (DEBUG && process.env.ERRAND_SNAPSHOT) {
       setTimeout(() => {
@@ -327,8 +348,21 @@ ipcMain.handle('errand:settingsInfo', (e, username) => {
 ipcMain.handle('errand:openSettings', (e, section) => {
   settingsSender(e);
   if (section === 'logs') return local.openLogs().then(error => { if (error) throw new Error(error); });
+  if (section === 'pair') return void local.openPair(); // 登录页的“用 6 位数接这台电脑”（apply.js）
   if (!['env', 'home', 'update', 'key', 'unpair', 'models'].includes(section)) throw new Error('bad section');
   local.openLocal(section);
+});
+// 网页里点“接上这台电脑”：系统确认框点了才给配对码，网页拿它用当前登录的账号确认，不用人抄 6 位数
+ipcMain.handle('errand:pairThis', async (e, username) => {
+  settingsSender(e);
+  const plan = await local.pairHerePlan();
+  const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+    message: `把这台电脑接到账号「${String(username).slice(0, 40)}」？`,
+    detail: ['接上以后，这个账号可以让 Awen 用这台电脑干活、看它的文件和终端。', ...plan.notes].join('\n\n'),
+    ...(plan.askAutostart ? { checkboxLabel: '开机自动启动 Awen', checkboxChecked: plan.autostartOn } : {}),
+    buttons: ['接上', '取消'], defaultId: 0, cancelId: 1, noLink: true });
+  settingsSender(e);
+  return response === 0 ? { code: await local.pairHere(plan, plan.askAutostart && checkboxChecked) } : null;
 });
 ipcMain.handle('errand:autostart', async (e, on) => {
   settingsSender(e);
@@ -339,9 +373,16 @@ ipcMain.handle('errand:autostart', async (e, on) => {
   if (response === 1) await local.setAutostart(on);
   return local.autostartEnabled();
 });
+ipcMain.handle('errand:keepAwake', (e, on) => {
+  settingsSender(e);
+  if (typeof on !== 'boolean') throw new Error('bad value');
+  return local.setKeepAwake(on);
+});
+ipcMain.on('errand:netOnline', (e) => { if (fromRelay(e)) local.notifyOnline(); });
 ipcMain.on('errand:setBadge', (e, n) => { if (fromRelay(e)) setBadge(n); });
 ipcMain.on('errand:notify', (e, opts) => { if (fromRelay(e) && opts && typeof opts === 'object') notify(opts); });
 ipcMain.on('errand:retry', () => { if (win) win.loadURL(SERVER_URL.href); });
+const fileOpen = setupFileOpen({ ipcMain, BrowserWindow, shell, isRelayUrl, openExternalSafe, getWin: () => win, fromMainFrame: settingsSender, log });
 
 // ---------- 菜单 ----------
 function buildMenu() {
@@ -424,6 +465,8 @@ function buildTrayMenu() {
     { label: '打开 Awen', click: showWindow },
     { label: '开机自动启动', type: 'checkbox', checked: loginItemEnabled(),
       click: (item) => { setLoginItem(item.checked); tray.setContextMenu(buildTrayMenu()); } },
+    { label: '防止电脑休眠', type: 'checkbox', checked: local.keepAwakeEnabled(),
+      click: (item) => { local.setKeepAwake(item.checked); tray.setContextMenu(buildTrayMenu()); } },
     { type: 'separator' },
     { label: local.agentInfo().running ? '退出（停止干活）' : '退出', click: confirmQuit },
   ]);
@@ -474,12 +517,11 @@ app.whenReady().then(() => {
   log('ready', 'url=' + SERVER_URL.href, 'shortcut=' + SHORTCUT);
   setupPermissions();
   buildMenu();
-  // 只有第一次打开（还没选接活 / 只看网页）、或者一行命令安装时，先出向导，网页窗口隐藏着
   // 是不是开机自动启动的（Windows 登录项带 --hidden，Mac 看 wasOpenedAtLogin）：要在下面补 --hidden 之前判断
-  const atLogin = process.argv.includes('--hidden') || (IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin);
-  const first = local.init({ serverUrl: SERVER_URL, log, rebuildTray: () => tray && tray.setContextMenu(buildTrayMenu()), showMain: showWindow, notify, atLogin });
-  if (first.firstRun || local.pairCodeArg(process.argv)) process.argv.push('--hidden');
+  const atLogin = process.argv.includes('--hidden') || (safety.system && IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin);
+  // 先有主窗口再 init：一行命令安装时，init 会把本机页铺在主窗口里（local-embed.js）
   createWindow();
+  local.init({ serverUrl: SERVER_URL, log, rebuildTray: () => tray && tray.setContextMenu(buildTrayMenu()), showMain: showWindow, mainWin: () => win, notify, atLogin });
   createTray();
   if (!globalShortcut.register(SHORTCUT, toggleWindow)) log('全局快捷键注册失败（可能被占用）:', SHORTCUT);
   // 快捷收集（capture.js）：剪贴板投进收件箱
@@ -509,10 +551,11 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 // 窗口只是隐藏，不会触发 window-all-closed；保底不退出
 app.on('window-all-closed', () => {});
 
-// 网页不能开新窗口：同源链接在主窗口打开，其它交给系统浏览器
+// 网页不能开新窗口：Awen 界面本身的链接在主窗口打开，同源的文件（PDF、原图）开预览窗口，其它交给系统浏览器
 app.on('web-contents-created', (_e, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
-    if (isRelayUrl(url) && win) win.webContents.loadURL(url);
+    if (isAppPage(url, ORIGIN, SERVER_URL.pathname) && win) win.webContents.loadURL(url);
+    else if (isRelayUrl(url)) fileOpen.openPreview(url);
     else openExternalSafe(url);
     return { action: 'deny' };
   });

@@ -1,5 +1,5 @@
 // 真浏览器检查（本机 Chrome，无头，电脑宽度）：右侧事项分栏
-// 1. 分栏开着时左栏在同级主区（Awen / 待你处理 / 待办 / 备忘录）之间切换：主区换过去，分栏留着、不重新加载、不整页推入；
+// 1. 「并排对照」开着时：左栏点 Awen / 待办 / 待你处理，分栏都自动收起，不整页推入（2026-12-22 方案 A）；
 // 2. 开着分栏刷新、再切别的事项（可以刷新、切换很多次）：点一次 × 就关干净，不再冒出之前开过的事项；
 // 3. #279 原场景（首页连开两个事项，× 一次回首页）不回退。
 // 截图写到 out/panel-keep-*.png
@@ -94,27 +94,24 @@ try {
   await sleep(800);
   await js(`localStorage.setItem('rc_token', ${JSON.stringify(login.token)}); 1`);
 
-  // ===== 1. 左栏切同级主区：右侧分栏留着 =====
-  await reloadAt(`#/needs~/t/${A}`);
-  check(await until(`location.hash === '#/needs~/t/${A}' && ${panelShows(A)} && !!document.querySelector('#view .needs-page, #view')`), '待你处理 + 右侧分栏开着事项 A（刷新后）', await H());
-  await js(`window.__frameDoc = ${F}; 1`);
-  await clickSide('#/');
-  check(await until(`location.hash === '#/~/t/${A}' && ${panelShows(A)}`), '左栏点「Awen」：切到 #/~/t/A，分栏还开着', await H());
-  check(await js(`${F} === window.__frameDoc`), '分栏没重新加载（还是同一份页面）');
-  check(await js(`!document.documentElement.dataset.nav`), '没有整页推入转场（data-nav 没设）', await js('document.documentElement.dataset.nav'));
+  // ===== 1. 并排对照开着时，切左栏就收起分栏（2026-12-22 方案 A） =====
+  await reloadAt(`#/~/t/${A}`);
+  check(await until(`location.hash === '#/~/t/${A}' && ${panelShows(A)}`), 'Awen + 右侧分栏开着事项 A（刷新后）', await H());
   await shot('out/panel-keep-awen.png');
+  await clickSide('#/');
+  check(await until(`location.hash === '#/' && !${panelOpen}`), '左栏点「Awen」：回到只有 Awen 聊天（切左栏就收起并排）', await H());
+  await js(`go('#/~/t/${A}'); 1`);
+  await until(panelShows(A));
   await clickSide('#/todo');
-  check(await until(`location.hash === '#/todo~/t/${A}' && ${panelShows(A)} && route().name === 'todo'`), '左栏点「待办 / 备忘录」：主区换成待办，分栏还开着', await H());
+  check(await until(`location.hash === '#/todo' && !${panelOpen} && route().name === 'todo'`), '左栏点「待办 / 备忘录」：主区换成待办，分栏自动收起', await H());
+  check(await js(`!document.documentElement.dataset.nav`), '同级切换没有整页推入转场（data-nav 没设）', await js('document.documentElement.dataset.nav'));
   await shot('out/panel-keep-todo.png');
+  await js(`go('#/~/t/${A}'); 1`);
+  await until(panelShows(A));
   await clickSide('#/needs');
-  check(await until(`location.hash === '#/needs~/t/${A}' && ${panelShows(A)} && route().name === 'needs'`), '左栏点「待你处理」：主区换回待你处理，分栏还开着', await H());
-  check(await clickX(), '点得到右上角 ×');
-  check(await until(`location.hash === '#/needs' && !${panelOpen}`), '点一次 ×：分栏关干净，主区留在待你处理', await H());
+  check(await until(`location.hash === '#/needs' && !${panelOpen} && route().name === 'needs'`), '左栏点「待你处理」：分栏自动收起', await H());
   await sleep(400);
-  check(!(await H()).includes('~') && !(await js(panelOpen)), '关完不再冒出事项', await H());
-  await js('history.back(); 1');
-  await sleep(600);
-  check(!(await H()).includes('~'), '再按后退：也不回到开着分栏的旧页面', await H());
+  check(!(await H()).includes('~') && !(await js(panelOpen)), '收起后不再冒出事项', await H());
 
   // ===== 2. 开着分栏刷新，再切另一个事项，点一次 × 关干净（不再冒出刷新前那个） =====
   await reloadAt(`#/~/t/${A}`);
@@ -139,24 +136,22 @@ try {
   await js(`go('#/t/${B}'); 1`);
   check(await until(panelShows(B)), '又切了两次事项', await H());
   await clickSide('#/needs');
-  check(await until(`location.hash === '#/needs~/t/${B}' && ${panelShows(B)}`), '切到待你处理：分栏还开着 B', await H());
-  await clickX();
-  check(await until(`location.hash === '#/needs' && !${panelOpen}`), '点一次 ×：关干净，留在待你处理', await H());
+  check(await until(`location.hash === '#/needs' && !${panelOpen}`), '切到待你处理：分栏一次收干净', await H());
   await sleep(600);
   check((await H()) === '#/needs' && !(await js(panelOpen)), '没有冒出之前开过的事项', await H());
 
-  // 2c. 刷新后在待你处理开着分栏，切事项，Esc 关
-  await reloadAt(`#/needs~/t/${A}`);
+  // 2c. 刷新后开着分栏，切事项，Esc 关
+  await reloadAt(`#/~/t/${A}`);
   await until(panelShows(A));
   await js(`go('#/t/${B}'); 1`);
   await until(panelShows(B));
   await js(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`);
-  check(await until(`location.hash === '#/needs' && !${panelOpen}`), '刷新后切事项再按 Esc：一次关干净', await H());
+  check(await until(`location.hash === '#/' && !${panelOpen}`), '刷新后切事项再按 Esc：一次关干净', await H());
 
-  // ===== 3. #279 原场景：没刷新，从首页连开两个事项，× 一次回首页 =====
+  // ===== 3. #279 原场景：没刷新，从首页并排对照开事项 A、再换 B，× 一次回首页 =====
   await reloadAt('#/');
   await until(`!${panelOpen} && !!document.getElementById('side')`);
-  await js(`go('#/t/${A}'); 1`);
+  await js(`go('#/~/t/${A}'); 1`);
   check(await until(panelShows(A)), '首页打开事项 A', await H());
   await js(`go('#/t/${B}'); 1`);
   check(await until(panelShows(B)), '再打开事项 B', await H());
@@ -164,17 +159,14 @@ try {
   check(await until(`location.hash === '#/' && !${panelOpen}`), '点一次 ×：回首页，不冒出 A', await H());
   await sleep(600);
   check((await H()) === '#/', '停在首页', await H());
-  // 分栏里切到事项 A，再左栏切主区、再切回来、关：一次关干净
-  await js(`go('#/t/${A}'); 1`);
+  // 并排开着 A，切去待办（分栏收起），再回 Awen：不会自己冒出分栏
+  await js(`go('#/~/t/${A}'); 1`);
   await until(panelShows(A));
   await clickSide('#/todo');
-  await until(`location.hash === '#/todo~/t/${A}'`);
+  await until(`location.hash === '#/todo'`);
   await clickSide('#/');
-  check(await until(`location.hash === '#/~/t/${A}' && ${panelShows(A)}`), '待办 → Awen：分栏一直开着', await H());
-  await clickX();
-  check(await until(`location.hash === '#/' && !${panelOpen}`), '点一次 ×：关干净回到 Awen', await H());
-  await sleep(500);
-  check((await H()) === '#/', '没退回待办', await H());
+  await sleep(600);
+  check((await H()) === '#/' && !(await js(panelOpen)), '待办 → Awen：分栏没有自己冒出来', await H());
   check(!errors.length, '没有脚本报错', errors.join('\n'));
 } catch (err) { bad++; console.log('✘', err.message, log.slice(-1500)); }
 console.log(`\n${ok} 通过，${bad} 失败`);

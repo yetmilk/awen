@@ -1,5 +1,6 @@
-// 真浏览器检查（本机 Chrome，无头）：电脑上事项和工人在右侧分栏打开，主区不换页（public/panel.js，方案 D）。
-// - 秘书聊天里写了草稿、滚动过：点左栏事项 / 秘书聊天里的事项卡片 → 地址 #/~/t/<id>，右侧分栏打开事项，主区还是原来那个节点，草稿、滚动都在
+// 真浏览器检查（本机 Chrome，无头）：电脑上「并排对照」时事项和工人在右侧分栏打开，主区不换页（public/panel.js）。
+// 2026-12-22 方案 A：点事项 / 推送 / 刷新默认在主区整页打开，只有点了「并排对照」（go('#/~/t/<id>')）才开分栏。
+// - 秘书聊天里写了草稿、滚动过：并排对照 → 地址 #/~/t/<id>，右侧分栏打开事项，主区还是原来那个节点，草稿、滚动都在
 // - 新流程的事项就是它的执行会话：分栏里打开的是那个会话页；分栏里跳到别的会话外面地址跟着变
 // - 后退回到上一个标签；关闭（× / Esc）回到只有主区，草稿还在；推送地址（errandOpenUrl）也是开分栏
 // - 刷新时地址就是事项页 / 事项的工人：直接在分栏里开
@@ -100,10 +101,10 @@ try {
   await js(`(() => { const m = document.querySelector('#sup-chat #msg'); m.value = 'Awen 草稿'; m.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#sup-chat').__mark = 1; return 1; })()`);
   const sameMain = `(() => { const s = document.querySelector('#view #sup-chat'); return !!s && s.__mark === 1 && s.querySelector('#msg').value === 'Awen 草稿'; })()`;
 
-  // 左栏点事项 → 分栏
+  // 「并排对照」（事项页顶栏，homecalm.js）→ 分栏；它做的就是 go('#/~/t/<id>')。点左栏事项默认主区整页打开，见 ui-homecalm.mjs
   const n0 = await js('history.length');
-  await js(`document.querySelector('#side a.side-t[href="#/t/${A}"]').click(); 1`);
-  check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel')`), '点左栏事项：地址 #/~/t/<id>，右侧分栏打开', await js('location.hash'));
+  await js(`go('#/~/t/${A}'); 1`);
+  check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel')`), '并排对照：地址 #/~/t/<id>，右侧分栏打开', await js('location.hash'));
   check(await until(`!!${F}?.querySelector('#timeline') && !!${F}.querySelector('#msg')`, 8000), '分栏里是事项的执行会话页', await js(`String(${F}?.querySelector('#view')?.innerHTML).slice(0, 200)`));
   check(await js(sameMain), '主区还是原来的秘书聊天（没重画），草稿还在');
   check((await js('history.length')) === n0 + 1, '开分栏只多一条历史');
@@ -129,17 +130,18 @@ try {
   check(await until(`!!document.querySelector('#view #sup-chat #msg') && document.querySelector('#view #sup-chat #msg').value === 'Awen 草稿'`), 'Awen 草稿还在（重画过也恢复）');
   await js(`document.querySelector('#sup-chat').__mark = 1; 1`);
 
-  await js(`go('#/s/${W2}'); 1`); // 重新开分栏，再测关闭
+  await js(`go('#/~/s/${W2}'); 1`); // 重新开分栏（并排对照），再测关闭
   check(await until(`location.hash === '#/~/s/${W2}' && document.body.classList.contains('has-panel')`), '再从 Awen 打开分栏', await js('location.hash'));
   // 关闭（×）
   await js(`document.querySelector('#tpanel [data-tp="close"].wide-only, #tpanel .tp-top [data-tp="close"]:last-child').click(); 1`);
   check(await until(`!document.body.classList.contains('has-panel') && !location.hash.includes('~')`), '点 × 关闭分栏', await js('location.hash'));
   check(await js(sameMain), '关掉后主区还是原来的 Awen 聊天，草稿还在');
 
-  // 秘书聊天里的事项卡片（从推送地址开：errandOpenUrl）
+  // 推送地址（errandOpenUrl）：2026-12-22 起和点事项一样，在主区整页打开
   await js(`errandOpenUrl('/#/t/${A}/ask'); 1`);
-  check(await until(`location.hash.startsWith('#/~/t/${A}') && document.body.classList.contains('has-panel')`), '推送地址：在分栏里打开事项', await js('location.hash'));
-  check(await js(sameMain), '主区没动');
+  check(await until(`location.hash.startsWith('#/t/${A}') && !document.body.classList.contains('has-panel')`), '推送地址：在主区整页打开事项', await js('location.hash'));
+  await js(`go('#/~/t/${A}'); 1`);
+  check(await until(`document.body.classList.contains('has-panel')`), '再并排对照打开分栏');
   // Esc 关闭（焦点不在输入框）
   await js(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`);
   check(await until(`!document.body.classList.contains('has-panel')`), 'Esc 关闭分栏', await js(`JSON.stringify({ dlg: !!document.querySelector('dialog[open]'), ae: document.activeElement?.tagName, h: location.hash })`));
@@ -150,10 +152,13 @@ try {
 
   // 刷新：地址是事项 / 事项的工人
   await js(`history.replaceState(null, '', '#/t/${A}'); location.reload(); 1`);
-  check(await until(`location.hash === '#/~/t/${A}' && document.body.classList.contains('has-panel') && !!document.querySelector('#view #sup-chat')`, 8000), '刷新时地址是事项页：Awen + 分栏', await js('location.hash'));
+  check(await until(`location.hash === '#/t/${A}' && !document.body.classList.contains('has-panel') && !!document.querySelector('#view #timeline')`, 8000), '刷新时地址是事项页：主区整页打开（不自动开分栏）', await js('location.hash'));
   await js(`history.replaceState(null, '', '#/s/${W1}'); location.reload(); 1`);
-  check(await until(`location.hash === '#/~/s/${W1}' && document.body.classList.contains('has-panel') && !!${F}?.querySelector('#timeline')`, 10000), '刷新时地址是事项的工人：数据到了换成分栏', await js('location.hash'));
-  // 返回按钮（goBack）在刷新后第一页：关分栏
+  await sleep(1500);
+  check(await until(`location.hash === '#/s/${W1}' && !document.body.classList.contains('has-panel') && !!document.querySelector('#view #timeline')`, 10000), '刷新时地址是事项的工人：数据到了也不挪进分栏', await js('location.hash'));
+  // 并排着刷新、再在第一页按返回：关分栏回 Awen
+  await js(`history.replaceState(null, '', '#/~/s/${W1}'); location.reload(); 1`);
+  check(await until(`document.body.classList.contains('has-panel')`, 10000), '并排着刷新：分栏还开着', await js('location.hash'));
   await js(`goBack(); 1`);
   check(await until(`!document.body.classList.contains('has-panel') && location.hash === '#/'`), '刷新后的第一页按返回：关掉分栏回 Awen', await js('location.hash'));
 
@@ -200,7 +205,8 @@ try {
   await js(`wsSend = realSend; go('#/s/${W1}'); 1`);
   // 变宽：整页的事项工人换成分栏
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-  check(await until(`location.hash === '#/~/s/${W1}' && document.body.classList.contains('has-panel')`), '窗口变宽：事项的工人换成分栏', await js('location.hash'));
+  await sleep(800);
+  check(await until(`location.hash === '#/s/${W1}' && !document.body.classList.contains('has-panel')`), '窗口变宽：整页的事项工人留在主区（不自动挪进分栏）', await js('location.hash'));
   await sleep(500);
   check(errors.length === 0, '页面没有报错', errors.join('\n'));
 } catch (err) { bad++; console.log('✘', err.message); }

@@ -10,9 +10,9 @@ export function peerModelsSection(list: Borrowable[], D: (t: unknown) => string)
   if (!list.length) return '';
   return (
     '## 别人授权给你的型号（create_task 的 peer 写授权人用户名，model 写型号；用的是对方的订阅额度，项目工具在你的电脑上跑，' +
-    '项目名、事项消息、读到的文件和工具输出会交给对方电脑和模型）\n' +
+    '项目名、事项消息、读到的文件（含这个项目以往事项的，只读）和工具输出会交给对方电脑和模型）\n' +
     list
-      .map((b) => `- ${D(b.owner)} · ${D(b.model)} · 对方电脑「${D(b.machine || '未知')}」 · ${until(b)}${b.automatic ? '' : ' · 每轮要对方确认'} · 改文件、跑测试${b.trusted ? '不用问用户' : '要用户在事项里点允许'} · ${b.problem ? `现在用不了：${b.problem}` : '现在能用'}`)
+      .map((b) => `- ${D(b.owner)} · ${D(b.model)} · 对方电脑「${D(b.machine || '未知')}」 · ${until(b)}${b.automatic ? '' : ' · 每轮要对方确认'} · ${b.scope === 'full' ? '能跑命令、联网、读写文件，不用问用户' : b.scope === 'ask' ? '能跑命令、联网、读写文件，每次要用户在事项里点允许' : `只能读写项目文件和跑 npm test${b.trusted ? '，不用问用户' : '，改动要用户在事项里点允许'}；用户在事项页同意新范围后能跑命令、联网`} · ${b.problem ? `现在用不了：${b.problem}` : '现在能用'}`)
       .join('\n')
   );
 }

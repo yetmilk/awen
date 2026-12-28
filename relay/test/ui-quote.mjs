@@ -1,8 +1,8 @@
 // 真浏览器 + 端到端：消息引用回复 + 复制（relay/public/quote.js、relay/src/quote.ts、shared/quote.ts）。
-// 1. 手机 Awen 聊天：Awen 的气泡底下常驻【复制】【回复】图标（长按交给系统选字），你的气泡轻点出图标、长按弹菜单；
+// 1. 手机 Awen 聊天：Awen 的气泡底下常驻【朗读】【复制】【回复】【反馈】图文按钮（长按交给系统选字），你的气泡轻点出图标、长按弹菜单；
 //    点回复输入框上方出现引用条（× 能取消），发出去 relay 按编号查原文存进 replyTo，
 //    Awen 这一轮的输入里“用户的新消息”带上被引用的原文；气泡顶上有引用块，点它跳到原消息并闪一下；复制有“已复制”。
-// 2. 电脑事项页：鼠标停在执行 AI 的气泡上，正下方出现【复制】【回复】图标（旧的“复制”去掉了），右键也弹菜单；发出去执行 AI 收到的正文前面拼着被引用的原文，界面上画成引用块。
+// 2. 电脑事项页：鼠标停在执行 AI 的气泡上，正下方出现带文字的操作图标（旧的“复制”去掉了），右键也弹菜单；发出去执行 AI 收到的正文前面拼着被引用的原文，界面上画成引用块。
 // 截图：out/quote-*.png。用法（在仓库根目录）：node relay/test/ui-quote.mjs relay（CHROME=Chrome 路径，默认 macOS 的 Google Chrome）
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,10 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 const RELAY = process.argv[2] ?? 'relay';
-const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
+const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
+const port = await freePort();
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-quote-'));
-const env = { ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0', PUSH_WS_QUERY_TOKEN: '1', AUTO_UPDATE_AGENTS: '0', UASK_TICK_MS: '200', UASK_REMIND_BEFORE_MS: '1500' };
-const relay = spawn('npx', ['tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+const env = { AWEN_DIRECT_TASKS: 'on', ...process.env, PORT: String(port), DATA_DIR: data, RELAY_SECRET: 'x'.repeat(40), RELAY_PASSWORD: 'pw123456', RELAY_AGENT_TOKEN: 'agtok-123456', SECRETARY_RELAY_DELAY_MS: '50', LEAD_BATCH_MS: '50', LEAD_BATCH_MAX_MS: '100', SUPERVISOR_AWAY_MS: '0', PUSH_WS_QUERY_TOKEN: '1', AUTO_UPDATE_AGENTS: '0', UASK_TICK_MS: '200', UASK_REMIND_BEFORE_MS: '1500' };
+const relay = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: RELAY, env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
 let log = '';
 relay.stdout.on('data', (d) => (log += d));
 relay.stderr.on('data', (d) => (log += d));
@@ -50,7 +51,7 @@ await new Promise((r) => (web.onopen = r));
 
 // 浏览器
 const C = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const dport = 9300 + Math.floor(Math.random() * 500);
+const dport = await freePort();
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'chr-'));
 const chrome = spawn(C, ['--headless=new', `--remote-debugging-port=${dport}`, `--user-data-dir=${prof}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 let wsUrl;
@@ -64,6 +65,13 @@ const ev = async (expr) => { const r = (await cmd('Runtime.evaluate', { expressi
 const shot = async (file) => { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.mkdirSync('out', { recursive: true }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); console.log('shot', file); };
 const until = async (expr, what, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(100); } check(false, what, await ev(`document.querySelector('main, .page')?.textContent?.slice(0, 300)`)); return false; };
 
+const labels = async (selector, expected, name) => {
+  const actual = await ev(`[...(${selector}).querySelectorAll(':scope > .qa-acts .qa-btn')].map(b => {
+    const icon = b.querySelector('svg')?.getBoundingClientRect(), label = b.querySelector('span')?.getBoundingClientRect();
+    return icon && label && label.width && icon.bottom <= label.top && label.right <= innerWidth ? b.textContent : null;
+  })`);
+  check(JSON.stringify(actual) === JSON.stringify(expected), name, actual);
+};
 const longPress = async (sel) => {
   const r = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + Math.min(40, b.width / 2), y: b.top + Math.min(14, b.height / 2) }; })()`);
   if (!r) return false;
@@ -110,17 +118,25 @@ try {
   const target = await ev(`[...document.querySelectorAll('#sup-chat .sup-msg[data-seq]')].find((x) => /登录页白屏我开了事项/.test(x.textContent)).dataset.seq`);
   check(await ev(`!!document.querySelector('#sup-chat .msg.user[data-seq]')`), '你的气泡也标上了编号（能引用）');
   const A = `document.querySelector('#sup-chat .sup-msg[data-seq="${target}"]')`;
-  check(await ev(`(() => { const a = ${A}.querySelector(':scope > .qa-acts'); return !!a && getComputedStyle(a).display === 'flex' && getComputedStyle(a).opacity === '1' && a.querySelectorAll('[data-qa]').length === 2; })()`), '手机：Awen 的气泡底下常驻复制 / 回复图标');
+  check(await ev(`(() => { const a = ${A}.querySelector(':scope > .qa-acts'); return !!a && getComputedStyle(a).display === 'flex' && getComputedStyle(a).opacity === '1' && a.querySelectorAll('[data-qa]').length === 3; })()`), '手机：Awen 的气泡底下常驻复制 / 回复图标');
   check(await ev(`getComputedStyle(${A}).userSelect !== 'none'`), '手机：Awen 的气泡能长按自由选字');
   await longPress(`#sup-chat .sup-msg[data-seq="${target}"] .md-body`);
   await sleep(300);
   check(await ev(`!document.querySelector('dialog.sheet[open]')`), '长按 Awen 的气泡不再弹我们的菜单（交给系统选字）');
   check(await ev(`location.hash === '#/' && !!document.querySelector('#sup-chat .ask-seg [data-asktab="chat"].on')`), '长按没有误触左滑去“待你处理”');
+  await labels(A, ['朗读', '复制', '回复', '反馈'], '手机四项文字均在图标下方');
+  await longPress(`#sup-chat .sup-msg[data-seq="${target}"] .qa-fb`);
+  await sleep(200);
+  check(await ev(`document.querySelector('.qa-hint')?.textContent.includes('反馈') && !document.querySelector('.qf-sheet')`), '长按旗标显示说明，松手没有误开反馈');
+  await ev(`${A}.querySelector('.qa-fb span').click()`);
+  await until(`!!document.querySelector('.qf-sheet')`, '轻点反馈文字打开抽屉');
+  await ev(`document.querySelector('.qf-sheet .qf-x').click()`);
+  await sleep(400);
   // 你的气泡：长按弹菜单，轻点出图标
   await longPress('#sup-chat .msg.user[data-seq]');
   await until(`!!document.querySelector('dialog.sheet[open]')`, '长按你的气泡弹出菜单');
   const items = await sheetItems();
-  check(JSON.stringify(items) === JSON.stringify(['回复', '复制']), '菜单：回复 / 复制', JSON.stringify(items));
+  check(JSON.stringify(items) === JSON.stringify(['回复', '复制', '反馈这条自动带脱敏上下文发给开发者']), '菜单：回复 / 复制 / 反馈', JSON.stringify(items));
   await shot('out/quote-phone-menu.png');
   await sleep(500);
   await ev(`document.querySelector('dialog.sheet[open] .sheet-item.cancel').click(); 1`);
@@ -130,6 +146,7 @@ try {
   await sleep(60);
   await cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await until(`(() => { const u = document.querySelector('#sup-chat .msg.user[data-seq]'); return u.classList.contains('qa-open') && getComputedStyle(u.querySelector('.qa-acts')).display === 'flex'; })()`, '轻点你的气泡：正下方出复制 / 回复图标');
+  await labels("document.querySelector('#sup-chat .msg.user.qa-open')", ['复制', '回复'], '自己的消息只显示复制、回复');
   await shot('out/quote-phone-acts.png');
   await ev(`${A}.querySelector('.qa-acts [data-qa="reply"]').click(); 1`);
   await until(`!!document.querySelector('footer.composer .qbar') && /登录页白屏我开了事项/.test(document.querySelector('footer.composer .qbar').textContent)`, '点回复：输入框上方出现引用条（回复 Awen + 原文开头）');
@@ -162,6 +179,7 @@ try {
   await until(`[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent === '已复制')`, '点复制图标：提示已复制');
   check(await ev(`${A}.querySelector('.qa-acts [data-qa="copy"]').classList.contains('done')`), '复制图标变成 ✓');
 
+  await until(`${A}.querySelector('[data-qa="copy"]').textContent === '复制'`, '复制完成后恢复文字');
   // 2. 电脑事项页
   await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });
   await cmd('Emulation.setEmulatedMedia', { features: [] });
@@ -170,22 +188,22 @@ try {
   await sleep(2000);
   await ev(`location.hash = '#/t/${T}'; 1`);
   await sleep(1200);
-  // 电脑上事项在右侧分栏（同一个网页再开一份 iframe，panel.js）：在 iframe 里找
-  const W = `document.querySelector('#tpanel iframe').contentWindow`;
-  const D = `${W}.document`;
+  // 事项默认在主区打开。
+  const D = 'document';
   await until(`!!${D}?.querySelectorAll && [...${D}.querySelectorAll('#timeline .msg.assistant[data-seq]')].some((x) => /资源路径写错了/.test(x.textContent))`, '事项页：执行 AI 的气泡标上了编号', 8000);
   const wseq = await ev(`[...${D}.querySelectorAll('#timeline .msg.assistant[data-seq]')].find((x) => /资源路径写错了/.test(x.textContent)).dataset.seq`);
   const B = `${D}.querySelector('#timeline .msg[data-seq="${wseq}"]')`;
-  const pos = await ev(`(() => { const f = document.querySelector('#tpanel iframe').getBoundingClientRect(); const b = ${B}.getBoundingClientRect(); return { x: f.left + b.left + 60, y: f.top + b.top + 10 }; })()`);
+  const pos = await ev(`(() => { const b = ${B}.getBoundingClientRect(); return { x: b.left + 60, y: b.top + 10 }; })()`);
   await cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pos.x, y: pos.y });
   await sleep(250);
-  check(await ev(`(() => { const b = ${B}.querySelector(':scope > .qa-acts'); if (!b) return false; const r = b.getBoundingClientRect(), m = ${B}.querySelector('.md-body').getBoundingClientRect(); return ${W}.getComputedStyle(b).opacity === '1' && r.top >= m.bottom - 2 && r.left < m.left + 20 && b.querySelectorAll('[data-qa]').length === 2; })()`), '鼠标停在气泡上：正下方左侧出现复制 / 回复图标');
+  check(await ev(`(() => { const b = ${B}.querySelector(':scope > .qa-acts'); if (!b) return false; const r = b.getBoundingClientRect(), m = ${B}.querySelector('.md-body').getBoundingClientRect(); return getComputedStyle(b).opacity === '1' && r.top >= m.bottom - 2 && r.left < m.left + 20 && b.querySelectorAll('[data-qa]').length === 3; })()`), '鼠标停在气泡上：正下方左侧出现复制 / 回复图标');
   check(await ev(`!${B}.querySelector('.msg-actions')`), '执行 AI 回复底下的旧“复制”去掉了');
+  await labels(B, ['朗读', '复制', '回复', '反馈'], '电脑事项四项文字均在图标下方');
   await shot('out/quote-desk-hover.png');
   // 右键菜单
-  await ev(`${B}.querySelector('.md-body').dispatchEvent(new (${W}.MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 })); 1`);
+  await ev(`${B}.querySelector('.md-body').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 })); 1`);
   await until(`!!${D}.querySelector('dialog.sheet[open]')`, '右键也弹菜单');
-  check(JSON.stringify(await ev(`[...${D}.querySelectorAll('dialog.sheet[open] .sheet-item:not(.cancel)')].map((b) => b.textContent.trim())`)) === JSON.stringify(['回复', '复制']), '右键菜单：回复 / 复制');
+  check(JSON.stringify(await ev(`[...${D}.querySelectorAll('dialog.sheet[open] .sheet-item:not(.cancel)')].map((b) => b.textContent.trim())`)) === JSON.stringify(['回复', '复制', '反馈这条自动带脱敏上下文发给开发者']), '右键菜单：回复 / 复制 / 反馈');
   await shot('out/quote-desk-menu.png');
   await sleep(500);
   await ev(`${D}.querySelector('dialog.sheet[open] .sheet-item.cancel').click(); 1`);

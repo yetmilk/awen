@@ -48,7 +48,8 @@ interface Data {
   invites: Invite[];
   machineTokens: MachineToken[];
   /** 旧版共享令牌（.env 的 RELAY_AGENT_TOKEN）归属的账号，以及是否已停用 */
-  legacy: { accountId: string; disabled?: boolean };
+  /** blocked：断开过的电脑 id，不能再凭共享令牌连回来（共享令牌几台电脑共用，没法单独作废） */
+  legacy: { accountId: string; disabled?: boolean; blocked?: string[] };
 }
 
 const INVITE_DAYS = 7;
@@ -384,6 +385,14 @@ export function revokeMachineToken(accountId: string, id: string): MachineToken 
 export function hasMachineToken(accountId: string, machineId: string): boolean {
   return data.machineTokens.some((t) => t.accountId === accountId && t.machineId === machineId);
 }
+
+/** 断开了的电脑：以后要用专属令牌（重新接上时会给）才能连 */
+export function blockLegacyMachine(accountId: string, machineId: string) {
+  if (!config.agentToken || accountId !== data.legacy.accountId || data.legacy.blocked?.includes(machineId)) return;
+  data.legacy.blocked = [...(data.legacy.blocked ?? []), machineId];
+  save();
+}
+export const legacyMachineBlocked = (machineId: string) => !!data.legacy.blocked?.includes(machineId);
 
 export function setLegacyDisabled(disabled: boolean) {
   data.legacy.disabled = disabled || undefined;

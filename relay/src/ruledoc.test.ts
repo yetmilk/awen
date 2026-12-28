@@ -14,15 +14,15 @@ const DOC = `# 我的规矩
 - 默认终点：上线并验证
 - 改安卓要加 versionCode
 
-# 项目：Builda
+# 项目：DemoApp
 - Hub 改动带开关
 `;
 
 test('分出通用和项目', () => {
   const s = sections(DOC);
   assert.equal(s.general, '- 先说结论');
-  assert.deepEqual(s.projects.map(p => p.name), ['errand', 'Builda']);
-  assert.match(projectSection(DOC, 'builda'), /Hub/);
+  assert.deepEqual(s.projects.map(p => p.name), ['errand', 'DemoApp']);
+  assert.match(projectSection(DOC, 'demoapp'), /Hub/);
   assert.match(projectSection(DOC, 'Awen', ['errand']), /versionCode/);
 });
 
@@ -32,7 +32,7 @@ test('没有标题的内容算通用', () => {
 
 test('默认终点', () => {
   assert.equal(defaultEndpoint(DOC, 'errand', true), 'deploy');
-  assert.equal(defaultEndpoint(DOC, 'Builda', false), 'self');
+  assert.equal(defaultEndpoint(DOC, 'DemoApp', false), 'self');
   assert.equal(defaultEndpoint('', 'errand', true), 'deploy');
   assert.equal(defaultEndpoint('# 项目：x\n默认终点：只提 MR', 'x', true), 'self');
   assert.equal(parseEndpoint('合进 main 就行'), 'main');
@@ -52,7 +52,7 @@ test('记一条规矩', () => {
   const a = appendRule(DOC, '汇报带时间', undefined);
   assert.match(a, /- 先说结论\n- 汇报带时间\n\n# 项目：errand/);
   const b = appendRule(DOC, '部署前看锁', 'errand');
-  assert.match(b, /versionCode\n- 部署前看锁\n\n# 项目：Builda/);
+  assert.match(b, /versionCode\n- 部署前看锁\n\n# 项目：DemoApp/);
   const c = appendRule(DOC, 'x', 'mygame');
   assert.match(c, /# 项目：mygame\n- x\n$/);
   assert.equal(appendRule('', '先说结论'), '- 先说结论\n');
@@ -90,25 +90,38 @@ test('parseEndpoint：否定的半句不算，取提到的最窄的；默认终�
   assert.equal(rememberCommand('记住：第一行\n第二行要现在做'), undefined);
 });
 
-test('Awen 自己记规矩：只要求你这一轮亲口说了话，记什么由她判断', async () => {
+test('Awen 自己记规矩：哪一轮都能记，记什么由她判断；执行 AI 要你亲口说过', async () => {
   const { rememberGate, hasRule, consolidateProblem } = await import('./ruledoc');
   assert.equal(rememberGate('以后改完样式都要截图给我看', '以后改完样式都要截图给我看'), undefined);
-  assert.match(rememberGate('默认终点：上线', '')!, /亲口/, '你这一轮没说话不记');
+  assert.equal(rememberGate('改完样式都要截图', ''), undefined, '定时、后台轮也能记');
+  assert.match(rememberGate('改完样式都要截图', '', 'worker')!, /亲口/);
   assert.ok(hasRule('# 通用\n- 先说结论（12-17）\n', '先说结论'));
   assert.ok(!hasRule('# 通用\n- 周五不要上线（12-17）\n', '不要上线'), '一句话是另一句的一部分不算重复');
-  // Awen 记的（带日期）才能整理
   const doc = '# 通用\n- a（12-01）\n- b（12-01）\n- c（12-01）\n- d（12-01）\n\n# 项目：p\n- 默认终点：提 MR\n- e（12-01）\n';
-  assert.match(consolidateProblem(doc, doc.replace('提 MR', '上线'))!, /默认终点|你写的/);
+  assert.match(consolidateProblem(doc, doc.replace('提 MR', '上线'))!, /默认终点/);
   assert.match(consolidateProblem(doc, '# 通用\n- a（12-01）\n- b（12-01）\n- c（12-01）\n- d（12-01）\n')!, /删掉/);
   assert.match(consolidateProblem(doc, '# 通用\n1. abcd（12-01）\n\n# 项目：p\n- 默认终点：提 MR\n')!, /四分之一/, '不按“-”写也算行数');
   assert.equal(consolidateProblem(doc, doc.replace('- a（12-01）\n- b（12-01）\n', '- a、b（12-17）\n')), undefined);
 });
 
-test('夜里整理不能动你写的（不带日期的）行，只能整理 Awen 记的', () => {
-  const before = '# 通用\n- 先说结论\n- 改界面先给截图（12-17）\n- 改界面前先截图（12-16）\n\n# 项目：Awen\n- 默认终点：上线';
-  assert.equal(consolidateProblem(before, before.replace('- 改界面前先截图（12-16）\n', '')), undefined, '合并 Awen 记的重复项可以');
-  assert.match(consolidateProblem(before, before.replace('- 先说结论\n', ''))!, /你写的规矩不能改/);
-  assert.match(consolidateProblem(before, before.replace('先说结论', '先说结论，简短'))!, /你写的规矩不能改/);
+test('夜里整理：你写的也能合并改写；默认终点、分节、一次最多去掉四分之一照旧', () => {
+  const before = '# 通用\n- 先说结论\n- 改界面先给截图（12-17）\n- 改界面前先截图\n\n# 项目：Awen\n- 默认终点：上线';
+  assert.equal(consolidateProblem(before, before.replace('- 改界面前先截图\n', '')), undefined);
+  assert.equal(consolidateProblem(before, before.replace('先说结论', '先说结论，简短')), undefined);
+  assert.match(consolidateProblem(before, before.replace('上线', '只在本地'))!, /默认终点/);
+});
+
+test('默认终点：收窄随时能改；放宽、拿掉要你原话说过那个终点', async () => {
+  const { endpointProblem } = await import('./ruledoc');
+  const d = (e: string) => `# 通用\n- 先说结论\n\n# 项目：p\n${e}`;
+  assert.equal(endpointProblem(d('- 默认终点：上线\n'), d('- 默认终点：只在本地\n'), ''), undefined);
+  assert.match(endpointProblem(d('- 默认终点：只在本地\n'), d('- 默认终点：上线\n'), '')!, /原话/);
+  assert.match(endpointProblem(d('- 默认终点：只在本地\n'), d(''), '随便聊聊')!, /原话/);
+  assert.match(endpointProblem(d('- 默认终点：只在本地\n'), d(''), '那件事做到终点了吗')!, /原话/, '只是提到“终点”不算');
+  assert.equal(endpointProblem(d('- 默认终点：只在本地\n'), d(''), '把默认终点那条删了'), undefined);
+  assert.match(consolidateProblem(d('- x\n'), d('- x\n') + '\n# 项目：q\n- 默认终点：上线\n')!, /新的一节/);
+  assert.match(endpointProblem(d('- x\n'), d('- x\n- 默认终点：上线\n'), undefined)!, /原话/);
+  assert.equal(endpointProblem(d('- 默认终点：只在本地\n'), d('- 默认终点：上线\n'), '默认终点改成上线'), undefined);
 });
 
 test('同一个项目写在两节里：执行会话和终点都按两节合起来，新规矩写进已有的那节', () => {
@@ -120,9 +133,7 @@ test('同一个项目写在两节里：执行会话和终点都按两节合起�
   assert.match(d2, /- a\n- b（12-17）/);
 });
 
-test('整理：你写的行不能挪节，新行都要带日期；换个列表符号不算改', () => {
-  const before = '# 通用\n1. 先说结论\n- x（12-01）\n\n# 项目：p\n- 只在 p 里\n';
-  assert.equal(consolidateProblem(before, before.replace('1. 先说结论', '- 先说结论')), undefined);
-  assert.match(consolidateProblem(before, '# 通用\n1. 先说结论\n- 只在 p 里\n- x（12-01）\n\n# 项目：p\n')!, /挪节/);
-  assert.match(consolidateProblem(before, before.replace('- x（12-01）', '- x'))!, /带日期/);
+test('规矩写长了也整份带给执行会话：项目那一节不被截掉', () => {
+  const doc = '# 通用\n' + Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：这是一条用久了慢慢攒下来的做法，写得不短`).join('\n') + '\n\n# 项目：errand\n- 上线后核对版本\n';
+  assert.match(workerDoc(doc, 'errand'), /上线后核对版本/);
 });

@@ -20,7 +20,7 @@ export const MACHINE_DROP = {
 export const DROP_TEXT = {
   bye: (why: string) => `电脑端程序退出（${why || '电脑端退出'}），任务已中断；电脑端再启动、连上后系统会自动让你接着做`,
   lost: '电脑端断开连接，任务已中断；电脑重新连上后系统会自动让你接着做',
-  back: '电脑重新连上了：这个工人在断开期间一直在电脑上跑，接着显示运行中',
+  back: '电脑重新连上了：这个事项在断开期间一直在电脑上跑，接着显示运行中',
 };
 
 export interface MachineDropDeps {

@@ -73,12 +73,13 @@ if ($env:ERRAND_SKIP_TASKS -ne '1') {
 ConvertTo-Json -InputObject @($out) -Compress
 `;
 
-function create({ app, readLocal, writeLocal, log = () => {}, userData }) {
-  const fake = () => process.env.ERRAND_FAKE_LOGIN_ITEM === '1';
+function create({ policy = () => ({}), app, readLocal, writeLocal, log = () => {}, userData }) {
+  const fake = () => !policy().system || process.env.ERRAND_FAKE_LOGIN_ITEM === '1';
   const backupDir = () => path.join(userData(), 'autostart-backup');
   const launchDir = () => process.env.ERRAND_LAUNCH_AGENTS_DIR || path.join(os.homedir(), 'Library', 'LaunchAgents');
   /** 能不能动系统启动项：假登录项模式（测试）下只动测试指定的目录 */
-  const mayTouch = () => !fake() || (IS_WIN ? !!process.env.ERRAND_STARTUP_DIR : !!process.env.ERRAND_LAUNCH_AGENTS_DIR);
+  const mayTouch = () => !fake() || (IS_WIN && !!policy().startup &&
+    policy().startup === process.env.ERRAND_STARTUP_DIR && process.env.ERRAND_SKIP_TASKS === '1');
 
   function enabled() {
     return fake() ? !!readLocal().fakeLoginItem : app.getLoginItemSettings(IS_WIN ? { args: ['--hidden'] } : undefined).openAtLogin;
@@ -177,6 +178,7 @@ function create({ app, readLocal, writeLocal, log = () => {}, userData }) {
    * 通过资源管理器启动，不挂在 App 的进程树下（App 退出不影响它）；start.ps1 有互斥锁，已经在跑时会直接退出。
    */
   function launchGitAgent(mode) {
+    if (fake()) return false;
     const st = readLocal();
     if (mode !== 'view' || !st.gitStarter || !IS_WIN || !enabled()) return false;
     if (!fs.existsSync(st.gitStarter)) return false;

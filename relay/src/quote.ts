@@ -24,6 +24,7 @@ export function quoteOf(ev: SessionEvent): QuoteRef | undefined {
       text = userBody(ev.text);
       break;
     case 'sup_msg':
+      if (ev.quick?.state === 'running') return undefined; // 快速查询状态行，不是聊天消息
       role = 'awen';
       text = supBody(ev);
       break;
@@ -48,15 +49,15 @@ export function quoteOf(ev: SessionEvent): QuoteRef | undefined {
       text = `交了 ${ev.items.length} 件成品${ev.items.map((x) => x.title || x.caption || '').filter(Boolean).length ? '：' + ev.items.map((x) => x.title || x.caption || '').filter(Boolean).join('、') : ''}`;
       break;
     case 'notice':
-      role = 'system';
-      text = ev.text;
+      role = ev.echo ? 'awen' : 'system';
+      text = ev.echo?.text ?? ev.text;
       break;
     default:
       return undefined;
   }
   text = String(text ?? '').trim();
   if (!text) return undefined;
-  return { seq: ev.seq, role, text: clipText(text), ts: ev.ts };
+  return { seq: ev.seq, role, text: clipText(text), ts: ev.ts, ...(ev.kind === 'user' && ev.source === 'supervisor-button' ? { picked: true as const } : {}) };
 }
 
 /** 按编号取被引用的那条：get 取会话里编号为 seq 的事件（没有返回 undefined）。编号无效 / 那条不能引用就不带引用 */

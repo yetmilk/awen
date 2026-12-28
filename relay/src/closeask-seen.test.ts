@@ -22,6 +22,6 @@ test('只读查询：Awen 核对过就关；不是只读的照旧要看', () => 
 test('卡上的文字', () => {
   assert.equal(tellLine(''), '');
   assert.equal(tellLine(' 改好了 '), '\n\nAwen：改好了');
-  assert.match(leftoverLine('有未合并的改动：x'), /⚠ 有未合并的改动：x/);
+  assert.match(leftoverLine('有未合并的改动：「x」：2 个没合并的提交、1 处没提交的改动'), /⚠ 改动还没合进去（2 个没合并的提交、1 处没提交的改动）/);
   assert.ok(closeConfirmText('t', 's', 'why', '改好了').question.includes('Awen：改好了'));
 });

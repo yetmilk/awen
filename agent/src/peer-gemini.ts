@@ -16,7 +16,8 @@
 import type { AgentConfig } from './config';
 import { findGemini, type GeminiCmd } from './gemini';
 import { fetchGeminiQuota } from './geminiquota';
-import { AgyPool } from './agywarm';
+import { AGY_IMG_DIR, AgyPool } from './agywarm';
+import { nativeSearch } from './awenhands';
 import { runLeadGemini, type LeadGeminiResult } from './leadgemini';
 import type { BridgeTool, ToolResult } from './leadcodex';
 import { peerEnv } from './peer-env';
@@ -34,6 +35,22 @@ export const PEER_AGY_SETTINGS = {
 };
 
 /**
+ * 对方同意新范围以后多给 agy 自带的两个：search_web（Google 那边执行，不经过这台电脑）、view_file（看图要用：agy 不认工具结果里的图，
+ * 桥把图存进这个进程的临时图片目录）。view_file 只放行图片目录：常见的本机目录明确拒掉（退回错误，模型接着做），其余没放行的无头模式下也读不了；
+ * 系统临时目录 agy 不问就能读，进程的 TMPDIR 换成自己的空目录（agywarm.ts）。
+ * Windows 的临时目录在用户目录里，拒不掉别处又放行这里，所以 Windows 上不给 view_file（借 Gemini 时看不了图）。
+ */
+export function peerAgyFull(tools: BridgeTool[], platform = process.platform) {
+  if (!nativeSearch(tools)) return { native: [] as string[], settings: PEER_AGY_SETTINGS };
+  if (platform === 'win32') return { native: ['search_web'], settings: PEER_AGY_SETTINGS };
+  const roots = ['/Users', '/home', '/root', '/etc', '/private/etc', '/opt', '/usr', '/Applications', '/Library', '/System', '/Volumes', '/mnt', '/media', '/proc', '/srv'];
+  return { native: ['search_web', 'view_file'], settings: { permissions: {
+    allow: [...PEER_AGY_SETTINGS.permissions.allow, `read_file(${AGY_IMG_DIR})`],
+    deny: [...PEER_AGY_SETTINGS.permissions.deny.filter(x => x !== 'read_file(*)'), ...roots.map(d => `read_file(${d})`)],
+  } } };
+}
+
+/**
  * 协作进程的空 HOME 里只放这些（相对 ~/.gemini）：agy 1.5 的 Google 登录凭据和“统一登录”标记（实测这两个就够）；
  * 后两个是老版本 / 别的平台可能用的登录文件，没有就跳过。都只是登录凭据，不含配置、MCP、规则、记忆。
  */
@@ -47,9 +64,9 @@ export const PEER_GEMINI_ERR = {
 };
 
 /** 协作的自定义 agent 文件 */
-export function peerAgentMd(system: string): string {
+export function peerAgentMd(system: string, native: string[] = []): string {
   return ['---', 'name: awen-peer', 'description: Awen 跨账号协作（只用 errand 工具）', 'excludeDefaultComponents: true', 'inheritCustomizations: false',
-    'hidden: true', '---', '# Awen 跨账号协作', system.replace(/^#/gm, '\\#'), ''].join('\n');
+    ...(native.length ? [`tools: [${native.join(', ')}]`] : []), 'hidden: true', '---', '# Awen 跨账号协作', system.replace(/^#/gm, '\\#'), ''].join('\n');
 }
 
 let pool: AgyPool | undefined;
@@ -83,9 +100,11 @@ export async function peerGemini(o: {
   const cmd = o.cmd ?? findGemini(o.cfg);
   if (!cmd) throw new PeerFail(PEER_GEMINI_ERR.missing);
   const baseEnv = peerEnv(o.env ?? process.env, 'AGY_HOME');
+  const tools = o.tools ?? peerTools;
+  const full = peerAgyFull(tools);
   const r = await runLeadGemini({
-    cfg: o.cfg, model: o.model, system: o.system, prompt: o.prompt, tools: o.tools ?? peerTools, call: o.call, signal: o.signal,
-    cmd, baseEnv, settings: PEER_AGY_SETTINGS, agent: { name: 'awen-peer', md: peerAgentMd(o.system) },
+    cfg: o.cfg, model: o.model, system: o.system, prompt: o.prompt, tools, call: o.call, signal: o.signal,
+    cmd, baseEnv, settings: full.settings, agent: { name: 'awen-peer', md: peerAgentMd(o.system, full.native) },
     homeFiles: [...PEER_AGY_HOME_FILES, ...(o.testHomeFiles ?? [])], ...(o.testEnv ? { env: o.testEnv } : {}), ...(o.noPool || process.env.AGY_WARM === '0' ? {} : { pool: peerPool() }),
   });
   o.signal.throwIfAborted();

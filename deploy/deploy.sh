@@ -1,7 +1,11 @@
 #!/bin/sh
 # Awen 中转服务器（relay）唯一的部署方式。说明见 deploy/DEPLOY.md。
 #
-#   deploy/deploy.sh            部署当前 HEAD（必须是 origin/main 上的提交）
+#   deploy/deploy.sh            部署当前 HEAD（必须是 origin/main 上的提交）。配了上线班次（DEPLOY_WINDOWS）时只排队、不部署，退出码 13：
+#                               到点由 deploy/window.sh 把 main 上攒的一起部署
+#   deploy/deploy.sh --urgent "原因"  急事（很多人用不了、丢数据、安全问题）：不等班次，马上部署，原因记在服务器上
+#   deploy/deploy.sh --window   班次部署（window.sh 用）：只在班次开始后 DEPLOY_WINDOW_GRACE 分钟内有效，每班最多一次；没有新改动就不部署
+#   deploy/deploy.sh --live [提交]  这个提交（默认 HEAD）上线了没有：上了退出码 0，没上 13
 #   deploy/deploy.sh --status   只看线上版本和部署锁，不部署
 #   deploy/deploy.sh --force    线上版本不在 HEAD 的历史里（会冲掉别人更新的部署）时也部署，要再输入 overwrite 确认
 #   deploy/deploy.sh --skip-apk 安卓 App 的原生部分改了，但这次只部署服务器、不发新安装包（手机上的 App 不会提示更新）
@@ -45,6 +49,9 @@ die() {
 
 FORCE=0
 STATUS_ONLY=0
+URGENT=''
+WINDOW=0
+LIVE_OF=''
 SKIP_APK=0
 SKIP_DESKTOP=0
 OSS=0
@@ -55,11 +62,22 @@ while [ $# -gt 0 ]; do
     --skip-apk) SKIP_APK=1 ;;
     --skip-desktop) SKIP_DESKTOP=1 ;;
     --oss) OSS=1 ;;
+    --window) WINDOW=1 ;;
+    --urgent)
+      shift
+      URGENT=$(printf '%s' "${1:-}" | tr '\n\r' '  ' | tr -d "'" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+      case "$URGENT" in '' | --*) die 1 '--urgent 后面要写原因，例如：deploy/deploy.sh --urgent "成员登录不上"' ;; esac
+      ;;
+    --live)
+      LIVE_OF=HEAD
+      case "${2:-}" in '' | --*) ;; *) LIVE_OF=$2; shift ;; esac
+      STATUS_ONLY=1
+      ;;
     -h | --help)
-      sed -n '2,32p' "$0"
+      sed -n '2,38p' "$0"
       exit 0
       ;;
-    *) die 1 "不认识的参数：$1（只有 --status、--force、--skip-apk、--skip-desktop、--oss）" ;;
+    *) die 1 "不认识的参数：$1（只有 --status、--force、--skip-apk、--skip-desktop、--oss、--urgent、--window、--live）" ;;
   esac
   shift
 done
@@ -69,6 +87,11 @@ INSTANCE=${DEPLOY_INSTANCE:-$(dirname "$0")/instance.env}
 if [ -f "$INSTANCE" ]; then
   while IFS='=' read -r k v; do
     case "$k" in
+      DEPLOY_WINDOWS | DEPLOY_WINDOW_TZ | DEPLOY_WINDOW_GRACE)
+        # 本机测试（DEPLOY_LOCAL=1）不受班次限制，要测就用环境变量
+        eval "cur=\${$k:-}"
+        [ -n "$cur" ] || [ -n "${DEPLOY_LOCAL:-}" ] || eval "$k=\$v"
+        ;;
       DEPLOY_HOST | DEPLOY_ROOT | DEPLOY_SERVICE | DEPLOY_SSH_KEY)
         eval "cur=\${$k:-}"
         [ -n "$cur" ] || eval "$k=\$v"
@@ -91,6 +114,20 @@ LOCAL=${DEPLOY_LOCAL:-}
 for v in "$ROOT" "$SERVICE"; do
   case "$v" in *\'*) die 1 "配置里不能有单引号：$v" ;; esac
 done
+
+# ---------- 上线班次（DEPLOY_WINDOWS，例如 "05:00,13:00"；没配就随时能部署） ----------
+WINDOWS=${DEPLOY_WINDOWS:-}
+STATE_DIR=${DEPLOY_STATE_DIR:-$HOME/.errand/deploy}
+if [ -n "$WINDOWS" ]; then
+  # 输出：这一班的编号（不在班次里是 -）、下一班怎么说、最晚什么时候该上完（ISO）
+  SLOTS=$(WINDOWS="$WINDOWS" WTZ="${DEPLOY_WINDOW_TZ:-Asia/Taipei}" GRACE="${DEPLOY_WINDOW_GRACE:-90}" node "$(dirname "$0")/slots.mjs") || die 1 "DEPLOY_WINDOWS 写得不对：$WINDOWS"
+  SLOT=$(printf '%s\n' "$SLOTS" | sed -n 's/^SLOT=//p')
+  NEXT_SLOT=$(printf '%s\n' "$SLOTS" | sed -n 's/^NEXT=//p')
+  NEXT_BY=$(printf '%s\n' "$SLOTS" | sed -n 's/^BY=//p')
+elif [ "$WINDOW" = 1 ]; then
+  die 1 '没配上线班次（DEPLOY_WINDOWS），直接跑 deploy/deploy.sh 就行'
+fi
+slot_done() { mkdir -p "$STATE_DIR" && printf '%s\n' "$SLOT" >"$STATE_DIR/slot"; }
 
 # 在“服务器”上执行一段 shell：正常是 ssh；测试时（DEPLOY_LOCAL=1）就在本机执行
 on_server() {
@@ -185,6 +222,7 @@ APK_LIVE_NAME=$(printf '%s\n' "$STATUS" | sed -n 's/^APK_NAME=//p')
 APK_LIVE_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^APK_SRC=//p')
 DESK_LIVE_AGENT_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_AGENT_SRC=//p')
 IOS_LIVE_SHA=$(printf '%s\n' "$STATUS" | sed -n 's/^IOS_SHA=//p')
+VOLC_TTS_LIVE_SHA=$(printf '%s\n' "$STATUS" | sed -n 's/^VOLC_TTS_SHA=//p')
 DESK_LIVE_APP_SRC=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_APP_SRC=//p')
 DESK_LIVE_AGENT_VER=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_AGENT_VER=//p')
 DESK_LIVE_APP_VER=$(printf '%s\n' "$STATUS" | sed -n 's/^DESK_APP_VER=//p')
@@ -201,9 +239,24 @@ else
 fi
 say "电脑端更新包：接活程序 ${DESK_LIVE_AGENT_VER:-还没有}，桌面 App ${DESK_LIVE_APP_VER:-还没有}"
 say "iPhone App 配置（APNs、TestFlight）：$([ -n "$IOS_LIVE_SHA" ] && echo "服务器上有（$(printf '%.8s' "$IOS_LIVE_SHA")）" || echo '服务器上还没有')"
+say "云端语音配置（火山豆包 TTS）：$([ -n "$VOLC_TTS_LIVE_SHA" ] && echo "服务器上有（$(printf '%.8s' "$VOLC_TTS_LIVE_SHA")）" || echo '服务器上还没有')"
 [ -n "$LOCKED" ] && say "部署锁：被占用 —— $LOCKED"
 [ -n "$LEFTOVER" ] && say "上次部署被打断，服务器上留下了：$LEFTOVER"
+if [ -n "$LIVE_OF" ]; then
+  C=$(git rev-parse --verify --quiet "$LIVE_OF^{commit}") || die 1 "没有这个提交：$LIVE_OF"
+  if [ -n "$LIVE" ] && git cat-file -e "$LIVE^{commit}" 2>/dev/null && git merge-base --is-ancestor "$C" "$LIVE"; then
+    say "已上线：$(printf '%.12s' "$C") 包含在线上版本 ${LIVE_VERSION} 里"
+    exit 0
+  fi
+  say "还没上线：$(printf '%.12s' "$C")${WINDOWS:+。下一班 ${NEXT_SLOT}}"
+  exit 13
+fi
 if [ "$STATUS_ONLY" = 1 ]; then
+  if [ -n "$WINDOWS" ]; then
+    say "上线班次：每天 ${WINDOWS}，下一班 ${NEXT_SLOT}；main 上还有 $(git rev-list --count "${LIVE:-$MAIN}..$MAIN" 2>/dev/null || echo '?') 个提交没上线"
+    [ -f "$STATE_DIR/last" ] && say "这台电脑上一班：$(cat "$STATE_DIR/last")"
+  fi
+  printf '%s\n' "$STATUS" | sed -n 's/^URGENT=/急事上线：/p'
   # 公开仓同步到哪了（读不到只提示一句，不影响 --status）；本机测试（DEPLOY_LOCAL）默认不看
   if [ "${DEPLOY_OSS_STATUS:-$([ -n "$LOCAL" ] && echo 0 || echo 1)}" != 0 ] && { [ -n "${DEPLOY_OSS_SYNC:-}" ] || [ -f scripts/oss-sync.mjs ]; }; then
     ${DEPLOY_OSS_SYNC:-node scripts/oss-sync.mjs} --status --brief 2>/dev/null || say '公开仓：读不到同步状态（node scripts/oss-sync.mjs --status 看原因）'
@@ -221,6 +274,24 @@ if [ "$FORCE" != 1 ] && [ -n "$LIVE" ] && [ "$LIVE" != "$HEAD" ] && git cat-file
   # 线上比 HEAD 新：不拿旧的 HEAD 同步公开仓（会把公开仓倒回去），让部署了新版本的那次去同步
   [ "$OSS" = 1 ] && say "（--oss：HEAD 不是线上最新，这次不同步公开仓；要同步就在 $REMOTE/$BRANCH 最新的提交上跑 node scripts/oss-sync.mjs）"
   exit 0
+fi
+# ---------- 不是急事：等班次 ----------
+if [ -n "$WINDOWS" ] && [ -z "$URGENT" ]; then
+  if [ "$WINDOW" = 0 ]; then
+    [ "$LIVE" != "$HEAD" ] || { say "== 线上已经是 ${SHORT}，不用再部署。"; exit 0; }
+    say "== 没有部署，排上队了：$SHORT 已经在 $REMOTE/$BRANCH 上，$NEXT_SLOT 和别的改动一起上线，不用再跑部署。"
+    say "   等上线用 report_status 的 waiting，waiting_for 原样写：等上线 $(printf '%.12s' "$HEAD") 最晚 $NEXT_BY"
+    say "   然后结束这一轮，不要轮询：上线后系统会叫醒你做线上核对。"
+    say "   很多人用不了、丢数据、安全问题才不等：deploy/deploy.sh --urgent \"原因\""
+    exit 13
+  fi
+  [ "$SLOT" != - ] || die 13 "现在不在上线班次里（每天 ${WINDOWS}），下一班 $NEXT_SLOT"
+  [ "$(cat "$STATE_DIR/slot" 2>/dev/null)" != "$SLOT" ] || die 13 "$SLOT 这一班已经上过了，下一班 $NEXT_SLOT"
+  if [ "$LIVE" = "$HEAD" ]; then
+    say "== 没有新改动，这一班不部署。"
+    slot_done
+    exit 0
+  fi
 fi
 if [ -z "$LIVE" ]; then
   NEED_FORCE='服务器上没有 VERSION，不知道线上是哪个版本（第一次用 deploy.sh 时会这样）'
@@ -254,8 +325,14 @@ trap 'exit 130' INT HUP
 trap 'exit 143' TERM
 git archive --format=tar.gz -o "$TMP/payload.tgz" HEAD -- relay/src relay/public relay/package.json relay/package-lock.json relay/tsconfig.json shared
 cp deploy/deploy-remote.sh "$TMP/deploy-remote.sh"
+if [ -n "${DEPLOY_SLIDES_SAMPLE:-}" ]; then
+  cp "$DEPLOY_SLIDES_SAMPLE" "$TMP/sample.pptx"
+  cp deploy/test-slides.mjs "$TMP/test-slides.mjs"
+fi
 # Caddy 配置（服务器上 /etc/caddy/Caddyfile）：和这个提交里的不一样才换，换之前先校验，reload 失败换回原来的
 git show HEAD:deploy/Caddyfile >"$TMP/Caddyfile"
+# 这个版本包含哪些提交：relay 靠它告诉等上线的事项“你的提交上了”（relay/src/deploywait.ts）
+git rev-list -n 3000 HEAD >"$TMP/COMMITS"
 
 # ---------- 安卓安装包：原生部分改了才打包，一起传上去 ----------
 APK_SRC=$(sh android-app/build-apk.sh --fingerprint HEAD)
@@ -283,14 +360,26 @@ if [ -f "$IOS_CFG" ]; then
     node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(typeof j!=="object"||!j)process.exit(1)' "$IOS_CFG" 2>/dev/null ||
       die 1 "$IOS_CFG 不是合法的 JSON（格式见 ios-app/README.md“服务器配置”）"
     mkdir -p "$TMP/ios" && cp "$IOS_CFG" "$TMP/ios/ios.json" && chmod 600 "$TMP/ios/ios.json"
-    say "iPhone App 配置（$IOS_CFG）和服务器上的不一样：这次一起带上去"
+    say "iPhone App 配置（${IOS_CFG}）和服务器上的不一样：这次一起带上去"
+  fi
+fi
+
+# ---------- 火山豆包云端语音配置：本机的 volc-tts.json 和服务器上的不一样才带上去 ----------
+VOLC_TTS_CFG=${ERRAND_VOLC_TTS_CONFIG:-$HOME/.config/errand/volc-tts.json}
+if [ -f "$VOLC_TTS_CFG" ]; then
+  VOLC_TTS_SHA=$({ sha256sum "$VOLC_TTS_CFG" 2>/dev/null || shasum -a 256 "$VOLC_TTS_CFG"; } | cut -c1-64)
+  if [ "$VOLC_TTS_SHA" != "$VOLC_TTS_LIVE_SHA" ]; then
+    node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(typeof j!=="object"||!j||Array.isArray(j))process.exit(1)' "$VOLC_TTS_CFG" 2>/dev/null ||
+      die 1 "$VOLC_TTS_CFG 不是合法的 JSON（格式见 docs/voice-plan.md）"
+    mkdir -p "$TMP/tts" && cp "$VOLC_TTS_CFG" "$TMP/tts/volc.json" && chmod 600 "$TMP/tts/volc.json"
+    say "云端语音配置（${VOLC_TTS_CFG}）和服务器上的不一样：这次一起带上去"
   fi
 fi
 
 # ---------- 电脑端更新包：打包用到的文件变了才打，打不出来只警告（服务器照常部署） ----------
 # 指纹 = 这些路径在 HEAD 里的 git 树哈希合起来再哈希一次（路径不存在就当空）
 fp() { for p in "$@"; do git rev-parse "HEAD:$p" 2>/dev/null || echo "-"; done | git hash-object --stdin; }
-DESK_AGENT_FP=$(fp agent/src shared agent/package.json agent/package-lock.json agent/scripts/build-package.mjs)
+DESK_AGENT_FP=$(fp agent/src shared agent/package.json agent/package-lock.json agent/scripts/build-package.mjs desktop-app/src/appupdate-core.js)
 DESK_APP_FP=$(fp desktop-app/src desktop-app/package.json desktop-app/package-lock.json desktop-app/scripts desktop-app/build desktop-app/assets agent/scripts/build-package.mjs)
 DESK_WHAT=''
 [ "$DESK_LIVE_AGENT_SRC" = "$DESK_AGENT_FP" ] || DESK_WHAT="--agent"
@@ -332,6 +421,8 @@ fi
   printf "EXPECT_LIVE='%s'\n" "${LIVE:-none}"
   printf "RELEASE='%s'\n" "$NEXT_VERSION"
   printf "BY='%s'\n" "$BY"
+  case "${DEPLOY_INSTALL_SLIDES:-}" in 1) echo INSTALL_SLIDES=1 ;; esac
+  printf "URGENT='%s'\n" "$URGENT"
   # 测试用的替身（正式部署时都是空的，用服务器上的默认值）
   printf "SYSTEMCTL='%s'\n" "${DEPLOY_SYSTEMCTL:-}"
   printf "NPM='%s'\n" "${DEPLOY_NPM:-}"
@@ -363,7 +454,10 @@ on_server "sh '$RUN_DIR/deploy-remote.sh' follow '$RUN_DIR'"
 RC=$?
 set -e
 # --oss：服务器部署成功（含只是安卓 / 电脑端包没放上去的 11、12）就把这个提交同步到公开仓
-case $RC in 0 | 11 | 12) oss_sync "$NEXT_VERSION" ;; esac
+case $RC in 0 | 11 | 12)
+  [ "$WINDOW" = 1 ] && slot_done
+  oss_sync "$NEXT_VERSION" ;;
+esac
 case $RC in
   0)
     say "== 完成：线上现在是 ${SHORT}（版本号见上面“部署成功”那行）"

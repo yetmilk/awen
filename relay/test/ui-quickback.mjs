@@ -65,7 +65,7 @@ async function quick(text, q, say = '') {
   csend({ t: 'sup_send', text });
   const sec = await waitFor((m) => m.t === 'sup_run' && m.role === 'secretary' && m.trigger === 'user', 'Awen 用户轮');
   const r = await call(sec.roundId, 'quick_query', { question: q, project: 'proj' });
-  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: say }));
+  agent.send(JSON.stringify({ t: 'sup_done', roundId: sec.roundId, ok: true, text: '' }));
   const run = await waitFor((m) => m.t === 'run', '只读工人 run');
   return run.sessionId;
 }
@@ -114,5 +114,5 @@ try {
 } catch (err) { bad++; console.log('✘', err.message); }
 console.log(`\n${ok} 通过，${bad} 失败`);
 chrome.kill(); relay.kill();
-fs.rmSync(data, { recursive: true, force: true });
+fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 process.exit(bad ? 1 : 0);

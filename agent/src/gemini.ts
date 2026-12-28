@@ -14,10 +14,11 @@ import type { ModelEntry, ModelList } from '../../shared/routing';
 import { isGeminiId } from '../../shared/gemini';
 import type { AgentConfig } from './config';
 import { onPath, type CodexCmd } from './codex';
+import { cliEnv, nodeBin } from './nodeenv';
 
 export type GeminiCmd = CodexCmd;
 
-const asCmd = (p: string): GeminiCmd => (/\.(c|m)?js$/i.test(p) ? { cmd: process.execPath, pre: [p] } : { cmd: p, pre: [] });
+const asCmd = (p: string): GeminiCmd => (/\.(c|m)?js$/i.test(p) ? { cmd: nodeBin(), pre: [p] } : { cmd: p, pre: [] });
 
 /** agy 可能在的位置（不含 PATH） */
 export function agyCandidates(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string[] {
@@ -40,7 +41,7 @@ export function findGemini(cfg: AgentConfig): GeminiCmd | undefined {
 
 export function geminiEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   // 不让 agy 在 Awen 跑的进程里弹浏览器
-  return { ...process.env, NO_BROWSER: 'true', ...extra };
+  return { ...cliEnv(), NO_BROWSER: 'true', ...extra };
 }
 
 /** 跑一个 agy 子命令，收集输出 */

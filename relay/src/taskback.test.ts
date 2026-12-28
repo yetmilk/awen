@@ -84,3 +84,19 @@ test('她那一轮之后：说了 / 动了手算回过；没动静照模板发�
   assert.equal(taskBackVerdict({ ok: false, replied: false, acted: false }, 0), QBACK.tries > 1 ? 'retry' : 'fallback');
   assert.equal(taskBackVerdict({ ok: false, replied: false, acted: false }, QBACK.tries - 1), 'fallback');
 });
+
+test('后台巡检转成的临时事项：多轮与收尾均交回 Awen，正常结束允许静默消化，连续出错仍兜底', () => {
+  const once: QuickInfo = { ...quick, starter: { by: 'awen', via: 'back' }, taskResult: { at: 1, via: 'back', summary: '第一轮' } };
+  const bgT = task({ fromQuick: 'q1', starter: { by: 'awen', via: 'back', quick: true } });
+  for (const stage of ['round', 'goal', 'close', 'report'] as const)
+    assert.equal(backPlan(bgT, { stage, quick: once, on: true }), true, stage);
+  assert.equal(backPlan(task({ fromQuick: 'q1', starter: { by: 'awen', via: 'back', quick: true }, status: 'closed' }), { stage: 'round', quick: once, on: true }), false);
+  assert.equal(backPlan(task({ fromQuick: 'q1', starter: { by: 'awen', via: 'back', quick: true }, status: 'closed' }), { stage: 'close', quick: once, on: true }), true);
+  assert.equal(taskBackVerdict({ ok: true, replied: false, acted: false, silent: true }, 0), 'told');
+  assert.equal(taskBackVerdict({ ok: false, replied: false, acted: false, silent: true }, 0), QBACK.tries > 1 ? 'retry' : 'fallback');
+  assert.equal(taskBackVerdict({ ok: false, replied: false, acted: false, silent: true }, QBACK.tries - 1), 'fallback');
+  const b = newBack({ why: 'done', summary: '无新候选，跳过', resultAt: 1 }, 2);
+  const s = taskBackSection([{ ...bgT, resultBack: b }], D, at);
+  assert.match(s, /后台 \/ 自主发起的查询或内部事项/);
+  assert.match(s, /不调用也不会往聊天发消息/);
+});

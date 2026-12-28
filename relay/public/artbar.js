@@ -52,7 +52,8 @@
     if (busy.has(q)) return void busy.set(q, true);
     busy.set(q, false);
     try {
-      cache.set(q, groups((await api(`/api/artifacts?${q}`)).artifacts));
+      const arts = ((await api(`/api/artifacts?${q}`)).artifacts || []).filter((a) => a.docKind !== 'page');
+      cache.set(q, groups(arts));
       paintAll(q);
     } catch (err) {
       console.warn('[artbar] 方案稿列表没取到', err); // 留着上次的；下次进页面或来新稿时再取

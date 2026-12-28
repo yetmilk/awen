@@ -51,14 +51,26 @@
     return { gist: ps.slice(0, n).join('\n\n'), rest: ps.slice(n).join('\n\n') };
   }
 
+  /** 不能折进“完整汇报”的：没验证、没做、要留意的 */
+  const MUST = /⚠|没(?:有)?(?:真)?(?:验证|核对|测|跑过|部署|上线)|未(?:验证|核对|测试|部署|上线)|(?:还|仍)(?:没|未)|(?:要|需要|得)你|没查到|没办成/;
+  function pickMust(rest, asks) {
+    const ps = paras(rest), keep = [], fold = [];
+    ps.forEach((p, i) => {
+      const lead = i > 0 && keep.at(-1) === ps[i - 1] && /[：:]\**$/.test(ps[i - 1]); // 上一段是“没验证的：”，这段是它的内容
+      (MUST.test(p) || lead || (asks && i === ps.length - 1) ? keep : fold).push(p);
+    });
+    return { keep: keep.join('\n\n'), rest: fold.join('\n\n') };
+  }
+
   // 点开过的（重画时保留）
   const opened = new Set();
 
   /** 结果的正文：结论 + 折起来的完整汇报 */
   function resultBodyHtml(ev, body, markdown) {
-    const { gist, rest } = splitResult(body);
+    const { gist, rest: more } = splitResult(body);
+    const { keep, rest } = pickMust(more, !!ev.options?.length);
     const key = `r${ev.seq}`;
-    return `<div class="md-body sup-body cw-gist">${markdown(gist)}</div>${rest ? `<details class="cw-full" data-cw="${key}"${opened.has(key) ? ' open' : ''}><summary>完整汇报</summary><div class="md-body sup-body">${markdown(rest)}</div></details>` : ''}`;
+    return `<div class="md-body sup-body cw-gist">${markdown(keep ? `${gist}\n\n${keep}` : gist)}</div>${rest ? `<details class="cw-full" data-cw="${key}"${opened.has(key) ? ' open' : ''}><summary>完整汇报</summary><div class="md-body sup-body">${markdown(rest)}</div></details>` : ''}`;
   }
 
   /** 提到的会话在等你选（带选项）、这条消息自己又没带按钮：选项放在卡片上，点了直接发给它（和待处理卡片上的选项一样）。
@@ -66,7 +78,7 @@
   function pendOptsHtml(sid, session) {
     const p = session?.pending;
     if (!p || session.archivedAt || !p.options?.length) return `<div class="cw-popts" data-psid="${esc(sid)}" hidden></div>`;
-    return `<div class="cw-popts" data-psid="${esc(sid)}">${p.options.map((o, i) => `<button class="small-btn ghost" data-action="pending-opt" data-sid="${esc(sid)}" data-opt="${i}">${esc(o)}</button>`).join('')}<span class="muted small">点一个就定了，也可以在下面打字说别的</span></div>`;
+    return `<div class="cw-popts" data-psid="${esc(sid)}">${p.options.map((o, i) => `<button class="small-btn ghost" data-action="pending-opt" data-sid="${esc(sid)}" data-opt="${i}">${esc(root.AwenCardMd?.plain(o) ?? o)}</button>`).join('')}<span class="muted small">点一个就定了，也可以在下面打字说别的</span></div>`;
   }
 
   // 记住“完整汇报”点开过的（重画时保留）
@@ -78,5 +90,5 @@
     }, true);
   }
 
-  root.AwenWeight = { isSysAct, sysActText, sysActHtml, appendSysAct, splitResult, resultBodyHtml, pendOptsHtml };
+  root.AwenWeight = { isSysAct, sysActText, sysActHtml, appendSysAct, splitResult, pickMust, resultBodyHtml, pendOptsHtml };
 })(typeof window !== 'undefined' ? window : globalThis);

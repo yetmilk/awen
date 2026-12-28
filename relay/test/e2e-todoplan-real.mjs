@@ -1,3 +1,4 @@
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 // 真实路径端到端：待办智能排期（12-21 电脑 C + 手机 C）。本机起一个 relay + 一个真的电脑端（agent/src/main.ts，用本机的 Claude Code 跑真模型），
 // 不 mock Awen：
 // 1. 用户在聊天里丢一段会议纪要 → 真的 Awen 记成待办、排期（谁来干 / 日子 / 理由），聊天里出待办卡片；
@@ -29,7 +30,7 @@ for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/api/
 // 真的电脑端：独立的数据目录和电脑 id，不碰本机正在跑的那个
 const cfg = path.join(agentData, 'config.json');
 fs.writeFileSync(cfg, JSON.stringify({ relayUrl: `ws://127.0.0.1:${port}/ws`, agentToken: env.RELAY_AGENT_TOKEN, machineId: 'e2e-todoplan', machineName: 'E2E 待办', dataDir: path.join(agentData, 'data'), projects: [] }, null, 2));
-const agent = spawn(path.join(AGENT, 'node_modules/.bin/tsx'), ['src/index.ts', cfg], { cwd: AGENT, env: { ...process.env, ERRAND_HOME: '', ERRAND_PACKAGED: '', ERRAND_DATA_DIR: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const agent = spawn(path.join(AGENT, 'node_modules/.bin/tsx'), ['src/index.ts', cfg], { cwd: AGENT, env: { ...testAgentEnv(path.join(agentData, 'home'), cfg) }, stdio: ['ignore', 'pipe', 'pipe'] });
 let alog = '';
 agent.stdout.on('data', (d) => (alog += d));
 agent.stderr.on('data', (d) => (alog += d));

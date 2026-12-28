@@ -9,7 +9,7 @@
 //
 // 怎么分成“一次次更新”：relay 每次启动（部署会重启）把还没发过的文件归成一次更新，记下当时的版本号、提交和部署时间，
 // 存在数据目录的 release-notes.json；没有新文件的部署不产生公告。每个账号记“看到第几次”，
-// 网页打开 / 刷新时拿从那之后的全部更新（攒了好几次就一起列出来），点“知道了”记成看过。
+// 网页打开 / 刷新时只弹最近一次未读更新，历史留在设置，点“知道了”记成看过。
 import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
@@ -40,6 +40,7 @@ export interface Release {
 }
 interface State {
   releases: Release[];
+  archivedIds?: string[];
   /** 账号 → 看过的最后一次更新的 seq */
   seen: Record<string, number>;
   /** 账号 → 关掉了“有更新时弹公告” */
@@ -49,7 +50,7 @@ interface State {
 /** 记多少次更新（再早的丢掉） */
 export const KEEP_RELEASES = 200;
 /** 接口一次最多给多少次 */
-export const VIEW_RELEASES = 60;
+export const VIEW_RELEASES = KEEP_RELEASES;
 const MAX_TEXT = 300;
 const MAX_TITLE = 30;
 /** 示例截图放这里（按静态文件给前端，地址 /release-notes/<文件名>） */
@@ -117,14 +118,14 @@ export class ReleaseNotes {
     this.file = path.join(dataDir, 'release-notes.json');
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<State>;
-      this.s = { releases: Array.isArray(raw.releases) ? raw.releases : [], seen: raw.seen ?? {}, off: raw.off ?? {} };
+      this.s = { archivedIds: raw.archivedIds ?? [], releases: Array.isArray(raw.releases) ? raw.releases : [], seen: raw.seen ?? {}, off: raw.off ?? {} };
     } catch {}
     this.sync(readNoteFiles(notesDir), rel, now);
   }
 
   /** 没发过的改动归成这一次更新 */
   private sync(notes: { id: string; items: NoteItem[] }[], rel: RelayRelease, now: number) {
-    const known = new Set(this.s.releases.flatMap((r) => r.ids));
+    const known = new Set([...(this.s.archivedIds ?? []), ...this.s.releases.flatMap((r) => r.ids)]);
     const fresh = notes.filter((n) => !known.has(n.id));
     if (!fresh.length) return;
     this.s.releases.push({
@@ -136,7 +137,11 @@ export class ReleaseNotes {
       items: fresh.flatMap((n) => n.items),
       ...(rel.version ? {} : { quiet: true }),
     });
-    if (this.s.releases.length > KEEP_RELEASES) this.s.releases.splice(0, this.s.releases.length - KEEP_RELEASES);
+    if (this.s.releases.length > KEEP_RELEASES) {
+      const removed = this.s.releases.splice(0, this.s.releases.length - KEEP_RELEASES);
+      // Trimming history must not republish old files on the next restart.
+      this.s.archivedIds = [...(this.s.archivedIds ?? []), ...removed.flatMap(r => r.ids)];
+    }
     this.save();
   }
 

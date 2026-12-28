@@ -11,9 +11,10 @@ import { MODELS_REFRESH_MS, anthropicModels, claudeOauthToken, codexModels, open
 import { codexHome, openAiAuth } from './providers';
 import { connectKeys, decryptFromPhone, deleteOpenAiKey, keyTail, writeOpenAiKey } from './secrets';
 import { GEMINI_CODE_RE, type GeminiConnectState, type GeminiQuota } from '../../shared/gemini';
-import { checkGeminiLogin, findGemini, geminiAccount, geminiLoggedIn, geminiLogout, geminiModels, geminiVersion, installGemini, startGeminiLogin, type GeminiLoginHandle } from './gemini';
+import { checkGeminiLogin, findGemini, geminiAccount, geminiLoggedIn, geminiLogout, geminiModels, geminiVersion, installGemini, setGeminiLoginCache, startGeminiLogin, type GeminiLoginHandle } from './gemini';
 import { fetchGeminiQuota } from './geminiquota';
 import { fetchCodexUsage } from './codexquota';
+import { LOGIN_WATCH, codexMark, geminiMark, type LoginChange, type LoginTarget } from './loginwatch';
 import type { PlanUsage } from '../../shared/protocol';
 
 /** Gemini 额度多久查一次 */
@@ -42,7 +43,13 @@ export class OpenAiConnect {
   private quotaTimer?: NodeJS.Timeout;
   private quotaBusy?: Promise<void>;
   private oaUsage?: PlanUsage;
+  private oaOwner?: string;
   private oaBusy?: Promise<void>;
+  /** Codex / Gemini 最近一次发现凭据变了、而且登录着的时间（providers 上报用） */
+  readonly loginAt: Partial<Record<ProviderId, number>> = {};
+  private gemMisses = 0;
+  /** 上次复查 Gemini 登录的结果。不用全局缓存比：重连、手动刷新会先把它更新掉 */
+  private gemSeen?: { loggedIn: boolean; account?: string };
 
   constructor(
     private cfg: AgentConfig,
@@ -79,15 +86,20 @@ export class OpenAiConnect {
 
   /** OpenAI（Codex，ChatGPT 订阅）的额度窗口（providers 上报用） */
   codexUsage() {
-    return this.oaUsage;
+    try {
+      return this.oaOwner && this.oaOwner === codexMark(codexHome(this.cfg)).who ? this.oaUsage : undefined;
+    } catch { return undefined; }
   }
 
   /** 重新查 Codex 额度（只在 ChatGPT 账号登录时有；Codex 跑完一轮后也调） */
   refreshCodexUsage(): Promise<void> {
     this.oaBusy ??= (async () => {
       const c = findCodex(this.cfg);
-      const u = c && !this.cfg.openai?.disabled && chatgptLoggedIn(codexHome(this.cfg)) ? await fetchCodexUsage(c, codexEnv(this.cfg)).catch(() => undefined) : undefined;
+      let owner: string | undefined;
+      try { owner = codexMark(codexHome(this.cfg)).who; } catch { /* 登录文件正在更新 */ }
+      const u = owner && c && !this.cfg.openai?.disabled && chatgptLoggedIn(codexHome(this.cfg), true) ? await fetchCodexUsage(c, codexEnv(this.cfg)).catch(() => undefined) : undefined;
       if (!u && !this.oaUsage) return;
+      this.oaOwner = owner;
       this.oaUsage = u;
       this.onProviders();
     })().finally(() => (this.oaBusy = undefined));
@@ -156,7 +168,7 @@ export class OpenAiConnect {
     this.refreshing ??= (async () => {
       const lists: Partial<Record<ProviderId, ModelList[]>> = {};
       if (this.cfg.claude !== false) {
-        const env = this.accounts.active.env ?? {};
+        const env = (this.accounts.active.id !== 'default' && this.accounts.active.env) || {};
         const apiKey = env.ANTHROPIC_API_KEY;
         const oauthToken = apiKey ? undefined : await claudeOauthToken(env.CLAUDE_CONFIG_DIR);
         lists.claude = [await anthropicModels({ apiKey, oauthToken }, this.fetchImpl)];
@@ -175,9 +187,90 @@ export class OpenAiConnect {
         this.gemQuota = await fetchGeminiQuota(g);
       } else this.gemQuota = undefined;
       this.lists = lists;
+      this.gemSeen ??= { loggedIn: geminiLoggedIn(), account: geminiAccount() };
       this.onProviders();
     })().finally(() => (this.refreshing = undefined));
     return this.refreshing;
+  }
+
+  /** 要盯的 Codex / Gemini 登录（loginwatch.ts） */
+  loginTargets(): LoginTarget[] {
+    const out: LoginTarget[] = [];
+    if (!this.cfg.openai?.disabled) out.push({ key: 'openai', mark: () => codexMark(codexHome(this.cfg)), check: (c) => this.recheckCodex(c) });
+    if (!this.cfg.gemini?.disabled)
+      out.push({ key: 'google', mark: () => geminiMark(), check: (c) => this.recheckGemini(c), every: () => (geminiLoggedIn() && !this.gemMisses ? LOGIN_WATCH.recheckMs : LOGIN_WATCH.downMs) });
+    return out;
+  }
+
+  /** 正在拿的型号 / 额度可能还是旧登录的：等它完再拿一遍 */
+  private async reload(provider: 'openai' | 'google' | 'claude') {
+    if (provider === 'openai') this.oaUsage = undefined;
+    if (provider === 'google') this.gemQuota = undefined;
+    await Promise.all([this.refreshing, provider === 'openai' ? this.oaBusy : provider === 'google' ? this.quotaBusy : undefined].map((p) => p?.catch(() => {})));
+    if (provider === 'openai') this.oaUsage = undefined;
+    await Promise.all([this.refreshModels(), provider === 'openai' ? this.refreshCodexUsage() : undefined]);
+  }
+
+  /** 型号列表上次没拿到（多半是旧登录失效了） */
+  private listBroken(provider: ProviderId) {
+    return !!this.lists[provider]?.some((l) => l.error);
+  }
+
+  /** Claude 的登录查过了：状态变了、或者型号列表之前没拿到，就重新拿 */
+  claudeLoginChecked(changed: boolean, credChanged: boolean) {
+    if (!changed && !(credChanged && this.listBroken('claude'))) return;
+    void this.reload('claude').catch(() => {});
+  }
+
+  /** Codex 的凭据变了：换号 / 登录 / 退出就全部重查；只是令牌变了（重新登录同一个号、自动续期）报一声就行 */
+  private async recheckCodex(change?: LoginChange): Promise<boolean> {
+    if (this.login) return false; // Awen 里的登录还没走完
+    const on = chatgptLoggedIn(codexHome(this.cfg));
+    if (on) this.loginAt.openai = Date.now();
+    if (change === 'who') {
+      console.log(`[connect] Codex 登录状态已自动刷新：${on ? '已登录' : '未登录'}`);
+      await this.refreshState();
+      const { test, login } = this.state;
+      this.set({ test: test?.which === 'subscription' && !(on && test.ok) ? undefined : test, login: this.login ? login : undefined }); // 等的时候可能又点了登录
+      this.onProviders(); // 登录状态先报，型号和额度拿到再补
+      await this.reload('openai');
+    } else {
+      this.onProviders();
+      if (this.listBroken('openai')) await this.reload('openai');
+    }
+    return true;
+  }
+
+  /** 复查 Gemini 登录：登录状态或账号变了就全部重查 */
+  private async recheckGemini(change?: LoginChange): Promise<boolean> {
+    if (this.gemLogin) return false;
+    const cached = { loggedIn: geminiLoggedIn(), account: geminiAccount() };
+    const was = this.gemSeen ?? cached;
+    const on = await checkGeminiLogin(findGemini(this.cfg)).catch(() => false);
+    // agy 偶尔超时也算“没登录”：凭据没变的话，连着两次才信
+    if (cached.loggedIn && !on && !change && ++this.gemMisses < 2) {
+      setGeminiLoginCache(cached);
+      return true;
+    }
+    this.gemMisses = 0;
+    const account = geminiAccount();
+    const changed = was.loggedIn !== on || was.account !== account;
+    this.gemSeen = { loggedIn: on, account };
+    if (on && (changed || change)) this.loginAt.google = Date.now();
+    if (changed) {
+      console.log(`[connect] Gemini 登录状态已自动刷新：${on ? '已登录' : '未登录'}`);
+      await this.refreshState();
+      if (!this.gemLogin) this.setGem({ login: undefined });
+      else this.publish();
+      this.onProviders();
+      await this.reload('google');
+    } else if (on && change) {
+      this.onProviders();
+      // agy 没报是哪个账号时分不清换没换号：型号也重拿；报了就只补查额度
+      if (!account || this.listBroken('google')) await this.reload('google');
+      else await this.refreshGeminiQuota();
+    }
+    return true;
   }
 
   /** 手机上点的操作；返回给手机的结果（不含任何凭据） */
@@ -274,7 +367,7 @@ export class OpenAiConnect {
             which: 'subscription',
             ok,
             at: Date.now(),
-            message: ok ? `Codex 已登录${cached.models.length ? `，能用 ${cached.models.length} 个型号` : '（型号列表在第一次派活后生成）'}` : '没有登录或登录已失效：重新用设备码登录一次',
+            message: ok ? `Codex 已登录${cached.models.length ? `，能用 ${cached.models.length} 个型号` : '（型号列表在第一次使用时生成）'}` : '没有登录或登录已失效：重新用设备码登录一次',
           },
         });
         await this.refreshModels();

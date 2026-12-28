@@ -98,7 +98,7 @@ try {
   const rows = () => js(`JSON.stringify([...document.querySelectorAll('#side .side-tasks .side-pg')].map((e) => ({ name: e.querySelector('.side-pg-name').firstChild.textContent.trim(), small: e.querySelector('.side-pg-name small')?.innerText ?? '', plus: !!e.querySelector('.ploc-plus'), off: !!e.querySelector('.ploc-off') })))`).then(JSON.parse);
   let r = await rows();
   const names = r.map((x) => x.name);
-  check(names[0] === 'game' && /进行中/.test(r[0].small), '有事项的项目在最上面', JSON.stringify(r));
+  check(names[0] === 'game' && /在跑/.test(r[0].small), '有事项的项目在最上面', JSON.stringify(r));
   check(['site', 'notes', 'old'].every((n) => names.includes(n)), '没有事项的项目也常驻（自动认的也算）', JSON.stringify(names));
   check(names.filter((n) => n === 'game').length === 1, '同名的项目（另一台电脑上分成另一组的 game）只列一次', JSON.stringify(names));
   check(r.slice(1).every((x) => x.small === '没有在做的'), '空项目写“没有在做的”', JSON.stringify(r));
@@ -118,19 +118,19 @@ try {
   await shot(path.join(RELAY, '..', 'out', 'projpin-side.png'));
 
   // 点 site 的 ＋：到新事项页，带着项目 site
-  await click('#side .side-pg:has(a[href*="site"]) .ploc-plus', 1200);
+  await click('#side .side-pg[data-g*="site"] .ploc-plus', 1200);
   const hash = await js(`location.hash`);
   const hint = await js(`(__doc().querySelector('#nt-hint')?.innerText ?? '') + ' / ' + (__doc().querySelector('#nt-proj-text')?.innerText ?? '')`);
   check(hash === '#/t/new' && /在项目「site」中执行/.test(hint) && /site/.test(hint.split(' / ')[1]), '点 ＋ 到新事项页、带着这个项目', hash + ' ' + hint);
 
-  // 手机抽屉：一样常驻，＋ 一直淡淡显示
+  // 手机抽屉：一样常驻，行尾 ⋯ 一直显示（新建事项和项目详情都在 ⋯ 菜单里）
   await cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await go('#/');
   await click('[data-action="drawer-open"]', 600);
   r = await rows();
   check(['game', 'site', 'notes', 'old'].every((n) => r.some((x) => x.name === n)), '手机抽屉里项目也常驻', JSON.stringify(r));
-  const mop = await js(`getComputedStyle(document.querySelector('#side .ploc-plus')).opacity`);
-  check(Number(mop) > 0, '手机上 ＋ 一直显示', mop);
+  const mop = await js(`getComputedStyle(document.querySelector('#side .side-pg-more')).opacity`);
+  check(Number(mop) > 0, '手机上 ⋯ 一直显示', mop);
   await shot(path.join(RELAY, '..', 'out', 'projpin-drawer.png'));
   check(!pageErrs.length, '页面没有报错', pageErrs.join('\n'));
 } catch (e) {

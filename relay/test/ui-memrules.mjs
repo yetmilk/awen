@@ -33,22 +33,22 @@ const saved = async () => (await creply({ t: 'mem_get' })).text;
 const DOC = `# 通用
 
 关于我
-- 我是刘在成，主要在手机上用 Awen。代码都交给 AI 写，我不自己写。
+- 我是林小明，常用 Awen 记录灵感。喜欢整理笔记。
 - 产品叫 Awen，跟我说话、开事项都用这个名字。
 
 汇报
-- 先说结论，简单版控制在 300 字左右；长文放进仓库，给我路径。
-- 报数字时注明是几点的数据。没核实的，就直说没核实。
+- 先说结论，摘要最好不超过两段；详情另附文档。
+- 报数字时注明来源。未确认的单独列出。
 
 Awen 的默认做法（可以改、可以删）
 - 在等外部条件（构建、审核、别人回复）时不催。
 - 回复和汇报一律用中文，执行 AI 也一样。（12-18）
-- wf 相关的改动不用跑很重的测试，简单跑一下就行。（12-18）
+- 示例项目改完跑基础测试。（12-18）
 - 事项做完一定要跟我说一声，不能悄悄结束没回音。（12-18）（12-18）
 
 # 项目：errand
 - 默认终点：上线
-- 部署只用 deploy/deploy.sh，不用 scp / rsync 往服务器拷文件。`;
+- 发布时使用项目自带脚本。`;
 await creply({ t: 'mem_set', text: DOC });
 
 const C = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -111,10 +111,10 @@ try {
   await sleep(200);
   check(await ev(`!!document.querySelector('#mem-rules .mr-ed textarea') && document.activeElement === document.querySelector('#mem-rules .mr-ta')`), '点一条：就地变成输入框，光标在里面');
   await shot('out/memrules-phone-edit.png');
-  await ev(`(() => { const t = document.querySelector('#mem-rules .mr-ta'); t.value = '报数字时注明是几点的数据，没核实的直说。'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+  await ev(`(() => { const t = document.querySelector('#mem-rules .mr-ta'); t.value = '报数字时注明来源，没核实的直说。'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
   await key('Enter');
-  let t = await waitSaved((s) => s.includes('- 报数字时注明是几点的数据，没核实的直说。'), '回车保存');
-  if (t) check(t.split('\n').length === DOC.split('\n').length && t.includes('关于我\n- 我是刘在成'), '回车：只改了那一行，其余原样');
+  let t = await waitSaved((s) => s.includes('- 报数字时注明来源，没核实的直说。'), '回车保存');
+  if (t) check(t.split('\n').length === DOC.split('\n').length && t.includes('关于我\n- 我是林小明'), '回车：只改了那一行，其余原样');
   await sleep(300);
   check(await ev(`!document.querySelector('#mem-rules .mr-ed') && /已保存/.test(document.getElementById('mr-status').textContent)`), '存完回到列表，显示“已保存”', await ev(`document.getElementById('mr-status')?.textContent`));
 
@@ -128,7 +128,7 @@ try {
 
   // 4. “算我的”
   await ev(`${row('wf 相关')}.querySelector('[data-mr="mine"]').click(); 1`);
-  t = await waitSaved((s) => s.includes('- wf 相关的改动不用跑很重的测试，简单跑一下就行。\n'), '“算我的”去掉日期');
+  t = await waitSaved((s) => s.includes('- 示例项目改完跑基础测试。\n'), '“算我的”去掉日期');
   check(await ev(`document.querySelectorAll('#mem-rules .mr-aw').length`) === 2, '“算我的”之后标签少一个');
 
   // 5. 删一条，再撤销
@@ -189,12 +189,12 @@ try {
   await ev(`location.reload(); 1`);
   await sleep(2200);
   check(await ev(`document.body.classList.contains('desk') && !!document.querySelector('.sg-nav') && document.querySelectorAll('#mem-rules .mr-it').length > 5`), '电脑端：左边设置分类 + 右边分条列表');
-  await ev(`(() => { const from = ${row('产品叫 Awen')}; const to = ${row('我是刘在成')}; const dt = new DataTransfer();
+  await ev(`(() => { const from = ${row('产品叫 Awen')}; const to = ${row('我是林小明')}; const dt = new DataTransfer();
     from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
     to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
     to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     from.dispatchEvent(new DragEvent('dragend', { bubbles: true })); return 1; })()`);
-  await waitSaved((s) => s.includes('关于我\n- 产品叫 Awen，跟我说话、开事项都用这个名字。\n- 我是刘在成'), '拖动：“产品叫 Awen”挪到第一条');
+  await waitSaved((s) => s.includes('关于我\n- 产品叫 Awen，跟我说话、开事项都用这个名字。\n- 我是林小明'), '拖动：“产品叫 Awen”挪到第一条');
   await ev(`(() => { const r = ${row('报数字时')}; r.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); return 1; })()`);
   await shot('out/memrules-desk.png');
   check(!errs.length, '页面没有脚本报错', errs.join('\n---\n'));

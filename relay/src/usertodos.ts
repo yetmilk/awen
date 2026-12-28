@@ -224,10 +224,15 @@ export class UserTodos {
     if (i < 0) throw new Error('没有这条待办（可能已经删了）');
     const p = cleanPatch(raw);
     if ('title' in p && !p.title) throw new Error('title 不能为空');
+    const was = s.todos[i].taskId;
     s.todos[i] = apply(s.todos[i], p, now);
     this.save(acc);
-    return s.todos[i];
+    const x = s.todos[i];
+    if (x.taskId && x.taskId !== was) this.onTask?.(acc, x);
+    return x;
   }
+  /** 待办关联上了事项（转成事项、手动关联都算） */
+  onTask?: (acc: string, x: TodoItem) => void;
   setDone(acc: string, id: string, done: boolean, now = Date.now()): TodoItem {
     const s = this.mut(acc);
     const x = s.todos.find(y => y.id === String(id));
@@ -495,7 +500,7 @@ export type TodoDeps = {
   /** 这一轮用户最新那条消息（Awen 记下的待办从这条聊天来） */
   chatSeq?: number;
   /** 一条待办做完了 / 前置有变化：交给叫醒（todowake.ts） */
-  event?: (text: string) => void;
+  event?: (text: string, added?: string) => void;
 };
 
 function toolPatch(a: Record<string, unknown>, d: TodoDeps): Record<string, unknown> {
@@ -594,7 +599,7 @@ export function todoOp(store: UserTodos, acc: string, msg: TodoOp, d: TodoDeps &
     case 'add':
       x = store.add(acc, (m.item ?? {}) as Record<string, unknown>, d.now);
       // 你在待办页丢进来一条：交给叫醒，Awen 来排
-      d.event?.(`用户在待办页加了一条：${x.id}「${x.title}」`);
+      d.event?.(`用户在待办页加了一条：${x.id}「${x.title}」`, x.title);
       break;
     case 'update': {
       const patch = { ...((m.patch ?? {}) as Record<string, unknown>) };

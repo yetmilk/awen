@@ -1,4 +1,4 @@
-// 推送分两档（relay/src/unreadpush.ts、devicepush.ts）：等你处理的（工人 / 事项在等你）单独推、level=ask，不合进未读；
+// 推送分两档（relay/src/unreadpush.ts、devicepush.ts）。12-21 推送收口（pushpolicy.ts）后工人停下等你不再推送（ask 档的待你处理 / 待办见 e2e-pushscope.mjs）；
 // App 设置页“发一条测试通知”（push-ws 上的 {t:'test'}）只发给这台设备、level=ask，10 秒内只发一次。
 // 用法（在仓库根目录）：node relay/test/e2e-pushlevel.mjs relay
 import { spawn } from 'node:child_process';
@@ -68,10 +68,8 @@ try {
   await waitFor((m) => m.t === 'run' && m.sessionId === W, '工人开始');
   agent.send(JSON.stringify({ t: 'event', sessionId: W, event: { kind: 'status', state: 'running' } }));
   agent.send(JSON.stringify({ t: 'event', sessionId: W, event: { kind: 'status', state: 'idle' } }));
-  const pw = await waitPush(p1, (x) => x.tag === `s:${W}`, '等你处理的推送');
-  check(pw.level === 'ask', '等你处理的推送：level=ask', JSON.stringify(pw));
-  check(pw.title !== 'Awen' && !/条未读/.test(pw.title) && pw.url === `/#/s/${W}`, '照原文单独推，不合进未读', JSON.stringify(pw));
-  check(!pw.lines && pw.count == null, '等你处理的不带汇总几行 / 条数', JSON.stringify(pw));
+  await sleep(1200);
+  check(!p1.pushes.some((x) => x.tag === `s:${W}`), '工人停下等你：不再推送（推送收口）', JSON.stringify(p1.pushes));
 
   // 测试通知：只发给发请求的那台
   const n2 = p2.pushes.length;

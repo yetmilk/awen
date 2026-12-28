@@ -165,7 +165,7 @@ class AgentHost {
     clearTimeout(this.timers.connect);
     if (s.trial && s.trial.version === version) {
       this.timers.connect = setTimeout(() => {
-        if (this.child === child && !(this.status && this.status.online)) this.revert(`新版本 ${version} 启动后 ${Math.round(this.t.connectTimeout / 1000)} 秒还没连上服务器`);
+        if (this.child === child && !(this.status && (this.status.online || this.status.unbound))) this.revert(`新版本 ${version} 启动后 ${Math.round(this.t.connectTimeout / 1000)} 秒还没连上服务器`);
       }, this.t.connectTimeout);
     }
   }
@@ -193,6 +193,10 @@ class AgentHost {
         for (const [k, v] of Object.entries(patch)) { if (v == null) delete this.o.env[k]; else this.o.env[k] = v; }
       } catch (err) { ok = false; error = err.message; }
       try { this.child && this.child.send({ t: 'app_reply', id: m.id, ok, ...(error ? { error } : {}) }); } catch {}
+      return;
+    }
+    if (m.t === 'app_release') {
+      try { this.o.onAppRelease && this.o.onAppRelease(m); } catch {}
       return;
     }
     if (m.t === 'status') {
@@ -279,7 +283,7 @@ class AgentHost {
    * 见 agent/src/shutdown.ts）；旧版不认 quit、没回应、超时还没退，就把它连同整棵子进程树强制结束（proctree.js）。
    * 不能直接 child.kill()：Windows 上那是 TerminateProcess，接活程序的退出处理一行都跑不到，Claude Code 开的命令全成孤儿。
    */
-  terminate(child, why) {
+  terminate(child, why, handoff = false) {
     const live = () => child.exitCode === null && child.signalCode === null;
     if (!child || !live()) return Promise.resolve();
     return new Promise((resolve) => {
@@ -300,22 +304,36 @@ class AgentHost {
       const id = ++this.seq;
       // 回复“未知请求”（旧版接活程序）：马上强制结束；回复好了：等它自己退
       this.waiting.set(id, { resolve: () => {}, reject: () => force() });
-      try { child.send({ t: 'quit', why, id }); } catch { this.waiting.delete(id); force(); }
+      try { child.send({ t: 'quit', why, id, handoff }); } catch { this.waiting.delete(id); force(); }
     });
   }
 
   /** 停止（App 退出时）：请它收尾退出，最多等 quit 毫秒，之后整棵树强制结束 */
-  stop() {
+  stop({ handoff = false } = {}) {
     this.stopped = true;
     for (const k of Object.keys(this.timers)) clearTimeout(this.timers[k]);
     const child = this.child;
     if (!child) return Promise.resolve();
-    return this.terminate(child, '桌面 App 退出');
+    return this.terminate(child, handoff ? '桌面 App 更新' : '桌面 App 退出', handoff);
   }
 
-  restart() {
-    if (this.child) void this.terminate(this.child, '桌面 App 重启 Awen 电脑端');
+  restart({ handoff = true } = {}) {
+    if (this.child) void this.terminate(this.child, '桌面 App 重启 Awen 电脑端', handoff);
     else if (!this.stopped) this.spawn();
+  }
+
+  /** 系统唤醒 / 网络恢复：通知运行中的 agent 立即探活或重连；若正处于重启退避等待则提前拉起 */
+  reconnect(reason = 'wake') {
+    if (this.stopped) return;
+    if (!this.child && this.timers.restart) {
+      clearTimeout(this.timers.restart);
+      this.timers.restart = null;
+      this.spawn();
+      return;
+    }
+    if (this.child && this.child.connected) {
+      void this.request({ t: 'reconnect', reason }, 5000).catch(() => {});
+    }
   }
 }
 

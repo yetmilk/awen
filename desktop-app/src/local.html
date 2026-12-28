@@ -126,6 +126,14 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
 .ac-ok,.ac-clip,.ac-applied{background:#E2EDE6;border:1px solid #C5DDCF;border-radius:10px;padding:10px 12px;font-size:12px;margin:8px 0}
 .ac-ok b,.ac-applied b{display:block;font-size:13px}
 .ac-clip{display:flex;gap:10px;align-items:center}.ac-clip .grow{flex:1;min-width:0}.ac-clip b{display:block;font-size:13px}
+/* 收进主窗口（local-embedbar.js）：顶上一条返回，内容居中 */
+.emb-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;height:52px;padding:0 20px;background:#F4EFE4;border-bottom:1px solid #E8DFCD;-webkit-app-region:drag}
+body.embed-mac .emb-bar{padding-left:88px}
+.emb-back{border:0;background:#FFFDF8;color:#2F5D4D;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer;-webkit-app-region:no-drag;box-shadow:0 1px 2px rgba(26,56,46,.08)}
+.emb-back:hover{background:#EEF3EF}
+.emb-t{color:#6E7972;font-size:12px}
+body.embed header,body.embed main{max-width:600px;margin-left:auto;margin-right:auto}
+body.embed header{padding-top:18px;-webkit-app-region:no-drag}
 </style>
 </head>
 <body>
@@ -162,6 +170,7 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
       <div class="err" id="ddErr" hidden></div>
       <p class="muted" id="ddHint"></p>
       <button class="btn" data-act="ddApply" id="ddApply" disabled>下一步</button>
+      <p class="muted wizard-only" style="text-align:center">选好点“下一步”，就会出现接电脑用的 6 位数。</p>
     </div>
   </section>
 
@@ -174,7 +183,7 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
     <div class="card">
       <h2>你有 Awen 账号吗？</h2>
       <p class="muted">接上以后，你在手机上跟 Awen 说的事，就由这台电脑上的执行 AI 来做。</p>
-      <button class="ac-tile" data-go="pairing"><span class="ac-ic">👤</span><span class="grow"><b>有账号</b><span class="muted">手机扫码、配对码、安装码或账号密码接上这台电脑</span></span><span class="ac-arr">›</span></button>
+      <button class="ac-tile" data-go="pairing"><span class="ac-ic">👤</span><span class="grow"><b>有账号</b><span class="muted">点这里出 6 位数，填到网页聊天的卡片上就接好了；也能扫码、用账号密码</span></span><span class="ac-arr">›</span></button>
       <button class="ac-tile" data-go="invite"><span class="ac-ic">✉️</span><span class="grow"><b>还没有，但我有邀请链接</b><span class="muted">在这里直接注册，注册完这台电脑一起接上</span></span><span class="ac-arr">›</span></button>
       <button class="ac-tile" data-go="apply"><span class="ac-ic">🙋</span><span class="grow"><b>还没有，也没有邀请</b><span class="muted">Awen 现在是邀请制，在这里申请使用</span></span><span class="ac-arr">›</span></button>
     </div>
@@ -242,22 +251,19 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
 
   <!-- 配对 -->
   <section id="p-pairing" hidden>
-    <button class="back ac-back wizard-only" data-go="account">‹ 换一种</button>
     <div class="card">
       <h2>把这台电脑接到你的 Awen</h2>
-      <p class="muted">接上以后，你在手机上跟 Awen 说的事，就由这台电脑上的执行 AI 来做。</p>
-      <label class="lb">这台电脑叫什么（手机上显示）</label>
-      <input type="text" id="machineName" maxlength="40">
       <div class="tabs" id="pairTabs">
-        <button data-tab="code" class="on">手机扫码 / 配对码</button>
+        <button data-tab="code" class="on">6 位数 / 扫码</button>
         <button data-tab="invite">安装码</button>
         <button data-tab="login">账号密码</button>
       </div>
       <div data-pane="code">
-        <img class="qr" id="qr" alt="">
         <div class="code" id="code">······</div>
-        <p class="muted" style="text-align:center">在 Awen 聊天里「把电脑接进来」那张卡上填这 6 位数，或者用手机相机扫码；<br>在“设置 → 电脑 → 添加电脑”里填也行，填完在手机上确认。<span class="link" data-act="newCode">换一个</span></p>
-        <p class="muted" style="text-align:center" id="pairWait">等手机确认…</p>
+        <p class="muted" style="text-align:center"><span id="pairWait">等你填数…</span> · <span class="link" data-act="newCode">换一个</span></p>
+        <p style="text-align:center">把这 6 位数填到 Awen 聊天里「把电脑接进来」那张卡上</p>
+        <img class="qr" id="qr" alt="">
+        <p class="muted" style="text-align:center">也可以用手机相机扫码，或者在“设置 → 电脑 → 添加电脑”里填。<br>这页收起来也没关系，数字照样有效；再点一下 Awen 的图标就能回到这里。</p>
       </div>
       <div data-pane="invite" hidden>
         <p class="muted">在手机网页“设置 → 电脑 → 添加电脑 → 一行命令安装”里生成的 10 位安装码。</p>
@@ -270,9 +276,12 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
         <button class="btn" data-act="login">登录并添加这台电脑</button>
       </div>
       <div class="err" id="pairErr" hidden></div>
+      <label class="lb">这台电脑叫什么（手机上显示）</label>
+      <input type="text" id="machineName" maxlength="40">
       <p class="muted">服务器：<span id="server"></span></p>
-      <p class="muted wizard-only"><span class="link" data-act="viewOnly">只在这台电脑上看看，不让 Awen 用它干活</span></p>
     </div>
+    <button class="ac-tile wizard-only" data-go="account"><span class="ac-ic">✉️</span><span class="grow"><b>还没有 Awen 账号？</b><span class="muted">有邀请链接就在这里注册，没有就在这里申请</span></span><span class="ac-arr">›</span></button>
+    <p class="muted wizard-only" style="text-align:center"><span class="link" data-act="viewOnly">只在这台电脑上看看，不让 Awen 用它干活</span></p>
   </section>
 
   <!-- 环境：运行环境 + Git + 各家命令行（平级，没装只是“—”；接哪家才要装哪家） -->
@@ -345,12 +354,14 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
       <div class="row" data-go="env"><div class="grow"><b>运行环境</b><span class="muted" id="hEnv">Git、各家命令行</span></div><span class="link">检查 ›</span></div>
       <div class="row" data-go="update"><div class="grow"><b>版本</b><span class="muted" id="hVersion"></span></div><span class="link">›</span></div>
       <div class="row"><div class="grow"><b>开机自动启动</b><span class="muted">登录后在后台待命，不弹窗口</span></div><label class="switch"><input type="checkbox" id="autostart"><span></span></label></div>
+      <div class="row"><div class="grow"><b>防止电脑休眠</b><span class="muted">待命时保持系统不休眠，避免掉线（不影响息屏）</span></div><label class="switch"><input type="checkbox" id="keepAwake" checked><span></span></label></div>
       <div class="row"><div class="grow"><b>日志</b><span class="muted">出问题时把这个文件夹发给管理员</span></div><span class="link" data-act="openLogs">打开 ›</span></div>
     </div>
     <div class="note" id="gitHosted" hidden>这台电脑用源码版 Awen 电脑端（<span id="gitDir"></span>），由 Awen 启动和管理：以前它单独在后台开机自启，现在只有 Awen 在跑它。关窗口不停，托盘里点“退出”才停。</div>
     <div class="err" id="hEvent" hidden></div>
     <button class="btn" data-act="openWeb">打开 Awen 网页</button>
-    <button class="btn danger pkg-only" data-act="unpair">解除配对（Awen 不再用这台电脑）</button>
+    <button class="btn" id="hRebind" data-go="pairing" hidden>接到一个账号</button>
+    <button class="btn danger" data-act="unpair">断开当前账号</button>
   </section>
 
   <!-- 只看网页 -->
@@ -388,5 +399,6 @@ pre.log{background:#121C17;color:#ddd;font:11px/1.5 Menlo,Consolas,monospace;pad
 <script src="local-update.js"></script>
 <script src="local-account.js"></script>
 <script src="local-ui.js"></script>
+<script src="local-embedbar.js"></script>
 </body>
 </html>

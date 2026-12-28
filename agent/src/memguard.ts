@@ -235,7 +235,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal) =>
 export function hogsText(st: Pick<MemStatus, 'top' | 'workers'>): string {
   const parts: string[] = [];
   if (st.top?.length) parts.push(`占内存最多：${st.top.map((g) => `${g.name}${g.count > 1 ? `（${g.count} 个进程）` : ''} ${fmtMem(g.bytes)}`).join('、')}`);
-  if (st.workers?.length) parts.push(`工人占用：${st.workers.map((w) => `「${w.label}」${fmtMem(w.bytes)}`).join('、')}`);
+  if (st.workers?.length) parts.push(`事项占用：${st.workers.map((w) => `「${w.label}」${fmtMem(w.bytes)}`).join('、')}`);
   return parts.join('；');
 }
 
@@ -245,9 +245,9 @@ export function memStatusText(st: MemStatus): string {
   const lv = st.level ?? 'ok';
   const head =
     lv === 'critical'
-      ? `内存严重不足：${base}（低于 ${fmtMem(st.criticalBytes ?? 0)}），新工人排队、自动回收空闲 Unity`
+      ? `内存严重不足：${base}（低于 ${fmtMem(st.criticalBytes ?? 0)}），新开的事项排队、自动回收空闲 Unity`
       : lv === 'pause'
-        ? `内存快耗尽：${base}（低于兜底线 ${fmtMem(st.pauseBytes ?? 0)}），新工人排队、自动回收空闲 Unity`
+        ? `内存快耗尽：${base}（低于兜底线 ${fmtMem(st.pauseBytes ?? 0)}），新开的事项排队、自动回收空闲 Unity`
         : lv === 'warn'
           ? `内存偏紧：${base}`
           : base;
@@ -423,5 +423,5 @@ export function alertText(level: MemLevel, st: MemStatus, freed: string[] = []):
   const hogs = hogsText(st);
   const head = `整机内存快耗尽：可用只剩 ${fmtMem(st.avail)}（兜底线 ${fmtMem(st.pauseBytes ?? 0)}${level === 'critical' ? '，已经很危险' : ''}）`;
   const did = freed.length ? `系统已自动关掉空闲的 Unity：${freed.join('、')}；` : '';
-  return `${head}。${did}新工人先排队，内存回来后自动开始。资源由系统自动管理，你照常干活，不用自己去关程序或查内存${hogs ? `（${hogs}）` : ''}`;
+  return `${head}。${did}新开的事项先排队，内存回来后自动开始。资源由系统自动管理，你照常干活，不用自己去关程序或查内存${hogs ? `（${hogs}）` : ''}`;
 }

@@ -28,7 +28,7 @@ git(seed, 'push', '-q', 'origin', 'main');
 git(tmp, 'clone', '-q', '-b', 'main', origin, clone);
 
 // selfupdate 在加载时读 ERRAND_SELFUPDATE_REPO：上面设好环境变量后再加载
-const { selfUpdate, AGENT_DIR } = await import('./selfupdate');
+const { selfUpdate, AGENT_DIR, idleMaxMs } = await import('./selfupdate');
 
 // “有新版本”那条会写 agent/.local/update-from（更新守护用）：测试前有就留着，没有就删掉
 const marker = path.join(AGENT_DIR, '.local', 'update-from');
@@ -104,4 +104,49 @@ test('等空闲等到了、期间没有新提交：不多拉，照常重启', as
   assert.ok(exited);
   assert.equal(git(clone, 'rev-parse', 'HEAD'), v);
   assert.ok(!log.some((l) => /重启前再拉一次/.test(l)), log.join('\n'));
+});
+
+test('等空闲默认半小时，非法配置回退，允许设成零', (context) => {
+  const previous = process.env.ERRAND_RESTART_IDLE_MAX_MS;
+  context.after(() => {
+    if (previous == null) delete process.env.ERRAND_RESTART_IDLE_MAX_MS;
+    else process.env.ERRAND_RESTART_IDLE_MAX_MS = previous;
+  });
+  delete process.env.ERRAND_RESTART_IDLE_MAX_MS;
+  assert.equal(idleMaxMs(), 1_800_000);
+  for (const raw of [' ', '-1', 'abc', 'Infinity']) {
+    process.env.ERRAND_RESTART_IDLE_MAX_MS = raw;
+    assert.equal(idleMaxMs(), 1_800_000);
+  }
+  process.env.ERRAND_RESTART_IDLE_MAX_MS = '0';
+  assert.equal(idleMaxMs(), 0);
+});
+
+test('隔离进程：持续忙时自动更新到期限就打断并退出，不再额外等总管', () => {
+  const target = push('5');
+  const output = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+    import { selfUpdate } from './src/selfupdate.ts';
+    import assert from 'node:assert/strict';
+    let waitingAt, cuts = 0;
+    await selfUpdate({
+      idle: () => false, supIdle: () => false,
+      report(phase, text) {
+        if (phase === 'waiting_idle') waitingAt = Date.now();
+        console.log(phase, text);
+      },
+      interruptWorkers() {
+        assert.ok(Date.now() - waitingAt >= 150);
+        return ++cuts;
+      },
+      warnTerminals: () => 0,
+      exit() { assert.equal(cuts, 1); console.log('isolated-exit'); process.exit(0); },
+    });
+  `], {
+    cwd: AGENT_DIR, encoding: 'utf8', timeout: 15_000,
+    env: { ...process.env, ERRAND_SELFUPDATE_REPO: clone, ERRAND_RESTART_IDLE_MAX_MS: '150', ERRAND_RESTART_SUP_GRACE_MS: '90000' },
+  });
+  assert.match(output, /waiting_idle.*到时强制重启/);
+  assert.match(output, /restarting.*等待空闲已到上限/);
+  assert.match(output, /isolated-exit/);
+  assert.equal(git(clone, 'rev-parse', 'HEAD'), target);
 });

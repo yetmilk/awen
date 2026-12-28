@@ -20,8 +20,8 @@ export function noteWorkerActivity(sessionId: string, at = Date.now()): void {
 }
 
 /** 工人最后一次有动作的时间 */
-export function workerLastAt(s: { id: string; updatedAt?: number }): number {
-  return Math.max(s.updatedAt ?? 0, seen.get(s.id) ?? 0);
+export function workerLastAt(s: { id: string; updatedAt?: number; workerAt?: number }): number {
+  return Math.max(s.workerAt ?? s.updatedAt ?? 0, seen.get(s.id) ?? 0);
 }
 
 /** 只给测试用 */

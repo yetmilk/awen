@@ -104,7 +104,7 @@ try {
   pc.send(JSON.stringify({ t: 'net', net: { ok: true, at: Date.now(), ip: '38.1.1.1', loc: 'US', source: 'probe' } }));
   await sleep(600);
   const chip2 = await js(`document.querySelector('#sup-chat .cur-mchip')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`);
-  check(/当前电脑：\s*家里台式机/.test(chip2) && !/网络不可用/.test(chip2), '恢复后不再显示网络不可用', chip2);
+  check(/(当前电脑：)?\s*家里台式机/.test(chip2) && !/网络不可用/.test(chip2), '恢复后不再显示网络不可用', chip2);
   // 只有 OpenAI / Codex 不通：照常在线，侧栏标“OpenAI / Codex 不可用”，设置里写明原因
   const at = Date.now();
   pc.send(JSON.stringify({ t: 'net', net: { ok: true, at, ip: '38.1.1.1', loc: 'US', source: 'probe', engines: [

@@ -15,7 +15,7 @@ const SET_DESK_MQ = matchMedia('(min-width: 1100px)');
 const setFlat = () => !EMBED && !SET_DESK_MQ.matches;
 
 /** 手机上这些页的上一级直接是设置首页（电脑端仍按 SETTINGS_PARENT） */
-const SETTINGS_FLAT_PARENT = { models: '', swap: '', peer: '', memory: '', wakes: '', hooks: '', prefs: '', rules: '', feedback: '', notes: '', account: '', security: '', work: '', model: '' };
+const SETTINGS_FLAT_PARENT = { models: '', swap: '', peer: '', memory: '', wakes: '', delegate: '', hooks: '', prefs: '', rules: '', feedback: '', notes: '', account: '', security: '', work: '', model: '' };
 
 /** 额度简写：5 小时 42% · 周 18% */
 function setQuotaText(m) {
@@ -67,14 +67,16 @@ function settingsMobileHome(st, me) {
       setLinkV('models', '模型账号', 'globe', esc(setAccSummary())) +
       setLinkV('model', 'AI 模型和分工', 'tool', '各类活用哪个模型、思考强度、分工建议') +
       setLinkV('swap', '模型用不了时换谁', 'refresh', '没额度、断线时先问你还是自动换')),
-    setGroup('个性化', setLinkV('memory', '我的规矩', 'read', 'Awen 和执行 AI 照着办事的一份短文') +
+    setGroup('个性化', setLinkV('memory', '我的规矩', 'read', 'Awen 照着办事的一份短文') +
+      `<button type="button" class="row sg-row sg-tap sg-link sg-btnrow" data-action="voiceprint-open"><span class="sg-icon">${ic('chat')}</span><div class="row-main"><div class="sg-title">通话声纹</div><div class="sg-sub">录一句固定声纹，通话接通即认你、防旁边人声误收</div></div><span class="sg-chev">${ic('right')}</span></button>` +
       setLinkV('wakes', '自动唤醒', 'alarm', '到点叫 Awen 起来办事：排待办、提醒、回头看', window.wkCount?.() ?? '') +
-      setLinkV('work', 'AI 怎么干活', 'edit', '上线前问不问你、改进建议、Awen 在哪台电脑')),
+      setLinkV('delegate', '我的代表', 'users', '别人在飞书里直接找你的 Awen 干活', window.AwenDelegates?.count() ?? '') +
+      setLinkV('work', 'AI 怎么干活', 'edit', '上线前问不问你、Awen 在哪台电脑')),
     setGroup('电脑与项目', setLinkV('pcs', '电脑与额度', 'monitor', esc(pcSub)) +
       setLinkV('projects', '项目', 'folder', projects.length ? `${projects.length} 个 · ${esc(projects.slice(0, 3).map((p) => gistText(p.name, 10)).join('、'))}` : '添加项目')),
     setGroup('', settingsLink('notify', '通知', 'bell', '<span data-nslot="pushsum">手机和电脑怎么提醒你</span>', '<span data-nslot="pushwarn"></span>')),
     setGroup('隐私与安全', setLinkV('security', '远程终端和接入令牌', 'key', '谁能远程开终端、每台电脑的令牌') +
-      setLinkV('hooks', '外部接入', 'key', '给飞书机器人、小脚本一个地址，往收件箱推东西', window.ibHookCount?.() ?? '') +
+      setLinkV('hooks', '外部接入', 'key', '给别的软件、小脚本一个地址，往收件箱推东西', window.ibHookCount?.() ?? '') +
       setLinkV('peer', '跨账号协作', 'users', '授权成员用你的模型，查看或撤销')),
     isAdmin ? setGroup('管理', setLinkV('members', '成员与申请', 'users', st.members ? `${st.members.length} 人 · 使用申请、邀请` : '使用申请、邀请和管理成员')) : '',
     setGroup('关于', setLinkV('version', '版本与更新', 'install', 'Awen 的版本', webStale() ? warnTxt('可刷新') : '') +
@@ -95,7 +97,8 @@ const SG_INDEX = [
   ['AI 模型和分工', '分工 各类活 默认模型 思考强度 调研 推荐 事项执行 整理记忆', 'tool', 'model'],
   ['模型用不了时换谁', '没额度 断线 自动换 接手 限额', 'refresh', 'swap'],
   ['我的规矩', '规矩 偏好 记忆 默认终点', 'read', 'memory'],
-  ['AI 怎么干活', '上线 合并 先问我 改进建议 复盘 在哪台电脑', 'edit', 'work'],
+  ['通话声纹', '声纹 语音 通话 固定声纹 噪音 防误收 录音', 'chat', '', 'voiceprint-open'],
+  ['AI 怎么干活', '上线 合并 先问我 在哪台电脑', 'edit', 'work'],
   ['电脑与额度', '电脑 额度 用量 内存 硬盘 版本 更新 电脑端', 'monitor', 'pcs'],
   ['添加电脑', '配对码 接入 新电脑', 'plus', 'add'],
   ['项目', '项目 添加项目 简介', 'folder', 'projects'],
@@ -107,6 +110,7 @@ const SG_INDEX = [
   ['版本与更新', '版本 更新 刷新 app 安装包', 'install', 'version'],
   ['更新公告', '公告 更新了啥', 'list', 'notes'],
   ['自动唤醒', '定时 唤醒 叫醒 提醒 闹钟 回头看 每天', 'alarm', 'wakes'],
+  ['我的代表', '代表 飞书 机器人 bot 别人 同事 权限 托管', 'users', 'delegate'],
   ['外部接入', '收件箱 webhook 飞书 机器人 令牌 接入 推送 脚本', 'key', 'hooks'],
   ['反馈问题', '反馈 bug 毛病 出错', 'chat', 'feedback'],
 ];
