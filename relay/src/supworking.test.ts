@@ -67,6 +67,7 @@ test('前端 app.js 的 supWorking：仅 replyingUser 为真时显示「Awen 在
   const match = APP_JS.match(/function supWorking\(\) \{[\s\S]*?\n\}/);
   assert.ok(match, '应能在 relay/public/app.js 中找到 supWorking()');
   let workingEl: { removed?: boolean; html: string } | null = null;
+  const workingHtml = () => workingEl?.html;
   const tl = {
     scrollTop: 0,
     scrollHeight: 100,
@@ -103,7 +104,7 @@ test('前端 app.js 的 supWorking：仅 replyingUser 为真时显示「Awen 在
   // 用户消息轮：running=true, replyingUser=true → 显示「Awen 在想…」
   S.supervisor = { running: true, replyingUser: true };
   supWorking();
-  assert.ok(workingEl && workingEl.html.includes('Awen 在想…'), '用户轮应显示「Awen 在想…」');
+  assert.ok(workingHtml()?.includes('Awen 在想…'), '用户轮应显示「Awen 在想…」');
 
   // 切回纯后台轮：running=true, replyingUser=false → 立即移除
   S.supervisor = { running: true, replyingUser: false };
@@ -113,7 +114,7 @@ test('前端 app.js 的 supWorking：仅 replyingUser 为真时显示「Awen 在
   // 兼容旧状态（未带 replyingUser）：退回 running
   S.supervisor = { running: true };
   supWorking();
-  assert.ok(workingEl && workingEl.html.includes('Awen 在想…'), '缺省 replyingUser 时兼容旧 running');
+  assert.ok(workingHtml()?.includes('Awen 在想…'), '缺省 replyingUser 时兼容旧 running');
 
   // 结束：running=false, replyingUser=false → 移除
   S.supervisor = { running: false, replyingUser: false };

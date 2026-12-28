@@ -206,6 +206,7 @@ test('LiveKitCallSession 零注册声纹与防误打断：首句建锚、旁人/
 
   // 2. 本地可控火山流式 TTS 服务（可挂起以便测播报期插话/旁人）
   let ttsRelease: (() => void) | null = null;
+  const releaseTts = () => ttsRelease?.();
   let ttsHoldSecondChunk = false;
   const ttsSrv = http.createServer(async (req, res) => {
     for await (const _ of req) {}
@@ -354,7 +355,7 @@ test('LiveKitCallSession 零注册声纹与防误打断：首句建锚、旁人/
     timings.markAwenFirst(d1.roundId, 'stream');
     sess.onVoiceStream({ voiceTurnId: d1.turnId, roundId: d1.roundId, text: '现在线上一切正常，部署版本都是最新的。' });
     sess.onSupMsg({ voiceTurnId: d1.turnId, text: '现在线上一切正常，部署版本都是最新的。' });
-    for (let i = 0; i < 40 && anySess.state !== 'speaking'; i++) await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 40 && String(anySess.state) !== 'speaking'; i++) await new Promise((r) => setTimeout(r, 15));
     assert.equal(anySess.state, 'speaking', '第一轮应正常流式出声进入 speaking');
     assert.ok(capturedFrames >= 1, '应已推送流式 PCM 音频帧');
 
@@ -378,12 +379,12 @@ test('LiveKitCallSession 零注册声纹与防误打断：首句建锚、旁人/
 
     // 让第二轮正常出声结束（释放 TTS）
     ttsHoldSecondChunk = false;
-    ttsRelease?.();
+    releaseTts();
     const d2 = delivered[1];
     timings.markAwenFirst(d2.roundId, 'stream');
     sess.onVoiceStream({ voiceTurnId: d2.turnId, roundId: d2.roundId, text: '好的，我这就帮你查。' });
     sess.onSupMsg({ voiceTurnId: d2.turnId, text: '好的，我这就帮你查。' });
-    for (let i = 0; i < 60 && anySess.state !== 'listening'; i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 60 && String(anySess.state) !== 'listening'; i++) await new Promise((r) => setTimeout(r, 20));
     timings.markAwenDone(d2.roundId, { ok: true, engine: 'gemini', model: 'gemini-4-carbon-low', warm: true, continued: true });
     assert.equal(anySess.state, 'listening', '第二轮播完后应回到 listening');
 
@@ -428,7 +429,7 @@ test('LiveKitCallSession 零注册声纹与防误打断：首句建锚、旁人/
     await sess.close('user_leave');
     assert.equal(speakerMgr.hasAnchor('acc-sv', 'awen-sv-room'), false, '挂断后应立即清空该通电话的声纹锚点');
   } finally {
-    ttsRelease?.();
+    releaseTts();
     await sess?.close('cleanup').catch(() => {});
     ttsSrv.closeAllConnections?.();
     ttsSrv.close();

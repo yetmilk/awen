@@ -84,7 +84,7 @@ test('habitsRetryMs：连续失败按 1h -> 2h -> 4h -> 8h 指数退避封顶', 
 
 test('deriveTaskState：已划掉待处理卡片的事项落入 parked（不归 Awen 持球），新一轮执行完成后恢复正常', () => {
   const mkTask = (dismissed?: { at: number; finishedAt?: number }): TaskInfo => ({
-    id: 't1', no: 15, title: '盗宝狼王', project: 'MyGame', status: 'in_progress', direct: true,
+    id: 't1', no: 15, createdBy: 'user', title: '盗宝狼王', project: 'MyGame', status: 'in_progress', direct: true,
     createdAt: NOW - 10_000, updatedAt: NOW - 5000, sessionIds: ['s1'],
     handoff: { endpoint: 'local', by: 'worker', at: NOW - 9000, text: '只在本地做完' },
     workLog: { actions: [], ...(dismissed ? { dismissed } : {}) },

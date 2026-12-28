@@ -14,7 +14,7 @@ import { fenceTag } from '../../shared/fence';
 
 // 别人的 Awen 借这台电脑跑一轮：提示和工具跟本机 Awen 同一份、隔离照协作（只订阅、空目录、只放行 errand 工具）、报错脱敏
 
-test('工具：聊天轮是 Awen 自己那套（没说“记住”就没有 remember），只读判断轮没有工具；回看规矩、整理记忆不借', () => {
+test('工具：聊天轮是 Awen 自己那套（没说“记住”就没有 remember），只读判断和回看规矩没有工具；整理和提取记忆不借', () => {
   const user = peerAwenSpec({ trigger: 'user' });
   const names = user.tools.map((t) => t.name);
   assert.ok(names.includes('post_message') && names.includes('create_task') && names.includes('list_tasks'), names.join(','));
@@ -22,8 +22,8 @@ test('工具：聊天轮是 Awen 自己那套（没说“记住”就没有 reme
   for (const n of names) assert.ok(!['read_file', 'list_files', 'apply_patch', 'run_test', 'submit_memory', 'submit_prefs'].includes(n), n);
   assert.ok(peerAwenSpec({ trigger: 'user', remember: true }).tools.some((t) => t.name === 'remember'));
   assert.ok(peerAwenSpec({ trigger: 'user', remember: true }).tools.some((t) => t.name === 'edit_rule'));
-  for (const trigger of ['manager', 'accept', 'voice'] as const) assert.deepEqual(peerAwenSpec({ trigger }).tools, []);
-  for (const trigger of ['habits', 'consolidate', 'extract'] as const) assert.throws(() => peerAwenSpec({ trigger }), PeerFail);
+  for (const trigger of ['manager', 'accept', 'voice', 'habits'] as const) assert.deepEqual(peerAwenSpec({ trigger }).tools, []);
+  for (const trigger of ['consolidate', 'extract', 'delegate'] as const) assert.throws(() => peerAwenSpec({ trigger }), PeerFail);
   assert.ok(user.system.includes(PEER_AWEN_NOTE) && user.claudeSystem.includes(PEER_AWEN_NOTE));
   assert.match(user.claudeSystem, /mcp__errand__post_message/);
   assert.match(PEER_AWEN_NOTE, /禁止使用本机的文件、命令、网络/);
