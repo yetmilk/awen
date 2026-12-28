@@ -94,7 +94,7 @@ test('加一条：放到那张卡片最后；没有小标题的项目节也行',
 test('挪一条：放到另一条前面 / 换到别的节最后，日期跟着走', () => {
   const ln = lineOf(DOC, '口语化');
   let out = M.moveItem(DOC, ln, { before: lineOf(DOC, '我是林小明') });
-  assert.deepEqual(plain(M.parse(out)[0].groups[0].items.map((x: any) => x.text.slice(0, 4))), ['跟我说话', '我是刘在', '产品叫 ']);
+  assert.deepEqual(plain(M.parse(out)[0].groups[0].items.map((x: any) => x.text.slice(0, 4))), ['跟我说话', '我是林小', '产品叫 ']);
   out = M.moveItem(DOC, ln, { si: 1, gi: 0 });
   assert.ok(out.endsWith('\n- 跟我说话要口语化，像日常聊天。（12-18）'));
   assert.equal(M.parse(out)[0].groups[1].items.length, 2);

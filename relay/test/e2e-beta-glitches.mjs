@@ -5,6 +5,7 @@
 // 3) 电脑缺少 ffmpeg 时：标准 MP4 验收视频直传交付、relay 存副本、/api/media/sign 无断链 poster、HTTP Range 206 可播。
 // 全程使用独立临时目录、随机空闲端口和假 CLI，严格与真机与真实数据目录隔离。
 // 用法（仓库根目录）：node relay/test/e2e-beta-glitches.mjs
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -201,10 +202,11 @@ const startAgent = (who, home, token, machineId, machineName, projDir, withCodex
   };
   const cfgPath = path.join(TMP, `cfg-${who}.json`);
   fs.writeFileSync(cfgPath, JSON.stringify(cfg));
+  const { HOME, USERPROFILE, AGY_BIN, NODE_ENV } = testAgentEnv(home, cfgPath);
   const p = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', cfgPath], {
     cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'],
     env: {
-      PATH: basePath, HOME: home, USERPROFILE: home, TMPDIR: TMP, LANG: 'zh_CN.UTF-8', USER: who, WHO: who,
+      PATH: basePath, HOME, USERPROFILE, AGY_BIN, NODE_ENV, TMPDIR: TMP, LANG: 'zh_CN.UTF-8', USER: who, WHO: who,
       ERRAND_HOME: path.join(home, '.errand'), ERRAND_SECRETS_DIR: path.join(home, '.errand-secrets'),
       ERRAND_SESSION_HOST: '0', LOGIN_WATCH_MS: '500', FFMPEG_PATH: path.join(TMP, 'no-ffmpeg'),
     },

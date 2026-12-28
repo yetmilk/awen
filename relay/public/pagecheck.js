@@ -72,6 +72,7 @@
     '/homecalm.js': 'AwenCalm',
     '/quietlist.js': 'AwenQuiet',
     '/artbar.js': 'artBarHtml',
+    '/turnsummary.js': 'AwenTurnSummary',
     '/turnreply.js': 'AwenReply',
     '/taskhere.js': 'AwenTaskHere',
     '/taskdetail.js': 'AwenTaskDetail',

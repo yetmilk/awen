@@ -3,6 +3,7 @@
 // 对外的 fetch、curl、security 全部拦掉，不碰真实账号。电脑端自己查额度 → 上报 → relay 换模型、知会 → 新开事项真的用临时型号 → 额度恢复换回。
 // 加 --slim 跑大窗口接力和两家均衡。
 // 用法（仓库根目录，relay 和 agent 都 npm ci 过）：node relay/test/e2e-quota-switch.mjs
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -91,7 +92,8 @@ const startRelay = async () => {
 };
 const stop = (p) => new Promise((r) => { if (!p || p.exitCode !== null) return r(); p.once('exit', r); p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 8000).unref(); });
 const startAgent = () => {
-  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0' } });
+  const { HOME, USERPROFILE, NODE_ENV } = testAgentEnv(home, path.join(TMP, 'config.json'));
+  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, HOME, USERPROFILE, NODE_ENV, AGY_BIN: path.join(bin, 'agy'), ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0' } });
   agent.stdout.on('data', (d) => (log += d)); agent.stderr.on('data', (d) => (log += d));
 };
 /** 重启电脑端 = 立刻重新查一遍三家额度（平时每 10 分钟查） */

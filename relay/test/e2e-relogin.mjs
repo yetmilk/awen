@@ -1,6 +1,7 @@
 // 端到端：在 Awen 外面重新登录 / 换号后，电脑端自己发现并上报，不重启、不手动刷新（agent/src/loginwatch.ts）。三家都测。
 // 真 relay + 真电脑端进程，三家命令行是假的、对外请求全部拦掉，用临时家目录，不碰真实账号（环境和 e2e-quota-login.mjs 一样）。
 // 用法（仓库根目录，relay 和 agent 都 npm ci 过）：node relay/test/e2e-relogin.mjs
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -70,7 +71,8 @@ const startRelay = async () => {
 };
 const stop = (p) => new Promise((r) => { if (!p || p.exitCode !== null) return r(); p.once('exit', r); p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 8000).unref(); });
 const startAgent = () => {
-  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0', LOGIN_WATCH_MS: '1000' } });
+  const { HOME, USERPROFILE, NODE_ENV } = testAgentEnv(home, path.join(TMP, 'config.json'));
+  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, HOME, USERPROFILE, NODE_ENV, AGY_BIN: path.join(bin, 'agy'), ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0', LOGIN_WATCH_MS: '1000' } });
   agent.stdout.on('data', (d) => (log += d)); agent.stderr.on('data', (d) => (log += d));
 };
 let client, sup, msgs = [], sessions = new Map(), machines = new Map(), rq = 0; const waits = new Map();

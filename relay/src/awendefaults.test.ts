@@ -11,7 +11,7 @@ test('空规矩：放一份通用一节和默认做法', () => {
 });
 
 test('插在通用一节末尾、项目节之前；规矩里已经有意思相同的不放', () => {
-  const doc = '# 通用\n\n推进\n- 调整目标或申请权限时再联系我。\n\n# 项目：Awen\n\n- 默认终点：上线\n';
+  const doc = '# 通用\n\n推进\n- ' + AWEN_DEFAULTS[0].replace('、要花钱', '') + '\n\n# 项目：Awen\n\n- 默认终点：上线\n';
   const d = withDefaults(doc);
   const i = d.indexOf(DEFAULTS_HEAD), j = d.indexOf('# 项目：Awen');
   assert.ok(i > 0 && i < j, d);

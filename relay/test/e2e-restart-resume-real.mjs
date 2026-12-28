@@ -2,6 +2,7 @@
 // 真 relay + 真电脑端进程（真的杀掉、真的重启），HOME / 数据目录 / 项目都是临时的，三家命令行是假的（不花额度）；
 // 跑没跑、跑了几次按假命令行自己记的进程起止算，不看界面。
 // 用法（仓库根目录，relay 和 agent 都 npm ci 过）：node relay/test/e2e-restart-resume-real.mjs
+import { testAgentEnv } from '../../scripts/test-agent-env.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -84,7 +85,8 @@ const startRelay = async () => {
 };
 const stop = (p, sig = 'SIGTERM') => new Promise((r) => { if (!p || p.exitCode !== null || p.signalCode) return r(); p.once('exit', r); p.kill(sig); setTimeout(() => p.kill('SIGKILL'), 8000).unref(); });
 const startAgent = () => {
-  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0' } });
+  const { HOME, USERPROFILE, NODE_ENV } = testAgentEnv(home, path.join(TMP, 'config.json'));
+  agent = spawn(process.execPath, ['--import', 'tsx', '--import', path.join(TMP, 'nofetch.mjs'), 'src/index.ts', path.join(TMP, 'config.json')], { cwd: path.join(ROOT, 'agent'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...base, HOME, USERPROFILE, NODE_ENV, AGY_BIN: path.join(bin, 'agy'), ERRAND_HOME: path.join(home, '.errand'), ERRAND_SESSION_HOST: '0' } });
   agent.stdout.on('data', (d) => (log += d)); agent.stderr.on('data', (d) => (log += d));
 };
 let client, sup, online = false, sessions = new Map(), events = new Map(), rq = 0; const waits = new Map();

@@ -323,6 +323,7 @@ function createEnv() {
   };
 
   const fireDocClick = (target: FakeEl) => {
+    let stopped = false;
     let prevented = false;
     const ev = {
       button: 0,
@@ -333,8 +334,12 @@ function createEnv() {
       target,
       preventDefault() { prevented = true; },
       stopPropagation() {},
+      stopImmediatePropagation() { stopped = true; },
     };
-    for (const h of [...(docListeners.get('click') || [])]) h.fn(ev);
+    for (const h of [...(docListeners.get('click') || [])]) {
+      h.fn(ev);
+      if (stopped) break;
+    }
     return prevented;
   };
 
